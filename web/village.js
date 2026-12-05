@@ -237,7 +237,7 @@ class Ground {
   storeKey(seasonName) {
     if (!Ground.codeV) Ground.codeV = hash64(Ground.toString() + seaF.toString() + JSON.stringify(PALETTES));
     const r = (v) => Math.round(v * 10) / 10, P = (pts) => pts.map((p) => r(p.x) + "," + r(p.y)).join(" ");
-    const sea = this.sea ? [r(this.sea.P0.x), r(this.sea.P0.y), this.sea.n.x.toFixed(5), this.sea.n.y.toFixed(5), this.sea.a.toFixed(5), this.sea.b.toFixed(5), this.sea.c.toFixed(5)].join(",") : "";
+    const sea = this.sea ? [r(this.sea.P0.x), r(this.sea.P0.y), this.sea.n.x.toFixed(5), this.sea.n.y.toFixed(5), this.sea.a.toFixed(5), this.sea.b.toFixed(5), this.sea.c.toFixed(5), this.sea.bay || 0].join(",") : "";
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
@@ -1031,14 +1031,17 @@ const T_CS = 30, T_SCALE = 0.5;
 const T_SUN = (() => { const v = [-1.5, -0.45, 1.05], l = Math.hypot(...v); return v.map((c) => c / l); })();   // from the west, a little north
 class Terrain {
   // peaks: [{x, y, w, h}] (screen x, base y); carve(gx, gy) -> 0..1 (0 = flattened for a pass, a river or a town)
-  constructor(peaks, carve, seed) {
+  // org: where this map's corner lies in the fixed land, so the same mountain gets the same facets on any map
+  constructor(peaks, carve, seed, org = V(0, 0)) {
     this.seed = seed;
     const P = peaks.map((pk) => ({ gx: pk.x, gy: 2 * pk.y - pk.w * 0.3, R: pk.w * 0.85, h: pk.h })).filter((q) => [q.gx, q.gy, q.R, q.h].every(Number.isFinite));
     if (!P.length) P.push({ gx: 0, gy: 0, R: 1, h: 0 });
     let gx0 = Infinity, gx1 = -Infinity, gy0 = Infinity, gy1 = -Infinity, hmax = 0;
     for (const q of P) { gx0 = Math.min(gx0, q.gx - q.R); gx1 = Math.max(gx1, q.gx + q.R + q.h * 1.6); gy0 = Math.min(gy0, q.gy - q.R); gy1 = Math.max(gy1, q.gy + q.R + q.h * 0.5); hmax = Math.max(hmax, q.h); }
-    const CS = T_CS, nx = Math.ceil((gx1 - gx0) / CS) + 1, ny = Math.ceil((gy1 - gy0) / CS) + 1;
-    Object.assign(this, { gx0, gy0, nx, ny, CS });
+    const CS = T_CS, ox = org.x, oy = org.y * 2;
+    gx0 = Math.floor((gx0 + ox) / CS) * CS - ox; gy0 = Math.floor((gy0 + oy) / CS) * CS - oy;   // on the land's own grid
+    const nx = Math.ceil((gx1 - gx0) / CS) + 1, ny = Math.ceil((gy1 - gy0) / CS) + 1, I0 = Math.round((gx0 + ox) / CS), J0 = Math.round((gy0 + oy) / CS);
+    Object.assign(this, { gx0, gy0, nx, ny, CS, I0, J0 });
     // peaks bucketed so each point only looks at the ones that reach it
     const BK = 300, bw = Math.ceil((gx1 - gx0) / BK) + 1, bh = Math.ceil((gy1 - gy0) / BK) + 1, buckets = Array.from({ length: bw * bh }, () => []);
     for (const q of P) for (let by = Math.max(0, Math.floor((q.gy - q.R - gy0) / BK)); by <= Math.min(bh - 1, Math.floor((q.gy + q.R - gy0) / BK)); by++)
@@ -1055,12 +1058,12 @@ class Terrain {
     const H = new Float32Array(nx * ny), JX = new Float32Array(nx * ny), JY = new Float32Array(nx * ny);
     let zmax = 0;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {   // vertices jittered off the grid, so the facets are irregular
-      JX[j * nx + i] = (fhash(i + 71, j + seed) - 0.5) * CS * 0.7; JY[j * nx + i] = (fhash(i + 3, j + seed * 3) - 0.5) * CS * 0.7;
+      JX[j * nx + i] = (fhash(i + I0 + 71, j + J0 + seed) - 0.5) * CS * 0.7; JY[j * nx + i] = (fhash(i + I0 + 3, j + J0 + seed * 3) - 0.5) * CS * 0.7;
       const gx = gx0 + i * CS + JX[j * nx + i], gy = gy0 + j * CS + JY[j * nx + i], bk = buckets[Math.max(0, Math.min(bh - 1, Math.floor((gy - gy0) / BK))) * bw + Math.max(0, Math.min(bw - 1, Math.floor((gx - gx0) / BK)))] || [];
       let E = 0;
       for (const q of bk) { const d2 = ((gx - q.gx) ** 2 + (gy - q.gy) ** 2) / (q.R * q.R); if (d2 < 1) { const e = q.h * (1 - d2) ** 1.2; E = Math.max(E, e) + Math.min(E, e) * 0.18; } }   // the tallest peak here, a little raised by its neighbours
       if (E < 0.5) continue;
-      const r = ridge(gx / 430, gy / 430);
+      const r = ridge((gx + ox) / 430, (gy + oy) / 430);
       let z = E * (0.14 + 1.0 * r ** 1.15) * carve(gx, gy);
       H[j * nx + i] = z; zmax = Math.max(zmax, z);
     }
@@ -1114,7 +1117,7 @@ class Terrain {
       let n0 = uy * vz - uz * vy, n1 = uz * vx - ux * vz, n2 = ux * vy - uy * vx; const nl = Math.hypot(n0, n1, n2) || 1; n0 /= nl; n1 /= nl; n2 /= nl;
       if (n2 < 0) { n0 = -n0; n1 = -n1; n2 = -n2; }
       let lit = Math.max(0, Math.min(1, 0.5 + 1.25 * (n0 * T_SUN[0] + n1 * T_SUN[1] + n2 * T_SUN[2] - T_SUN[2]))) * (1 - 0.75 * shade);
-      const zm = (za + zb + zc) / 3, hh = fhash(i0 * 2 + k + sd, j0), nz = fvn(i0 / 6 + sd, j0 / 6);
+      const zm = (za + zb + zc) / 3, hh = fhash((i0 + this.I0) * 2 + k + sd, j0 + this.J0), nz = fvn((i0 + this.I0) / 6 + sd, (j0 + this.J0) / 6);
       let col;
       const flat = n2 > 0.6 - 0.12 * nz, snow = winter ? n2 > 0.4 + 0.12 * nz + 0.06 * hh : (zm > snowZ * (0.8 + 0.4 * nz) && n2 > 0.45) || zm > snowZ + 110 && n2 > 0.28;
       if (snow) { const t = lit; col = [118 + 132 * t, 136 + 116 * t, 172 + 82 * t]; }   // white in the sun, blue-grey in the shade
@@ -1447,9 +1450,9 @@ function insideTown(st, p, pad) {
 }
 // signed distance past the coast (positive out at sea), with a wandering shoreline
 function seaF(sea, p) {
-  const dx = p.x - sea.P0.x, dy = p.y - sea.P0.y, d = dx * sea.n.x + dy * sea.n.y;
+  const dx = p.x - sea.P0.x, dy = p.y - sea.P0.y, t = -dx * sea.n.y + dy * sea.n.x;
+  const d = dx * sea.n.x + dy * sea.n.y - (sea.bay ? sea.bay * (0.7 * Math.sin(t / 2900 + sea.a) + 0.3 * Math.sin(t / 1100 + sea.b * 2)) : 0);   // broad bays and headlands
   if (d < -200) return d;
-  const t = -dx * sea.n.y + dy * sea.n.x;
   return d - (75 * Math.sin(t / 270 + sea.a) + 38 * Math.sin(t / 115 + sea.b) + 14 * Math.sin(t / 47 + sea.c));
 }
 // a tree stands below its crown: keep any crown from reaching over the town's wall
@@ -1472,11 +1475,24 @@ function nearRoad(roadPts, p, dx, dy) {
   return false;
 }
 
-function forestFill(world, rng, blocked) {
+// With org (where the map's corner lies in the land), the trees stand on the land's own lattice: each keeps its place
+// however the map is cut, until a village, a farm or a road clears it.
+function forestFill(world, rng, blocked, org) {
   const step = 92;
   // no tree may stand on a wall or lean its crown over one (crowns rise ~110px above the roots, ~75px each side)
   const walls = world.objects.filter((o) => o.type === "wall" || o.type === "tower" || o.type === "gatehouse").flatMap((o) => o.type === "wall" ? [o.pa, o.pb, V(o.x, o.y)] : [V(o.x, o.y)]);
   const onWall = (p) => walls.some((q) => Math.abs(q.x - p.x) < 84 && q.y > p.y - 130 && q.y < p.y + 40);
+  if (org) {
+    const dy = step * 0.62;
+    for (let row = Math.floor((org.y - 40) / dy); row * dy < org.y + world.h + 60; row++)
+      for (let col = Math.floor((org.x - 60) / step) - 1; col * step < org.x + world.w + 60; col++) {
+        const r = rngOf(hashInt((row + 100000) * 92821 + (col + 100000) * 68917)), odd = ((row % 2) + 2) % 2;
+        const p = V(col * step + odd * step / 2 - org.x + r.range(-26, 26), row * dy - org.y + r.range(-20, 20));
+        if (onWall(p) || blocked(p, r)) continue;
+        world.objects.push({ type: "forest", n: r.int(meta.forest.length), x: Math.round(p.x), y: Math.round(p.y), flip: r() < 0.5 });
+      }
+    return;
+  }
   for (let y = -40, row = 0; y < world.h + 60; y += step * 0.62, row++)
     for (let x = -60 + (row % 2 ? step / 2 : 0); x < world.w + 60; x += step) {
       const p = V(x + rng.range(-26, 26), y + rng.range(-20, 20));
@@ -1488,13 +1504,6 @@ function nearField(world, p) {
   return world.ground.fields.some((q) => { const xs = q.map((a) => a.x), ys = q.map((a) => a.y); return p.x > Math.min(...xs) - 70 && p.x < Math.max(...xs) + 70 && p.y > Math.min(...ys) - 30 && p.y < Math.max(...ys) + 90; });
 }
 
-// A few towns stand on a river: chosen by name, topped up with the largest towns so there are always some.
-function riverTownKeys(list) {
-  const ok = list.filter((v) => !v.outskirts && planBuildings(v).length >= 6);
-  const keys = new Set(ok.filter((v) => hashInt(hashStr(v.key) ^ 0x9e37) % 10 < 3).map((v) => v.key));
-  for (const v of ok.slice().sort((a, b) => planBuildings(b).length - planBuildings(a).length)) { if (keys.size >= 3) break; keys.add(v.key); }
-  return keys;
-}
 // Water running from a to b on the ground plane, wandering, and turning aside from obstacles ({c, r}).
 function flowPath(a, b, rng, obstacles, step = 22) {
   let g = GP(a), th = 0; const G = GP(b), out = [a];
@@ -1610,7 +1619,8 @@ function addGatehouses(world, waters) {
 
 function buildVillage(v) {
   const plan = planBuildings(v), seed = hashStr(v.key), o = townOpts(v, plan);
-  o.river = riverTownKeys(settlementList()).has(v.key) ? "town" : !v.outskirts && plan.length >= 6 && hashInt(seed) % 10 < 7;
+  const pl = placeVillages(settlementList()).get(v.key);   // a town that stands on one of the land's rivers has it running through
+  o.river = pl && pl.river ? "town" : !v.outskirts && plan.length >= 6 && hashInt(seed) % 10 < 7;
   const town = layoutTown(plan, seed, o);
   const xs = town.poly.map((p) => p.x).concat(Object.values(town.exits).map((p) => p.x)), ys = town.poly.map((p) => p.y).concat(Object.values(town.exits).map((p) => p.y)), margin = 620;
   const minx = Math.min(...xs) - margin, maxx = Math.max(...xs) + margin, miny = Math.min(...ys) - margin, maxy = Math.max(...ys) + margin;
@@ -1670,235 +1680,248 @@ function buildVillage(v) {
   return world;
 }
 
+// ------------------------------------------------------------ the land
+// One fixed landscape, the same whatever projects there are: a wall of mountains along the north, ranges in the open
+// country, and rivers that run from the mountains to the sea along the south. Villages settle into it, oldest first,
+// each on a plot big enough for the town it can grow into, so a new village never moves an old one, and they clear
+// the forest round them. Coordinates here are the land's own; a map shows the part of it round the villages.
+const LAND = { north: 1900, coast: 2350, ext: 20000, res: 560, gap: 260 };
+const landFront = (x) => -LAND.north + 280 * Math.sin(x / 1700 + 0.4) + 150 * Math.sin(x / 610 + 2.1) + 60 * Math.sin(x / 230 + 1.3);
+const landCoastY = (x) => LAND.coast - 0.1 * x;   // roughly; the bays come and go either side of it
+const landGd = (a, b) => Math.hypot((a.x - b.x) / 1.2, (a.y - b.y) / 0.72);
+const peakObstOf = (pks) => pks.map((pk) => ({ c: V(pk.x, pk.y - pk.w * 0.12), r: pk.w * 0.55 }));
+let LANDSCAPE = null, LANDSITES = null;
+// the land never changes, so once worked out it is kept in the browser, under a hash of the code that makes it
+const landKey = () => "kv-land:" + hash64([landscape, landSites, flowPath, smoothCourse, alongside, seaF, rngOf, hashInt, fhash].map(String).join("") + landFront + JSON.stringify(LAND));
+function landscape() {
+  if (LANDSCAPE) return LANDSCAPE;
+  try { const c = JSON.parse(localStorage.getItem(landKey()) || "null"); if (c) { LANDSITES = c.S; return (LANDSCAPE = c.L); } } catch (e) { /* not stored, or no storage: work it out */ }
+  const E = LAND.ext, cellRng = (k, a, b) => rngOf(hashInt((a + 200000) * 7919 + (b + 1000) * 104729 + k * 15485863));
+  const sea = (() => { const l = Math.hypot(0.1, 1); return { P0: V(0, LAND.coast), n: V(0.1 / l, 1 / l), a: 1.3, b: 4.1, c: 2.2, bay: 420 }; })();
+  const byX = (list, B) => { const m = new Map(); for (const pk of list) { const k = Math.floor(pk.x / B); if (!m.has(k)) m.set(k, []); m.get(k).push(pk); } return m; };
+
+  // the wall of mountains along the north: highest at the back, with an uneven front of foothills
+  const wall = [], WX = 330, WY = 120, DEEP = 2600;
+  for (let iy = 0; iy * WY < DEEP + 400; iy++) for (let ix = Math.floor(-E / WX); ix <= Math.ceil(E / WX); ix++) {
+    const r = cellRng(1, ix, iy); if (r() < 0.1) continue;
+    const x = Math.round(ix * WX + (iy % 2) * 165 + r.range(-90, 90)), front = landFront(x), y = Math.round(front - DEEP - 200 + iy * WY + r.range(-35, 35));
+    if (y > front) continue;
+    const dep = front - y, deep = Math.min(1, dep / DEEP), mw = Math.round((r.range(440, 620) + 420 * deep * r.range(0.5, 1)) / 40) * 40;
+    wall.push({ x, y, w: mw, crest: dep < DEEP * 0.28, seed: hashInt(x * 31 + y + 900000) % 40, foot: true });
+  }
+  { // only the front shows its foothills: a peak with another standing in front of it runs on down behind it
+    const bk = byX(wall, 400);
+    for (const pk of wall) {
+      const k = Math.floor(pk.x / 400), near = [k - 2, k - 1, k, k + 1, k + 2].flatMap((kk) => bk.get(kk) || []);
+      const front = near.filter((q) => q !== pk && q.y > pk.y + 60 && q.y < pk.y + 200 && Math.abs(q.x - pk.x) < (q.w + pk.w) * 0.32);
+      pk.foot = !front.length;
+      if (front.length) pk.skirt = Math.round(Math.max(20, Math.min(...front.map((q) => q.y - pk.y)) - 30) / 10) * 10;
+    }
+  }
+
+  // ranges in the open country: long, unbroken chains, at most one to a stretch of land
+  const ranges = [], RX = 2900;
+  for (let cx = Math.floor(-E / RX); cx <= Math.ceil(E / RX); cx++) {
+    const r = cellRng(2, cx, 0); if (r() > 0.75) continue;
+    const x = cx * RX + r.range(0.2, 0.8) * RX, lo = landFront(x) + 800, hi = landCoastY(x) - 1100;
+    if (hi < lo) continue;
+    const c = V(Math.round(x), Math.round(r.range(lo, hi)));
+    const th = r.range(0, Math.PI), L = r.range(1000, 2000), bend = r.range(-0.45, 0.45), cg = GP(c), list = [];
+    for (let t = -L / 2; t < L / 2;) {
+      const env = 1 - Math.abs(t) / (L / 2), mw = Math.round(r.range(230, 320) + 180 * env), off = bend * t * t / L;
+      const g = V(cg.x + Math.cos(th) * t - Math.sin(th) * off, cg.y + Math.sin(th) * t + Math.cos(th) * off);
+      for (const back of [1, 0]) {   // a lower ridge behind, then the main crest
+        const bw = back ? Math.round(mw * 0.7) : mw, p = SP(V(g.x + (back ? r.range(-50, 50) : 0), g.y - (back ? mw * 0.55 : 0) + r.range(-20, 20)));
+        if (seaF(sea, p) > -220 || p.y < landFront(p.x) + 150) continue;
+        list.push({ x: Math.round(p.x), y: Math.round(p.y), w: bw, crest: !back });
+      }
+      t += mw * 0.4;
+    }
+    if (list.length >= 8) ranges.push({ c, peaks: list, id: cx });
+  }
+  const rangePeaks = ranges.flatMap((rg) => rg.peaks);
+
+  // rivers: from the foot of the northern mountains to the sea, finding their way round the ranges
+  const toSea = (p) => { let q = V(p.x, p.y); for (let k = 0; k < 300 && seaF(sea, q) < 170; k++) q = V(q.x + sea.n.x * 40, q.y + sea.n.y * 40); return V(Math.round(q.x), Math.round(q.y)); };
+  const feet = wall.filter((pk) => pk.foot), rivers = [], KX = 3400;
+  for (let k = Math.floor(-E / KX); k <= Math.ceil(E / KX); k++) {
+    const r = cellRng(3, k, 0), x = k * KX + r.range(0.25, 0.75) * KX;
+    let pk = null;
+    for (const q of feet) if (Math.abs(q.x - x) < 400 && (!pk || Math.abs(q.x - x) < Math.abs(pk.x - x))) pk = q;
+    if (!pk) continue;
+    const src = V(pk.x + Math.round(r.range(-30, 30)), pk.y + 18), target = toSea(V(src.x + r.range(-500, 500), src.y));
+    const obs = peakObstOf(rangePeaks.filter((q) => Math.abs(q.x - src.x) < 4500).concat(feet.filter((q) => Math.abs(q.x - src.x) < 4500 && dist(q, src) > 160)));
+    const f = flowPath(src, target, r, obs);
+    if (!f.ok) continue;
+    const cut = f.pts.findIndex((p) => seaF(sea, p) > 130), pts = cut < 0 ? f.pts : f.pts.slice(0, cut + 1);
+    const prev = rivers[rivers.length - 1];
+    if (prev && (alongside(pts, prev.pts, 300) > 0.1 || pts.some((p, i) => i && prev.pts.some((q, j) => j && segX(pts[i - 1], p, prev.pts[j - 1], q))))) continue;
+    const [sp] = smoothCourse(pts, pts.map(() => 0));
+    rivers.push({ pts: sp, k });
+  }
+  // streams from the hills and the open country that join them
+  const tribs = [];
+  rivers.forEach((R, ri) => {
+    const r = cellRng(4, R.k, 0), want = 1 + r.int(2), xs = R.pts.map((p) => p.x), xa = Math.min(...xs), xb = Math.max(...xs);
+    const crests = rangePeaks.filter((pk) => pk.crest && pk.x > xa - 2500 && pk.x < xb + 2500);
+    for (let n = 0, tries = 0; n < want && tries < 50; tries++) {
+      const pk = crests.length && r() < 0.6 ? crests[r.int(crests.length)] : null;
+      const a = pk ? V(pk.x + Math.round(r.range(-40, 40)), pk.y + 18) : V(Math.round(r.range(xa - 1500, xb + 1500)), 0);
+      if (!pk) a.y = Math.round(r.range(landFront(a.x) + 300, landCoastY(a.x) - 500));
+      if (seaF(sea, a) > -200 || a.y < landFront(a.x) + 150) continue;
+      let bi = -1, bd = Infinity;
+      for (let j = Math.floor(R.pts.length * 0.25); j < R.pts.length; j++) { const p = R.pts[j]; if (seaF(sea, p) > -80) continue; const d = dist(p, a); if (d < bd) { bd = d; bi = j; } }
+      if (bi < 0 || bd < 350 || bd > 1800) continue;
+      const f = flowPath(a, R.pts[bi], r, peakObstOf(rangePeaks.filter((q) => Math.abs(q.x - a.x) < 2500 && dist(q, a) > 160)));
+      if (!f.ok) continue;
+      // a stream finds its own valley: it may not run alongside other water before it joins
+      const lead = f.pts.slice(0, Math.floor(f.pts.length * 0.8)), others = rivers.concat(tribs);
+      if (others.some((o) => lead.some((p) => polyDist(p, o.pts) < 210))) continue;
+      const [sp] = smoothCourse(f.pts, f.pts.map(() => 0));
+      tribs.push({ pts: sp, river: ri }); n++;
+    }
+  });
+  return (LANDSCAPE = { sea, wall, ranges, rivers, tribs, peaks: wall.concat(rangePeaks) });
+}
+// every place a village could stand, best first: on open land, clear of the mountains, the sea and the streams,
+// and either well away from a river or right on one (a river town)
+function landSites() {
+  const L = landscape();   // (which may bring the sites back from storage too)
+  if (LANDSITES) return LANDSITES;
+  const R = LAND.res, E = LAND.ext, out = [], pb = new Map();
+  for (const pk of L.peaks) { const k = Math.floor(pk.x / 1000); if (!pb.has(k)) pb.set(k, []); pb.get(k).push(pk); }
+  const boxed = (pts) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y); return { pts, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; };
+  const near = (b, c, m) => c.x > b.x0 - m && c.x < b.x1 + m && c.y > b.y0 - m && c.y < b.y1 + m;
+  const rv = L.rivers.map((r) => boxed(r.pts)), tb = L.tribs.map((t) => boxed(t.pts));
+  for (let iy = 0, y = -LAND.north - 400; y < LAND.coast + 0.1 * E; iy++, y += 110) {
+    for (let ix = 0, x = -E + 2500; x < E - 2500; ix++, x += 130) {
+      const c = V(x + (iy % 2) * 65, y);
+      if (c.y < landFront(c.x) + 300 || seaF(L.sea, c) > -(R * 1.1 + 420)) continue;
+      const k = Math.floor(c.x / 1000);
+      let bad = false, river = false;
+      for (let kk = k - 2; kk <= k + 2 && !bad; kk++) for (const pk of pb.get(kk) || []) if (landGd(c, pk) < R * 0.9 + 140 + pk.w * 0.4) { bad = true; break; }
+      for (const t of tb) if (!bad && near(t, c, R + 300) && polyDist(c, t.pts) < R * 0.8 + 60) bad = true;
+      for (const r of rv) if (!bad && near(r, c, R * 1.2 + 200)) { const d = polyDist(c, r.pts); if (d < 90) river = true; else if (d < R * 0.85 + 120) bad = true; }
+      if (bad) continue;
+      out.push({ p: c, river, cost: Math.hypot(c.x / 2.2, c.y - 150) + fhash(ix, iy) * 90 });
+    }
+  }
+  out.sort((a, b) => a.cost - b.cost);
+  try {
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("kv-land:") && k !== landKey()) { localStorage.removeItem(k); i--; } }
+    localStorage.setItem(landKey(), JSON.stringify({ L, S: out }));
+  } catch (e) { /* storage full or off: it is worked out again next time */ }
+  return (LANDSITES = out);
+}
+// where each village stands: the oldest take the best plots, and the outskirts hamlet keeps one of its own out towards
+// the coast, whether it has any sessions yet or not
+let PLACED = { sig: null, map: null };
+function placeVillages(list) {
+  const order = list.filter((v) => !v.outskirts).sort((a, b) => ((+a.first_active || Infinity) - (+b.first_active || Infinity)) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const sig = order.map((v) => v.key).join("|");
+  if (PLACED.sig === sig) return PLACED.map;
+  const cands = landSites(), need = 2 * LAND.res + LAND.gap, taken = [], map = new Map(), OUT = V(2600, 900);
+  const free = (c) => taken.every((q) => landGd(c, q) >= need);
+  let ob = null;
+  for (const c of cands) if (!c.river && (!ob || dist(c.p, OUT) < dist(ob.p, OUT))) ob = c;
+  if (ob) { taken.push(ob.p); map.set("__outskirts__", { p: ob.p, river: false }); }
+  for (const v of order) { const c = cands.find((q) => free(q.p)); if (!c) break; taken.push(c.p); map.set(v.key, { p: c.p, river: c.river }); }
+  PLACED = { sig, map };
+  return map;
+}
+
 function buildOverview(list) {
-  const rng = rngOf(20261204), n = list.length, towns = [], radii = [], big = [], onRiver = riverTownKeys(list);
+  const rng = rngOf(20261204), L = landscape(), place = placeVillages(list);
+  list = list.filter((v) => place.has(v.key));
+  const n = list.length, towns = [], radii = [], big = [], at = list.map((v) => place.get(v.key).p);
   list.forEach((v) => {
     const plan = planBuildings(v), k = Math.min(overviewCount(v), plan.length), o = townOpts(v, plan);
-    const t = layoutTown(plan.slice(0, k), hashStr(v.key), { ...o, plaza: !v.outskirts && k >= 4, river: onRiver.has(v.key) ? "town" : false });
+    const t = layoutTown(plan.slice(0, k), hashStr(v.key), { ...o, plaza: !v.outskirts && k >= 4, river: place.get(v.key).river ? "town" : false });
     towns.push(t); big.push(o.city); radii.push(Math.max(...t.poly.concat(Object.values(t.exits)).map((p) => Math.hypot(p.x / 1.2, p.y / 0.72))));
   });
-  const positions = [], BAND = 1150;
-  let mainI = 0;
-  list.forEach((v) => {
-    if (v.outskirts) { positions.push(V(0, 0)); return; }
-    const a = mainI * 2.39996 + 0.6, r = 640 * Math.sqrt(mainI);
-    positions.push(V(Math.cos(a) * r * 1.2 * 1.5, Math.sin(a) * r * 0.72 * 0.7)); mainI++;
-  });
-  for (let it = 0; it < 400; it++) {
-    let moved = false;
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-      if (list[i].outskirts || list[j].outskirts) continue;
-      const dx = (positions[j].x - positions[i].x) / 1.2, dy = (positions[j].y - positions[i].y) / 0.72, l = Math.hypot(dx, dy);
-      const need = radii[i] + radii[j] + 460;
-      if (l < need) {
-        const ux = l > 0.1 ? dx / l : 1, uy = l > 0.1 ? dy / l : 0, k = (need - l) * 0.5;
-        const px = ux * k * 1.2, py = uy * k * 0.72;
-        if (i !== 0) { positions[i].x -= px; positions[i].y -= py; }
-        const f = i === 0 ? 2 : 1; positions[j].x += px * f; positions[j].y += py * f; moved = true;
-      }
-    }
-    // the kingdom is a band between the mountains to the north and the sea to the south: it grows east and west
-    for (let i = 0; i < n; i++) positions[i].y = Math.max(-BAND, Math.min(BAND, positions[i].y));
-    if (!moved) break;
-  }
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const expand = (p, r) => { x0 = Math.min(x0, p.x - r * 1.2); x1 = Math.max(x1, p.x + r * 1.2); y0 = Math.min(y0, p.y - r * 0.72); y1 = Math.max(y1, p.y + r * 0.72); };
-  list.forEach((v, i) => { if (!v.outskirts) expand(positions[i], radii[i]); });
-  list.forEach((v, i) => { if (v.outskirts) { positions[i] = V(x1 + 260 + radii[i], y1 + 40); expand(positions[i], radii[i]); } });
-  if (!isFinite(x0)) { x0 = -1600; x1 = 1600; y0 = -700; y1 = 700; } // no villages yet: open country
-  const margin = V(1000, 700);
-  let w = Math.round(x1 - x0 + margin.x * 2), hgt = Math.round(y1 - y0 + margin.y * 2);
-  // the sea fills the south-east corner; if a town stands too near, the land grows to make room
-  // the coast runs at a fixed slant, so a kingdom that widens east and west does not grow deeper to the south
-  const sea = { P0: V(w - 3600, hgt), n: null, a: rng.range(0, 6.3), b: rng.range(0, 6.3), c: rng.range(0, 6.3) };
-  { const dx = 3600, dy = -3400, l = Math.hypot(dx, dy); sea.n = V(-dy / l, dx / l); }
-  // bring the coast in until it just clears the nearest town, then give the sea room in the corner
-  let push = -Infinity;
-  list.forEach((v, i) => { const c = V(positions[i].x - x0 + margin.x, positions[i].y - y0 + margin.y); push = Math.max(push, seaF(sea, c) + radii[i] * 1.4 + 420); });
-  sea.P0 = V(sea.P0.x + sea.n.x * push, sea.P0.y + sea.n.y * push);
-  const depth = (w - sea.P0.x) * sea.n.x + (hgt - sea.P0.y) * sea.n.y;
-  if (depth < 1700) { const g = 1700 - depth; w += Math.round(g * sea.n.x * 1.1); hgt += Math.round(g * sea.n.y * 1.1); }
-  const world = { kind: "overview", w, h: hgt, ground: new Ground(w, hgt, 77, 3), objects: [], glows: [], settlements: [], buildings: 0, blockers: [], sea };
+  // the part of the land on show: round the villages, from the mountains in the north down into the sea
+  let x0 = Math.min(-4200, ...at.map((p) => p.x - LAND.res * 1.2 - 1000)), x1 = Math.max(4200, ...at.map((p) => p.x + LAND.res * 1.2 + 1000)), fr = Infinity, y1 = -Infinity;
+  for (let x = x0; x <= x1 + 199; x += 200) { fr = Math.min(fr, landFront(x)); let y = landCoastY(x) - 700; while (seaF(L.sea, V(x, y)) < 1100) y += 50; y1 = Math.max(y1, y); }
+  let y0 = Math.min(fr - 650, ...at.map((p) => p.y - LAND.res - 700));
+  x0 = Math.floor(x0 / 30) * 30; y0 = Math.floor(y0 / 15) * 15;   // on the mountains' grid
+  const O = V(x0, y0), w = Math.round(x1 - x0), hgt = Math.round(y1 - y0), loc = (p) => V(p.x - O.x, p.y - O.y);
+  const sea = { ...L.sea, P0: loc(L.sea.P0) };
+  const world = { kind: "overview", w, h: hgt, ground: new Ground(w, hgt, 77, 3), objects: [], glows: [], settlements: [], buildings: 0, blockers: [], sea, origin: O };
   world.ground.sea = sea;
   list.forEach((v, i) => {
-    const c = V(Math.round(positions[i].x - x0 + margin.x), Math.round(positions[i].y - y0 + margin.y));
+    const c = loc(at[i]);
     const st = emitTown(world, towns[i], c.x, c.y, v.key);
     st.name = v.name; st.v = v; st.radius = radii[i]; world.settlements.push(st);
     for (const l of towns[i].lots) world.blockers.push({ x: l.foot.x + c.x, y: l.foot.y + c.y, w: l.foot.w, h: l.foot.h });
   });
   const S = world.settlements, gdist = (p, st) => Math.hypot((p.x - st.center.x) / 1.2, (p.y - st.center.y) / 0.72);
-  const townR = (st) => 1.25 * st.radius + 200;   // ground-plane distance water keeps from a town
-  const out = (p) => p.x < -60 || p.y < -60 || p.x > w + 60 || p.y > hgt + 60;
 
-  // ---- mountain ranges: long, unbroken chains in the open country (they may run off the map)
+  // ---- the mountains on show: the northern wall as one range, then each range in the open country
+  const inView = (pk, m) => pk.x > -m && pk.x < w + m && pk.y > -m && pk.y < hgt + m;
   const peaks = [], ranges = [];
-  // the north-west corner is a great massif that closes the map off: peaks fill it, highest towards the corner,
-  // with an uneven front edge that keeps well clear of every town
-  {
-    const A = Math.min(w * 0.34, 3400), B = Math.min(hgt * 0.5, 2400), ph = rng.range(0, 6.3), list = [];
-    for (let y = -40; y < B * 1.15; y += 120) for (let x = -200; x < A * 1.15; x += 330) {
-      if (rng() < 0.1) continue;
-      const p = V(Math.round(x + rng.range(-90, 90) + (Math.round(y / 120) % 2) * 165), Math.round(y + rng.range(-35, 35)));
-      const th = Math.atan2(p.y / B, p.x / A), e = Math.hypot(p.x / A, p.y / B), edge = 1 + 0.1 * Math.sin(5 * th + ph) + 0.05 * Math.sin(13 * th + ph * 2);
-      if (e > edge) continue;
-      const deep = Math.max(0, 1 - e / edge), mw = Math.round((rng.range(440, 620) + 420 * deep * rng.range(0.5, 1)) / 40) * 40;
-      if (S.some((st) => gdist(p, st) < st.radius + 300 + mw * 0.5)) continue;   // the whole mountain, foothills and all, keeps clear of the towns
-      list.push({ x: p.x, y: p.y, w: mw, crest: e > edge * 0.72, seed: hashInt(p.x * 31 + p.y) % 40, foot: e > edge * 0.8 || S.some((st) => gdist(p, st) < st.radius + 420) });
-    }
-    // only the front of the massif shows its foothills: a peak with another standing in front of it runs on down behind it
-    for (const pk of list) {
-      const front = list.filter((q) => q !== pk && q.y > pk.y + 60 && q.y < pk.y + 200 && Math.abs(q.x - pk.x) < (q.w + pk.w) * 0.32);
-      pk.foot = !front.length;
-      if (front.length) pk.skirt = Math.round(Math.max(20, Math.min(...front.map((q) => q.y - pk.y)) - 30) / 10) * 10;
-    }
-    if (list.length) { ranges.push({ c: V(A * 0.4, B * 0.4), peaks: list }); peaks.push(...list); }
-  }
-  for (let attempt = 0; attempt < 400 && ranges.length < 6; attempt++) {
-    const c = V(rng.range(-150, w + 150), rng.range(-80, hgt + 120));
-    if (S.some((st) => gdist(c, st) < st.radius + 600) || ranges.some((r) => dist(r.c, c) < 1500) || seaF(sea, c) > -500) continue;
-    const th = rng.range(0, Math.PI), L = rng.range(1000, 2000), bend = rng.range(-0.45, 0.45), cg = GP(c), list = [];
-    for (let t = -L / 2; t < L / 2;) {
-      const env = 1 - Math.abs(t) / (L / 2), mw = Math.round(rng.range(230, 320) + 180 * env), off = bend * t * t / L;
-      const g = V(cg.x + Math.cos(th) * t - Math.sin(th) * off, cg.y + Math.sin(th) * t + Math.cos(th) * off);
-      for (const back of [1, 0]) {   // a lower ridge behind, then the main crest
-        const bw = back ? Math.round(mw * 0.7) : mw, p = SP(V(g.x + (back ? rng.range(-50, 50) : 0), g.y - (back ? mw * 0.55 : 0) + rng.range(-20, 20)));
-        if (S.some((st) => gdist(p, st) < st.radius + 260) || seaF(sea, p) > -220) continue;
-        list.push({ x: Math.round(p.x), y: Math.round(p.y), w: bw, crest: !back });
-      }
-      t += mw * 0.4;
-    }
-    if (list.length < 8) continue;
-    ranges.push({ c, peaks: list }); peaks.push(...list);
-  }
-  const peakObst = (skip) => peaks.filter((pk) => !skip || dist(pk, skip) > 160).map((pk) => ({ c: V(pk.x, pk.y - pk.w * 0.12), r: pk.w * 0.55 }));
-  const obst = (skipTowns, skipPt) => S.map((st, i) => skipTowns.includes(i) ? null : { c: st.center, r: townR(st) }).filter(Boolean).concat(peakObst(skipPt));
-  const hitsTown = (pts, skip) => pts.some((p) => S.some((st, i) => !skip.includes(i) && gdist(p, st) < st.radius + 50));
-  const toEdge = (p, ang) => { let g = GP(p); for (let k = 0; k < 400 && !out(SP(g)); k++) g = V(g.x + Math.cos(ang) * 30, g.y + Math.sin(ang) * 30); return SP(g); };
-  const trim = (pts) => { const i = pts.findIndex((p) => out(p) || seaF(sea, p) > 130); return i < 0 ? pts : pts.slice(0, i + 1); };
-  // the nearest point of the coast that is on the map, a little way out to sea
-  const toSea = (p) => {
-    const n2 = sea.n, tg = V(-n2.y, n2.x);
-    let t = (p.x - sea.P0.x) * tg.x + (p.y - sea.P0.y) * tg.y;
-    const at = (tt) => V(sea.P0.x + tg.x * tt, sea.P0.y + tg.y * tt);
-    let q = at(t);
-    if (q.y > hgt - 260) { t -= (q.y - (hgt - 260)) / tg.y; q = at(t); }
-    if (q.x > w - 260) { t += (q.x - (w - 260)) / -tg.x; q = at(t); }
-    return V(Math.round(q.x + n2.x * 170), Math.round(q.y + n2.y * 170));
-  };
-  const angOf = (a, b) => { const A = GP(a), B = GP(b); return Math.atan2(B.y - A.y, B.x - A.x); };
+  { const ps = L.wall.map((pk) => ({ ...pk, ...loc(pk) })).filter((pk) => inView(pk, 1300)); if (ps.length) { ranges.push({ peaks: ps, wall: true, id: 0 }); peaks.push(...ps); } }
+  for (const rg of L.ranges) { const ps = rg.peaks.map((pk) => ({ ...pk, ...loc(pk) })); if (ps.some((pk) => inView(pk, 900))) { ranges.push({ peaks: ps, id: rg.id + 1000 }); peaks.push(...ps); } }
 
-  // ---- rivers: from the foot of the mountains, through the river towns, out to the edge of the map
-  const rtKeys = riverTownKeys(list), waters = [], mains = [];
-  const left = S.map((st, i) => (rtKeys.has(list[i].key) && towns[i].river ? i : -1)).filter((i) => i >= 0);
-  const townRiver = (i, from) => {
-    const t = towns[i], seg = t.river.pts.filter((_, j) => Math.abs(t.river.us[j]) <= t.river.span).map((p) => V(p.x + S[i].center.x, p.y + S[i].center.y));
+  // ---- rivers: the land's own, bent where a town stands on one so that it runs in through the town's channel
+  const waters = [];
+  const clip = (pts, ws) => {   // the longest stretch on the map (or just off it)
+    let best = [0, -1], s0 = -1;
+    for (let i = 0; i <= pts.length; i++) {
+      const p = pts[i], inside = i < pts.length && p.x > -400 && p.y > -400 && p.x < w + 400 && p.y < hgt + 400;
+      if (inside && s0 < 0) s0 = i;
+      if (!inside && s0 >= 0) { if (i - s0 > best[1] - best[0] + 1) best = [s0, i - 1]; s0 = -1; }
+    }
+    return [pts.slice(best[0], best[1] + 1), ws.slice(best[0], best[1] + 1)];
+  };
+  const townSeg = (i, from) => {
+    const t = towns[i], seg = t.river.pts.filter((_, j) => Math.abs(t.river.us[j]) <= t.river.span).map((p) => V(p.x + at[i].x, p.y + at[i].y));
     return dist(from, seg[0]) <= dist(from, seg[seg.length - 1]) ? seg : seg.reverse();
   };
-  // a point out ahead of a town's channel, on its line, so a river coming in lines up with it instead of hooking round
-  const leadIn = (seg, L = 260) => { const a = GP(seg[0]), b = GP(seg[Math.min(3, seg.length - 1)]), l = Math.hypot(a.x - b.x, a.y - b.y) || 1; return SP(V(a.x + (a.x - b.x) / l * L, a.y + (a.y - b.y) / l * L)); };
-  const viaLead = (from, seg, obstacles) => {
-    const ld = leadIn(seg), f1 = flowPath(from, ld, rng, obstacles);
-    if (!f1.ok) return f1;
-    const f2 = flowPath(ld, seg[0], rng, []);   // the last stretch runs straight in
-    return { ok: f2.ok, pts: f1.pts.concat(f2.pts.slice(1)) };
-  };
-  const crest = peaks.filter((pk) => pk.crest);
-  left.sort((a, b) => Math.min(...crest.map((pk) => dist(pk, S[a].center))) - Math.min(...crest.map((pk) => dist(pk, S[b].center))));
-  // a river ends in the sea by the first course that misses every town, else it joins another river;
-  // only as a last resort does it run off the edge of the map
-  const pending = [];
-  const finishRiver = (R, edges) => {
-    const end = R.pts[R.pts.length - 1], ang = angOf(R.pts[R.pts.length - 5], end);
-    const tg = V(-sea.n.y, sea.n.x), s0 = toSea(end);
-    const targets = [0, 1500, -1500, 3000, -3000, 4500, -4500].map((k) => toSea(V(s0.x + tg.x * k, s0.y + tg.y * k)));
-    for (const M of mains) {
-      let bi = -1, bd = Infinity;
-      M.pts.forEach((q, j) => { const d = dist(q, end); if (j > M.pts.length * 0.3 && d < bd && seaF(sea, q) < -60 && !S.some((st) => gdist(q, st) < st.radius + 140)) { bd = d; bi = j; } });
-      if (bi >= 0) targets.push(M.pts[bi]);
-    }
-    if (edges) for (const da of [0, 0.7, -0.7, 1.4, -1.4]) targets.push(toEdge(end, ang + da));
-    // routes are lists of waypoints; one goes south below the towns first, then along to the coast
-    const routes = targets.map((t) => [t]);
-    const lowY = Math.min(hgt - 170, Math.max(...S.map((st) => st.center.y + st.radius * 0.72)) + 420);
-    for (const sx of [end.x, end.x + 900, end.x - 900]) { const south = V(sx, lowY); if (seaF(sea, south) < -150) routes.splice(1, 0, [south, toSea(south)]); }
-    let tail = null;
-    for (const route of routes) {
-      let pts2 = [end], ok = true;
-      for (const t of route) { const f = flowPath(pts2[pts2.length - 1], t, rng, obst(R.chain)); if (!f.ok) { ok = false; break; } pts2 = pts2.concat(f.pts.slice(1)); }
-      const t2 = trim(pts2);
-      if (ok && !hitsTown(t2.slice(8), R.chain)) { tail = t2; break; }
-    }
-    if (!tail && edges) tail = trim(flowPath(end, toEdge(end, ang), rng, obst(R.chain)).pts);
-    if (!tail) return false;
-    const wEnd = R.ws[R.ws.length - 1], [pts, ws] = unloop(R.pts.concat(tail.slice(1)), R.ws.concat(tail.slice(1).map((_, k) => wEnd + 12 * k / tail.length)));
-    mains.push({ pts }); waters.push(...addRiver(world, pts, (k) => ws[k]));
-    return true;
-  };
-  while (left.length) {
-    const i0 = left.shift(), chain = [i0];
-    let pts = null, ws = [];
-    const cands = crest.filter((pk) => gdist(pk, S[i0]) > S[i0].radius + 380).sort((a, b) => dist(a, S[i0].center) - dist(b, S[i0].center)).slice(0, 5);
-    for (const pk of cands) {
-      const src = V(pk.x + Math.round(rng.range(-30, 30)), pk.y + 18), seg = townRiver(i0, src);
-      const f = viaLead(src, seg, obst([i0], src));
-      if (!f.ok || hitsTown(f.pts, [i0]) || f.pts.length > 260) continue;
-      pts = f.pts.concat(seg.slice(1)); ws = f.pts.map((_, k) => 12 + (towns[i0].river.w - 12) * k / f.pts.length).concat(seg.slice(1).map(() => towns[i0].river.w));
-      break;
-    }
-    if (!pts) {   // no mountain in reach: the river comes in from the edge of the map
-      const seg = townRiver(i0, V(0, 0)), back = angOf(seg[1], seg[0]), e = toEdge(seg[0], back);
-      const f = flowPath(e, seg[0], rng, obst([i0]));
-      pts = trim(f.pts.slice().reverse()).reverse().concat(seg.slice(1)); ws = pts.map(() => towns[i0].river.w);
-    }
-    // downstream: on to the next river town ahead, if there is one near enough
-    for (;;) {
-      const end = pts[pts.length - 1], ang = angOf(pts[pts.length - 5], end);
-      let best = -1, bd = 2800;
-      for (const j of left) {
-        const seg = townRiver(j, end), a2 = angOf(end, seg[0]), d = dist(end, seg[0]);
-        if (Math.cos(a2 - ang) > 0.1 && d < bd) { bd = d; best = j; }
+  // a point out ahead of a channel, on its line, so the river lines up with it instead of hooking round
+  const leadIn = (seg, Ld = 260) => { const a = GP(seg[0]), b = GP(seg[Math.min(3, seg.length - 1)]), l = Math.hypot(a.x - b.x, a.y - b.y) || 1; return SP(V(a.x + (a.x - b.x) / l * Ld, a.y + (a.y - b.y) / l * Ld)); };
+  const nearestIdx = (pts, p) => { let bi = 0, bd = Infinity; pts.forEach((q, j) => { const d = dist(q, p); if (d < bd) { bd = d; bi = j; } }); return bi; };
+  const rtowns = list.map((v, i) => (place.get(v.key).river && towns[i].river ? i : -1)).filter((i) => i >= 0);
+  const townObst = (skip) => at.map((c, j) => (j === skip ? null : { c, r: 1.25 * radii[j] + 200 })).filter(Boolean);
+  const bentNear = [];
+  for (const R of L.rivers) {
+    let pts = R.pts.slice();
+    const r2 = rngOf(hashInt(R.k + 31337)), wide = [];
+    const on = rtowns.filter((i) => polyDist(at[i], pts) < 200).sort((a, b) => nearestIdx(pts, at[a]) - nearestIdx(pts, at[b]));
+    for (const i of on) {
+      const zone = (p) => landGd(p, at[i]) < radii[i] + 260, a = pts.findIndex(zone);
+      if (a < 1) continue;
+      let b = a; for (let j = a; j < pts.length; j++) if (zone(pts[j])) b = j;
+      if (b >= pts.length - 1) continue;
+      const seg = townSeg(i, pts[a - 1]), ld = leadIn(seg), lo = leadIn(seg.slice().reverse());
+      // join the old course only where it lies out ahead of the channel's mouth, so the river never hooks back round
+      // the town; upstream likewise from behind the way in. With nothing ahead it makes its own way to the sea.
+      const ahead = (p, from, to) => { const A = GP(from), B = GP(to), P = GP(p), l = Math.hypot(B.x - A.x, B.y - A.y) || 1; return ((P.x - B.x) * (B.x - A.x) + (P.y - B.y) * (B.y - A.y)) / l; };
+      let ia = a - 1; while (ia > 0 && ahead(pts[ia], seg[0], ld) < 250) ia--;
+      let ib = b + 1; while (ib < pts.length - 1 && ahead(pts[ib], seg[seg.length - 1], lo) < 250) ib++;
+      const entry = pts[ia];
+      let exit = pts[ib], rest = pts.slice(ib + 1);
+      if (ahead(exit, seg[seg.length - 1], lo) < 250) {
+        let q = V(lo.x, lo.y); for (let k = 0; k < 300 && seaF(L.sea, q) < 170; k++) q = V(q.x + L.sea.n.x * 40, q.y + L.sea.n.y * 40);
+        exit = V(Math.round(q.x), Math.round(q.y)); rest = [];
       }
-      if (best < 0) break;
-      const seg = townRiver(best, end), f = viaLead(end, seg, obst(chain.concat([best])));
-      if (!f.ok || hitsTown(f.pts, chain.concat([best]))) break;
-      const w0 = ws[ws.length - 1], w1 = Math.max(w0, towns[best].river.w);
-      pts = pts.concat(f.pts.slice(1), seg.slice(1)); ws = ws.concat(f.pts.slice(1).map(() => w1), seg.slice(1).map(() => w1));
-      chain.push(best); left.splice(left.indexOf(best), 1);
+      const f1 = flowPath(entry, ld, r2, townObst(i)), f2 = flowPath(ld, seg[0], r2, []), g1 = flowPath(seg[seg.length - 1], lo, r2, []), g2 = flowPath(lo, exit, r2, townObst(i));
+      const head = pts.slice(0, ia).concat(f1.pts, f2.pts.slice(1));
+      wide.push([head.length, towns[i].river.w]);
+      let tail = g2.pts.slice(1).concat(rest);
+      if (!rest.length) { const cut = tail.findIndex((p) => seaF(L.sea, p) > 130); if (cut >= 0) tail = tail.slice(0, cut + 1); }
+      pts = head.concat(seg.slice(1), g1.pts.slice(1), tail);
+      bentNear.push(i);
     }
-    if (!finishRiver({ pts, ws, chain }, false)) pending.push({ pts, ws, chain });
+    let cur = 0;
+    const ws = pts.map((_, k) => { for (const [s, wv] of wide) if (k >= s) cur = Math.max(cur, wv); return Math.max(12 + 24 * k / pts.length, cur); });
+    const [up, uw] = on.length ? unloop(pts, ws) : [pts, ws], [cp, cw] = clip(up.map(loc), uw);
+    if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
-  for (const R of pending) finishRiver(R, false) || finishRiver(R, true);
-  // at least two rivers, even when few towns stand on one
-  for (let attempt = 0; attempt < 40 && mains.length < 2 && crest.length; attempt++) {
-    const pk = crest[rng.int(crest.length)], src = V(pk.x, pk.y + 18);
-    if (out(src) || mains.some((m) => polyDist(src, m.pts) < 600)) continue;
-    const f = flowPath(src, toSea(src), rng, obst([], src)), t2 = trim(f.pts);
-    if (hitsTown(t2, []) || t2.length < 30) continue;
-    if (mains.some((m) => alongside(t2, m.pts, 260) > 0.12)) continue;
-    const [sp] = smoothCourse(t2, t2.map(() => 0));
-    mains.push({ pts: sp }); waters.push(...addRiver(world, sp, (k) => 12 + 24 * k / sp.length));
-  }
-  // tributaries: streams from the hills and the open country that join the rivers
-  for (const M of mains) {
-    const want = 3 + rng.int(3);
-    for (let k = 0, tries = 0; k < want && tries < 60; tries++) {
-      const pk = crest.length && rng() < 0.65 ? crest[rng.int(crest.length)] : null;
-      const a = pk ? V(pk.x + Math.round(rng.range(-40, 40)), pk.y + 18) : V(rng.range(80, w - 80), rng.range(80, hgt - 80));
-      if (out(a) || seaF(sea, a) > -200 || S.some((st) => gdist(a, st) < st.radius + 220)) continue;
-      let bi = -1, bd = Infinity;
-      for (let j = Math.floor(M.pts.length * 0.25); j < M.pts.length; j++) {
-        const p = M.pts[j]; if (out(p) || seaF(sea, p) > -80 || S.some((st) => gdist(p, st) < st.radius + 140)) continue;
-        const d = dist(p, a); if (d < bd) { bd = d; bi = j; }
-      }
-      if (bi < 0 || bd < 350 || bd > 1800) continue;
-      const f = flowPath(a, M.pts[bi], rng, obst([], a));
-      if (!f.ok || hitsTown(f.pts, [])) continue;
-      // a stream finds its own valley: it may not run alongside other water before it joins
-      const lead = f.pts.slice(0, Math.floor(f.pts.length * 0.8));
-      if (waters.some((wt) => lead.some((p) => Math.abs(p.x - wt.pts[0].x) < 500 && Math.abs(p.y - wt.pts[0].y) < 400 && polyDist(p, wt.pts) < wt.w / 2 + 200))) continue;
-      const [sp] = smoothCourse(f.pts, f.pts.map(() => 0));
-      waters.push(...addRiver(world, sp, (i) => 10 + 12 * i / sp.length)); k++;
-    }
+  for (const T of L.tribs) {
+    const end = T.pts[T.pts.length - 1];
+    if (bentNear.some((i) => landGd(end, at[i]) < radii[i] + 520)) continue;   // its river was moved over to run through a town
+    const p = T.pts.map(loc), [cp, cw] = clip(p, p.map((_, i) => 10 + 12 * i / p.length));
+    if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
 
   // whole river courses, from the pieces they were drawn in (each course's pieces share their end points)
@@ -2021,7 +2044,7 @@ function buildOverview(list) {
       if (gi > 0 && gates[gi][0] > gates[0][0] * 1.35 + 150) break;   // not a long way round to another gate
       const [pa, qa] = fork(S[a], S[a].exits[gates[gi][1]]), [pb, qb] = fork(S[b], S[b].exits[gates[gi][2]]);
       for (let t = 0; t < 5 && !(best && best.c === 0); t++) {
-        const r = gi === 0 && t === 0 ? rng : rngOf(a * 7919 + b * 104729 + gi * 31 + t * 977 + 13);
+        const r = rngOf(hashStr([list[a].key, list[b].key].sort().join(">")) + gi * 31 + t * 977);   // the same road between the same two towns, whatever else is built
         const pts = bankRoad([pa].concat(wanderBetween(qa, qb, r)).concat([pb]), rw), c = crossings(pts);
         if (!best || c < best.c) best = { pts, c };
       }
@@ -2069,13 +2092,13 @@ function buildOverview(list) {
     for (const st of S) { const td = Math.hypot((gx - st.center.x) / 1.2, (gy / 2 - st.center.y) / 0.72) - st.radius; if (td < 600) f *= smooth((td - 120) / 460); }
     return f;
   };
-  world.terrain = ranges.map((rg, k) => new Terrain(rg.peaks.map((pk) => ({ x: pk.x, y: pk.y, w: pk.w, h: pk.w * (k === 0 ? 0.34 : 0.42) })), carve, 4111 + k * 977));
+  world.terrain = ranges.map((rg) => new Terrain(rg.peaks.map((pk) => ({ x: pk.x, y: pk.y, w: pk.w, h: pk.w * (rg.wall ? 0.34 : 0.42) })), carve, 4111 + rg.id * 977, O));
   const onMountain = (p) => world.terrain.some((t) => t.covered(p.x, p.y));
   world.onMountain = onMountain;
   for (const pk of peaks) world.blockers.push({ x: pk.x - pk.w * 0.6, y: pk.y - pk.w * 0.75, w: pk.w * 1.2, h: pk.w * 0.8, peak: true });
   S.forEach((st, i) => {
     const ends = Object.values(st.exits).map((e) => { const d = GP(V(e.x - st.center.x, e.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return [e, SP(V(GP(e).x + d.x / l * 160, GP(e).y + d.y / l * 160))]; });
-    addFarms(world, rng, st, ends.concat(roads.filter((r) => r.some((p) => gdist(p, st) < st.radius + 500))), Math.min(6, 1 + Math.floor(towns[i].lots.length / 2)), waters, towns[i].lots.length >= 5 ? 1 : 0);
+    addFarms(world, rngOf(hashStr(list[i].key) ^ 0xfa53), st, ends.concat(roads.filter((r) => r.some((p) => gdist(p, st) < st.radius + 500))), Math.min(6, 1 + Math.floor(towns[i].lots.length / 2)), waters, towns[i].lots.length >= 5 ? 1 : 0);
   });
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
   addWear(world);
@@ -2091,7 +2114,7 @@ function buildOverview(list) {
     if (nearRoad(roadPts, p, 80, 50)) return true;
     if (onMountain(p) || onMountain(V(p.x, p.y - 50))) return true;
     return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
-  });
+  }, O);
   return world;
 }
 
