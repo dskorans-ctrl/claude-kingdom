@@ -1,0 +1,157 @@
+# Kingdom Village
+
+A medieval kingdom that grows from your own Claude Code activity. Every Claude Code project you work in
+becomes its **own village**, and the kingdom map shows them all, sized by activity. Click one to enter it.
+
+It reads only metadata from your local `~/.claude/projects` logs (see below). Nothing is sent anywhere:
+the page is served from your own machine. A fresh clone starts empty and fills in from your sessions.
+
+- **Buildings** grow from each project's history. Every session adds a house. Houses grow from huts to cottages to
+  townhouses as tokens per session rise. A tavern appears at 150 assistant turns and woodsheds for subagent work. A church rises in
+  four stages at 20M, 60M, 150M and 400M tokens, and the town hall arrives at 250M. The rules are in `scripts/plan.gd`.
+- **Villagers** are live work. One villager walks the streets for each Claude Code session active in the last 5 minutes,
+  and each live subagent carries logs or stone to the building site.
+- **Layout** is seeded by the project's folder name, so a village looks the same on every run.
+- **Season** follows today's date, and **day and night** follow your local clock.
+
+![A fresh kingdom before any projects](screenshots/empty-kingdom.jpg)
+
+## Quick start (browser)
+
+Needs Python 3 and nothing else.
+
+```bash
+git clone <this repo> kingdom-village && cd kingdom-village
+```
+
+```bash
+python3 web/serve.py
+```
+
+Open **http://127.0.0.1:8770/**. The server runs the collector every 15 seconds, and the page reloads the feed every 3
+seconds, so villages update live while you work in Claude Code.
+
+- `--port 9000` changes the port.
+- `--lan` opens it to other devices on your network, for example your phone on the same Wi-Fi (`http://<your-mac>.local:8770/`).
+  Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this machine.
+- `#v=<project key>` in the URL opens a village directly. The key is the folder name under `~/.claude/projects/`.
+- `?season=summer&hour=21.5` forces a season or time. F5 cycles the season and F6 the time of day.
+
+Controls: drag to pan, scroll or pinch to zoom, arrow keys to pan. Click a village to enter it and press Esc or
+**Kingdom map** to go back.
+
+### Start at login (macOS, optional)
+
+`web/com.kingdomvillage.web.plist` is a launchd template. This fills in your paths, installs it and starts it:
+
+```bash
+sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__PYTHON__#$(command -v python3)#g" web/com.kingdomvillage.web.plist > ~/Library/LaunchAgents/com.kingdomvillage.web.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomvillage.web.plist
+```
+
+The log is `~/Library/Logs/kingdom-village-web.log`. To turn it off:
+
+```bash
+launchctl bootout gui/$(id -u)/com.kingdomvillage.web && rm ~/Library/LaunchAgents/com.kingdomvillage.web.plist
+```
+
+## What the collector reads (metadata only)
+
+`collector/collect.py` scans `~/.claude/projects/*/**.jsonl`. From each line it reads only `type`, `timestamp`,
+`isSidechain`, `message.id` and the token counts in `message.usage`. It never copies message text, prompts, tool
+output, titles (`customTitle`) or `lastPrompt`. Byte offsets are saved in `data/collector-state.json`, so later runs
+read only new lines. The generated feed is `data/activity.json`. Both are git-ignored: never commit them.
+
+- Git worktree folders (`…--claude-worktrees-…`) fold into their parent project.
+- Scratch and tmp folders and `ssh-*` folders all go into one **Outskirts** hamlet, with counts only.
+- "Tokens" means input + output + cache-creation tokens. Cache reads are left out.
+
+Run it by hand with `python3 collector/collect.py` (once) or `python3 collector/collect.py --loop 15`.
+
+## Configure (`config/projects.json`)
+
+Keys are folder names under `~/.claude/projects/` (your project's path with every non-alphanumeric character as `-`).
+
+```json
+{
+  "rename":  { "-Users-me-code-my-app": "My App" },
+  "hide":    ["-Users-me-code-secret-thing", "outskirts"],
+  "remotes": [{ "name": "Laptop", "host": "me@laptop.local" }],
+  "fold":    { "Laptop:-Users-me-clients-": "Laptop:-Users-me-clients" }
+}
+```
+
+- `rename` gives a village a display name.
+- `hide` takes a folder key, a display name, or `"outskirts"` to drop the hamlet.
+- `remotes` lists other machines to include over SSH (key login, `python3` on the far side). Their projects merge into
+  same-named villages here.
+- `fold` folds every remote folder that starts with a prefix into one village, so sub-folder names never show.
+
+The next collector run (within 15 s) picks up changes. Your edited `config/projects.json` holds your own project
+names: keep it out of any public fork (`git update-index --skip-worktree config/projects.json`).
+
+## Desktop version (Summer Engine / Godot, optional)
+
+The same kingdom also runs as a Godot 4 game made with Summer Engine. Open this folder in
+Summer (`summer run .`) and press Play. It runs the collector itself every 15 seconds. The desktop art in `assets/` is
+cut from a painted kingdom; the web page draws all of its own art in code and is the more complete version.
+
+## The web kingdom
+
+- **Town plan (web).** Each village is laid out on the isometric grid. Two main roads cross at a cobbled
+  square, and the church, town hall and tavern face the square. Houses line parallel streets that bend
+  more the further they get from the centre.
+  - **Walls:** a village with 10 or more buildings walls its core in an irregular wall that follows the houses. The wall has towers at its corners and a gate where each main road leaves. The rest of the houses become suburbs along the roads outside. Villages start with a wooden palisade and watchtowers. They upgrade to stone walls at 22 buildings or once they have a town hall.
+    Where a river only cuts across the edge of the walled area (no houses beyond it), the wall turns back and follows the near bank instead of crossing the water. It only crosses with water gates where the river runs through the town. A gate whose road runs straight out over the river gets a gatehouse, with a portcullis, and a timber drawbridge with lifting chains, which reaches across to a track on the far bank.
+  - **Roads:** dirt in villages and between them. Cities get paved streets, and a road between two cities is paved too.
+  - **Houses** stand beside their street, stepped out from it until they clear it. They are never placed on a street or the river.
+  - **Countryside:** outside the walls are farms with crop rows, farmhouses and windmills. Roads leaving town never wander back through it.
+  - **Crowded centres:** above 100M tokens the town centre fills with terraces of narrow rowhouses along every street, from the square outwards. The infilled area grows with the tokens (it reaches most of the walled town by about 1.5B).
+    From about 600M, lanes cut across between the streets, so the interior becomes blocks lined with rowhouses on all sides. Each rowhouse differs in height, colour, walls and roof (eaves or a gable to the street), and some on the main streets have shop fronts.
+  - **River towns:** at least three towns stand on a river. Large ones have the river running through the middle, with a bridge on the high street and water gates in the wall. Streams join the river from the woods.
+- **Kingdom map (web).** Villages sit well apart, and winding roads run gate to gate. They are laid out in a band between the mountains to the north and the sea to the south-east, neither of which is ever built on, so as more projects arrive the kingdom grows wider to the east and west rather than taller. Mountain ranges are
+  unbroken chains in the open country, and some run off the edge of the map. Rivers rise at the foot of the mountains, run through
+  the river towns and widen on their way to the sea in the south-east corner, which has a sandy beach and surf.
+  A river that can't reach the coast directly goes round the south of the towns, or joins another river.
+  Tributaries from the hills join them. Rivers wind in long, easy meanders with no sharp kinks, and a river coming to a town lines up with the town's own channel before it flows in, so it never hooks back round the walls. Streams don't run alongside other water before they join it. A river never doubles back to rejoin itself. Every road that
+  crosses water gets a bridge, in stone on paved roads. A road never crosses a river only to cross straight back: it follows the near bank instead. Where a road runs beside a river, its verge keeps clear of the water, so roads only meet rivers on bridges. Towns that stand close together get a road of their own, even where the network already joins them the long way round.
+  The north-west corner is a great massif of peaks that closes off the map. It stands back from the towns by the full width of its slopes, with forest between, and is cut off cleanly at the map's west edge. Mountains are real low-poly terrain: each range is a heightfield of ridged noise, drawn as flat-shaded facets. Snow lies on the gentler slopes, dark rock shows on the steep faces, the west faces catch the sun, and the peaks cast shadows across the slopes and the ground below. In summer the snow stays on the summits and grass covers the foothills. In winter the snow comes down to the valleys. Valleys are carved out where roads and rivers pass through, and around towns. Forest grows up the foothills to where the rock begins. Zoom goes out to 0.125× to see the whole kingdom.
+- **Look (web).** The look is painted and pre-rendered:
+  a low sun from the north-west with crisp, cool, long shadows, a warm contrast grade by day with a soft vignette, amber dusk, lit windows and glows at night.
+  - **Weathering:** roofs mix three tile tones with odd replaced tiles, ridge caps, rain streaks and moss low on the slope. Plaster walls have grime at the foot,
+    streaks from the eaves and patches of fallen render showing stone, and windows have light frames. Wall feet sit in dark contact shade.
+  - **Vegetation:** tree crowns are built from irregular leaf clusters, each with its own tint, lit from the top left with dark gaps and undersides. Pines have ragged tiers.
+    Bushes stand round the houses.
+  - **Art kit (`web/art3d.js`):** every building, tree, wall, tower, mill and prop is a small 3D model rendered in the page by a software rasterizer, once per season, then cached.
+    Materials are drawn per pixel: plaster with timber frames and braces, stone courses, planks, logs, thatch, clay tile, slate and shingles, with windows, doors and a clock.
+    The sun lights the west faces, and in winter snow settles on the roofs. Houses vary by position (colours, chimneys, door side) and turn to face the high street.
+  - **Church and civic buildings:** a wooden chapel with a belfry, then a stone church with a bellcote, then a west tower, then a large church with a transept and a spire.
+    The town hall has a clock tower, and the tavern has a stone wing and a hanging sign.
+  - **Yards and props:** where there is room, houses get a fenced vegetable garden or a paddock with a haystack. Woodpiles, barrels, crates, carts and haystacks stand against the walls. None go on roads, water, walls or other houses.
+  - **Bridges:** stone bridges have arches over the water (several on wide rivers), with parapets and voussoirs round each arch.
+    Wooden bridges have a timber arch, posts and hand rails. Villagers walk up and over the deck.
+  - **Ground:** painted per pixel from distance fields at full resolution in villages. Meadows have gentle relief lit from the north-west, grain and tufts, pale dry patches,
+    a broad drift of colour, and flowers in spring and summer. The earth is trodden bare round every house.
+    Dirt roads have frayed verges, two wheel ruts with grass on the hump between, and pebbles. Paved roads and the square are cobbled with rounded stones and kerbs.
+    Rivers have muddy banks with reeds and stones, and shallows that deepen to the middle. The water moves: slicks of sky, troughs and glints drift downstream all the time,
+    faster in narrow streams. In winter they freeze from the banks and only the open channel moves.
+    Where a river reaches the coast it cuts through the beach, widens into a mouth and its paler water fans out into the bay; the surf parts round it.
+  - **Street lamps:** small iron lamps stand in step along paved city streets and round the square, and here and there beside a country road. They light up at dusk.
+  - **Snow:** in winter snow lies on the roofs, banks up against the foot of every wall (deepest in the corners), and piles in lumpy drifts on the ground round each house.
+  - **Smoke and fires:** in winter every chimney trails a wisp of smoke. Campfires with a ring of stones and log seats sit in clearings beside the roads outside towns, flickering and smoking, and glow at night.
+  - **Shadows:** each model's shadow is its real shape pressed onto the ground along the sunlight and softened, with darker ground around the base, so buildings sit on the ground.
+    Trees cast slightly shorter shadows, with the trunk's shadow joining the crown's. A mirrored tree casts its own shadow, so every shadow falls away from the sun. Mountains cast their shadows onto their own slopes and onto the ground to the east.
+  - **Forest:** trees are kept back from walls and towers, so no crown hangs over a wall.
+
+## Files
+
+- `web/`: the browser version: `serve.py`, `index.html`, `village.js` (world, layout, ground, rendering) and `art3d.js` (code-drawn 3D art).
+- `collector/collect.py`: the activity collector.
+- `config/projects.json`: renames, hides, remotes and folds (blank by default).
+- `data/`: generated feed and offsets (git-ignored).
+- `scripts/`, `shaders/`, `main.tscn`, `project.godot`: the Godot desktop game. `assets/`: its art. `tools/extract_art.py` rebuilt it from the source painting (not included).
+- `tests/autopilot/`: a Godot smoke test.
+
+## Contributing
+
+Fork it, point it at your own Claude Code history and build. Before you push, check that `data/` holds no
+generated files and that `config/projects.json` and any screenshots don't show project names you'd rather keep private.

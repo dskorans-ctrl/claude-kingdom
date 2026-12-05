@@ -1,0 +1,852 @@
+// Kingdom Village (web): the art kit, drawn in code.
+// Buildings, trees, town walls, towers and mill bodies are small 3D models, rendered once per season
+// into cached sprites by a tiny software rasterizer. Every model is lit by the same sun as the ground
+// and casts its shadow from its real shape, so nothing looks cut out and pasted on.
+//
+// World space: u and v run along the ground (the town's streets follow them), z is up. The screen is
+// x = u - v, y = (u + v) / 2 - z, the same isometric view as village.js.
+"use strict";
+const A3 = (() => {
+  const OUT_HI = 3, OUT_LO = 1;   // sprite pixels per world unit: crisp up to 3x zoom, or a quick version for the wide view
+  let OUT = OUT_HI;
+  const SS = 2;           // supersampling per output pixel, for smooth edges
+  const nrm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const SUN = nrm([-1.25, 0.75, 1.2]);           // toward the sun: fairly low, from the west-north-west, for long shadows
+  const proj = (p) => [p[0] - p[1], (p[0] + p[1]) / 2 - p[2]];
+  const ground = (p) => [p[0] - SUN[0] * p[2] / SUN[2], p[1] - SUN[1] * p[2] / SUN[2], 0], groundSun = ground;
+  const hash = (a, b) => { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const vn = (x, y) => {
+    const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+  };
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+
+  // ---------------------------------------------------------------- palette (muted, warm, a little dusty)
+  const C = {
+    plaster: [214, 203, 176], white: [224, 218, 200], ochre: [204, 180, 136], timber: [74, 56, 40], dtimber: [54, 42, 32],
+    stone: [142, 134, 120], dstone: [112, 106, 96], sand: [168, 150, 118], planks: [126, 96, 66], logs: [112, 84, 56],
+    thatch: [172, 146, 98], moss: [124, 126, 82], tile: [150, 82, 60], dtile: [106, 66, 54], slate: [104, 108, 116],
+    shingle: [112, 98, 82], glass: [38, 42, 50], frame: [62, 46, 32], door: [96, 66, 40], snow: [236, 240, 246],
+  };
+
+  // ---------------------------------------------------------------- materials: albedo at a point on a face
+  // s runs along the face from its left end on screen, t is height (walls) or distance up the slope (roofs)
+  function matColor(m, s, t, f, seed) {
+    const k = m.k;
+    if (m.plinth && f.wall && t - f.zb < m.plinth) return stone(s, t, seed, m.pc || C.stone);
+    if (k === "plaster" || k === "timber") {
+      let c = mul(m.c || C.plaster, 0.9 + 0.1 * vn(s / 6, t / 6) + 0.06 * vn(s / 1.7, t / 1.7));
+      const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
+      if (fz < 10) c = mix(c, [86, 74, 56], 0.5 * Math.pow(1 - fz / 10, 1.4) * (0.6 + 0.4 * vn(s / 2, t)));   // splash and grime at the foot
+      const rs = vn(s / 1.6, t / 22);                                                       // rain streaks down from the eaves
+      if (rs > 0.6) c = mul(c, 1 - (rs - 0.6) * 0.45 * (tz < 12 ? 1 : 0.6));
+      if (k === "plaster") {
+        const lp = vn(s / 5 + 3.1, t / 4 + seed * 0.37);                                   // render fallen away, showing stone
+        if (lp > 0.79) { const st = stone(s, t, seed, [138, 112, 90]); c = lp > 0.81 ? st : mix(c, [120, 108, 90], 0.6); }
+      }
+      if (k === "timber" && f.wall) {
+        const tc = m.tc || C.timber, post = m.post || 11, sp = ((s % post) + post) % post;
+        if (sp < 2.1 || s < 1.8 || s > f.sw - 1.8) return mul(tc, 0.9 + 0.2 * vn(s * 2, t / 3));
+        for (const fl of m.floors || []) if (Math.abs(t - fl) < 1.2) return mul(tc, 0.95 + 0.1 * vn(s / 2, t));
+        if (f.top != null && f.top - t < 1.6) return tc;
+        if (m.brace && t > (m.floors && m.floors[0] || 0) + 1) {          // diagonal braces in the upper panels
+          const panel = Math.floor(s / post), x = sp - 2.1, h = post - 2.1, lo = m.floors ? m.floors[m.floors.length - 1] : f.zb;
+          const y = (t - lo) / Math.max(1, ((f.top ?? t) - lo)) * h;
+          if (panel % 2 === 0 && Math.abs(x - y) < 1.1) return tc;
+          if (panel % 2 === 1 && Math.abs(h - x - y) < 1.1) return tc;
+        }
+      }
+      return c;
+    }
+    if (k === "stone") return stone(s, t, seed, m.c || C.stone);
+    if (k === "planks") {
+      const b = Math.floor(s / 3.6), e = s - b * 3.6, c = mul(m.c || C.planks, 0.86 + 0.24 * hash(b, seed) + 0.08 * vn(s, t / 7));
+      return e < 0.55 ? mul(c, 0.62) : c;
+    }
+    if (k === "logs") {
+      const r = Math.floor(t / 3.2), e = t - r * 3.2, c = mul(m.c || C.logs, 0.9 + 0.16 * hash(r, seed) + 0.06 * vn(s / 3, r));
+      return mul(c, 0.72 + 0.34 * Math.sin(Math.PI * e / 3.2));
+    }
+    if (k === "thatch") {
+      const base = m.c || C.thatch, st = vn(s * 1.6, t / 5) * 0.55 + vn(s * 5, t / 2) * 0.25, layer = (t % 5.5) < 0.8 ? 0.78 : 1;
+      let c = mul(base, (0.74 + 0.42 * st) * layer);
+      c = mix(c, [118, 104, 80], Math.max(0, vn(s / 10, t / 8) - 0.45) * 0.9);                  // grey weathered patches
+      if (m.moss) c = mix(c, [96, 108, 64], Math.max(0, vn(s / 9, t / 9) - 0.45) * 1.4);
+      if (t < 2.4) c = mul(c, 0.7);                                                         // the cut edge at the eave
+      return c;
+    }
+    if (k === "tile" || k === "slate" || k === "shingle") {
+      const rh = k === "slate" ? 3 : k === "tile" ? 3.8 : 3.4, tw = k === "slate" ? 4.6 : k === "tile" ? 4.4 : 3.4;
+      const r = Math.floor(t / rh), e = (t - r * rh) / rh, sx = s + (r % 2) * tw / 2, ti = Math.floor(sx / tw), ex = sx - ti * tw;
+      const base = m.c || C[k], hv = hash(ti * 7 + r, seed);
+      // three tones of tile, a few odd ones (replaced, burnt, faded), and broad weathering across the roof
+      let c = hv < 0.12 ? mul(base, 0.68) : hv > 0.9 ? mix(base, [176, 150, 120], 0.35) : mul(base, 0.84 + 0.3 * hash(ti * 3 + r * 5, seed + 1));
+      c = mul(c, 0.86 + 0.22 * vn(s / 14, t / 10));
+      c = mul(c, e < 0.2 ? 0.58 : 0.84 + 0.26 * e);                                          // each course overlaps the one below
+      if (ex < 0.5) c = mul(c, 0.72);
+      const tt = f.t1 != null ? f.t1 - t : 99;
+      if (tt < 1.6) c = mul(mix(base, [120, 110, 100], 0.3), 0.92);                           // ridge cap
+      const streak = vn(s / 2.2, t / 26);                                                   // rain streaks and soot down the slope
+      if (streak > 0.68) c = mul(c, 1 - (streak - 0.68) * 0.9);
+      const mz = vn(s / 7, t / 7) * 0.7 + vn(s / 2, t / 2) * 0.3, mt = m.moss ? 0.5 : k === "slate" ? 0.72 : 0.64;
+      if (mz > mt && t < (f.t1 || 99) * 0.7) c = mix(c, [92, 104, 60], Math.min(0.6, (mz - mt) * 2.2));   // moss, low on the roof
+      return c;
+    }
+    if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
+    if (k === "flat") return m.c;
+    return [255, 0, 255];
+  }
+  function stone(s, t, seed, base) {
+    const rh = 4.2, r = Math.floor(t / rh), e = t - r * rh, off = (r % 2) * 3.7, L = 6.5 + 2.5 * hash(r, 11);
+    const b = Math.floor((s + off) / L), ex = (s + off) - b * L, h = hash(b * 31 + r, seed);
+    let c = mul(base, 0.8 + 0.32 * h + 0.07 * vn(s / 2, t / 2));
+    c = mix(c, [150, 136, 110], hash(b + 5, r + seed) * 0.25);
+    if (e < 0.6 || ex < 0.6) c = mul(base, 0.62);
+    return c;
+  }
+  // windows, doors, a clock: drawn on the face before its material
+  function decal(f, s, t) {
+    for (const d of f.dec || []) {
+      const x = s - d.s, y = t - d.t;
+      if (x < 0 || x > d.w || y < 0 || y > d.h + (d.arch ? d.w / 2 : 0)) continue;
+      let inside = y <= d.h;
+      if (d.arch && !inside) { const cx = d.w / 2, dy = y - d.h; inside = (x - cx) ** 2 + dy * dy <= cx * cx; }
+      if (!inside) continue;
+      if (d.k === "clock") {
+        const cx = d.w / 2, cy = d.h / 2, r = Math.hypot(x - cx, y - cy);
+        if (r > cx) continue; if (r > cx - 0.9) return C.frame;
+        const a = Math.atan2(y - cy, x - cx);
+        if ((Math.abs(a - 1.1) < 0.12 && r < cx * 0.7) || (Math.abs(a - Math.PI / 2) < 0.14 && r < cx * 0.85)) return C.dtimber;
+        return [226, 218, 196];
+      }
+      if (d.k === "gate") {   // a gateway: a dressed stone arch, dark passage, the portcullis half raised
+        const ring = y > d.h ? (x - d.w / 2) ** 2 + (y - d.h) ** 2 > (d.w / 2 - 1.2) ** 2 : x < 1.2 || x > d.w - 1.2;
+        if (ring) return mul([150, 140, 124], 0.85 + 0.2 * hash(Math.floor(x * 1.3 + y), 4));
+        if (y > d.h * 0.45 && ((x - 1.2) % 1.9 < 0.5 || y % 2.3 < 0.5)) return [62, 58, 54];
+        return y > d.h * 0.45 ? [26, 24, 24] : [34, 30, 28];
+      }
+      const fw = 0.85, edge = x < fw || x > d.w - fw || y < fw || (!d.arch && y > d.h - fw);
+      if (d.k === "door") {
+        if (edge) return C.dtimber;
+        const b = Math.floor((x - fw) / 2.4), e2 = (x - fw) - b * 2.4;
+        const c = mul(d.c || C.door, 0.85 + 0.25 * hash(b, 3) + 0.06 * vn(x, y / 5));
+        if (Math.abs(y - d.h * 0.62) < 0.6 || Math.abs(y - d.h * 0.22) < 0.6) return mul(c, 0.7);
+        return e2 < 0.45 ? mul(c, 0.68) : c;
+      }
+      if (d.k === "win") {
+        const fr = f.mat && (f.mat.k === "plaster" || f.mat.k === "stone") ? [204, 196, 176] : C.frame;
+        if (edge) return fr;
+        if (Math.abs(x - d.w / 2) < 0.4 || Math.abs(y - d.h * 0.55) < 0.4) return fr;
+        if (y > d.h - 1.6) return mul(C.glass, 0.6);                                           // the recess under the head
+        const g = mix(C.glass, [92, 104, 116], Math.max(0, 0.6 - (x / d.w) - (1 - y / d.h) * 0.4));
+        return g;
+      }
+      if (d.k === "sill") return mul(C.stone, 1.1);
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- model building
+  class Model {
+    constructor(seed) { this.f = []; this.seed = seed; this.chims = []; }
+    face(pts, mat, center, o = {}) {
+      let n = [0, 0, 0];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+      }
+      n = nrm(n);
+      const ctr = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
+      if (dot(n, [ctr[0] - center[0], ctr[1] - center[1], ctr[2] - center[2]]) < 0) n = [-n[0], -n[1], -n[2]];
+      const wall = Math.abs(n[2]) < 0.2;
+      let e1 = Math.hypot(n[0], n[1]) < 1e-6 ? [1, 0, 0] : nrm([-n[1], n[0], 0]);
+      if (e1[0] - e1[1] < 0) e1 = [-e1[0], -e1[1], -e1[2]];
+      let e2 = wall ? [0, 0, 1] : nrm(cross(n, e1)); if (e2[2] < 0) e2 = [-e2[0], -e2[1], -e2[2]];
+      const s0 = Math.min(...pts.map((p) => dot(p, e1))), s1 = Math.max(...pts.map((p) => dot(p, e1)));
+      const t0 = wall ? 0 : Math.min(...pts.map((p) => dot(p, e2))), t1 = wall ? null : Math.max(...pts.map((p) => dot(p, e2))) - t0;
+      const zs = pts.map((p) => p[2]);
+      if (o.abs) this.f.push({ pts, mat, n, d: dot(n, pts[0]), vis: n[0] + n[1] + n[2], wall, e1, e2, s0: 0, t0: 0, t1: null, sw: 1e9,
+        zb: o.zb ?? Math.min(...zs), top: null, eave: false, dec: null, roof: false, nosnow: !!o.nosnow, noshadow: !!o.noshadow });
+      else this.f.push({ pts, mat, n, d: dot(n, pts[0]), vis: n[0] + n[1] + n[2], wall, e1, e2, s0, t0, t1, sw: s1 - s0,
+        zb: o.zb ?? Math.min(...zs), top: o.top ?? (wall ? Math.max(...zs) : null), eave: o.eave ?? null, dec: o.dec || null, roof: !wall && n[2] > 0.25, nosnow: !!o.nosnow, noshadow: !!o.noshadow });
+    }
+    // a box; o.dec = { u: [...], v: [...] } decals on the +u and +v faces; o.top = material for the top or null
+    box(u0, u1, v0, v1, z0, z1, mat, o = {}) {
+      const c = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], w = { zb: z0, eave: o.eave ?? null };
+      this.face([[u1, v0, z0], [u1, v1, z0], [u1, v1, z1], [u1, v0, z1]], mat, c, { ...w, dec: o.dec && o.dec.u });
+      this.face([[u0, v1, z0], [u1, v1, z0], [u1, v1, z1], [u0, v1, z1]], mat, c, { ...w, dec: o.dec && o.dec.v });
+      this.face([[u0, v0, z0], [u0, v1, z0], [u0, v1, z1], [u0, v0, z1]], mat, c, w);
+      this.face([[u0, v0, z0], [u1, v0, z0], [u1, v0, z1], [u0, v0, z1]], mat, c, w);
+      if (o.top !== null) this.face([[u0, v0, z1], [u1, v0, z1], [u1, v1, z1], [u0, v1, z1]], o.top || mat, c);
+    }
+    // a pitched roof over [u0,u1]x[v0,v1] from wall height z1, ridge along axis "u" or "v"
+    gable(u0, u1, v0, v1, z1, rise, axis, mat, oh, gmat, gdec) {
+      const F = { k: "fascia" }, th = 1.4;
+      if (axis === "v") {   // mirror the u version
+        const sw = (p) => [p[1], p[0], p[2]], tmp = new Model(this.seed);
+        tmp.gable(v0, v1, u0, u1, z1, rise, "u", mat, oh, gmat, gdec);
+        for (const f of tmp.f) this.face(f.pts.map(sw), f.mat, [(u0 + u1) / 2, (v0 + v1) / 2, z1 - 5], { dec: f.dec, zb: f.zb, top: f.top });
+        return;
+      }
+      const vm = (v0 + v1) / 2, k = rise / ((v1 - v0) / 2), ze = z1 - oh * k, zr = z1 + rise, c = [(u0 + u1) / 2, vm, z1 - 5];
+      const a = u0 - oh, b = u1 + oh;
+      this.face([[a, v1 + oh, ze], [b, v1 + oh, ze], [b, vm, zr], [a, vm, zr]], mat, c);
+      this.face([[a, v0 - oh, ze], [a, vm, zr], [b, vm, zr], [b, v0 - oh, ze]], mat, c);
+      this.face([[a, v1 + oh, ze], [b, v1 + oh, ze], [b, v1 + oh, ze - th], [a, v1 + oh, ze - th]], F, c, { nosnow: true });
+      this.face([[b, v1 + oh, ze], [b, vm, zr], [b, vm, zr - th], [b, v1 + oh, ze - th]], F, c, { nosnow: true });
+      this.face([[b, v0 - oh, ze], [b, vm, zr], [b, vm, zr - th], [b, v0 - oh, ze - th]], F, c, { nosnow: true });
+      this.face([[u1, v0, z1], [u1, v1, z1], [u1, vm, zr]], gmat, c, { zb: z1, top: zr, dec: gdec });
+      this.face([[u0, v0, z1], [u0, v1, z1], [u0, vm, zr]], gmat, c, { zb: z1, top: zr });
+    }
+    pyramid(u0, u1, v0, v1, z1, rise, mat, oh = 2) {
+      const a = u0 - oh, b = u1 + oh, p = v0 - oh, q = v1 + oh, ze = z1 - oh * rise / ((u1 - u0) / 2 + 0.01) * 0.4;
+      const ap = [(u0 + u1) / 2, (v0 + v1) / 2, z1 + rise], c = [ap[0], ap[1], z1];
+      this.face([[a, q, ze], [b, q, ze], ap], mat, c); this.face([[b, p, ze], [b, q, ze], ap], mat, c);
+      this.face([[a, p, ze], [a, q, ze], ap], mat, c); this.face([[a, p, ze], [b, p, ze], ap], mat, c);
+    }
+    // an n-sided upright prism (round towers, mill bodies), narrowing to r1 at the top
+    prism(cu, cv, r0, r1, z0, z1, n, mat, o = {}) {
+      const c = [cu, cv, (z0 + z1) / 2];
+      for (let i = 0; i < n; i++) {
+        const a0 = (i / n) * Math.PI * 2 + 0.3, a1 = ((i + 1) / n) * Math.PI * 2 + 0.3;
+        this.face([[cu + Math.cos(a0) * r0, cv + Math.sin(a0) * r0, z0], [cu + Math.cos(a1) * r0, cv + Math.sin(a1) * r0, z0],
+          [cu + Math.cos(a1) * r1, cv + Math.sin(a1) * r1, z1], [cu + Math.cos(a0) * r1, cv + Math.sin(a0) * r1, z1]], mat, c, { zb: z0, dec: i === o.decSide ? o.dec : null });
+      }
+    }
+    cone(cu, cv, r, z1, rise, n, mat) {
+      const ap = [cu, cv, z1 + rise], c = [cu, cv, z1];
+      for (let i = 0; i < n; i++) {
+        const a0 = (i / n) * Math.PI * 2 + 0.3, a1 = ((i + 1) / n) * Math.PI * 2 + 0.3;
+        this.face([[cu + Math.cos(a0) * r, cv + Math.sin(a0) * r, z1], [cu + Math.cos(a1) * r, cv + Math.sin(a1) * r, z1], ap], mat, c);
+      }
+    }
+    chimney(u, v, zTop, h = 9, w = 4.5) { this.chims.push([u, v, zTop + 1]); this.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, zTop - h - 6, zTop, { k: "stone", c: C.dstone }, { top: { k: "flat", c: [52, 46, 42] } }); }
+    mirror() { const m = new Model(this.seed); for (const f of this.f) m.face(f.pts.map((p) => [p[1], p[0], p[2]]), f.mat, [0, 0, -50], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow }); m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); return m; }
+  }
+
+  // ---------------------------------------------------------------- rasterizer
+  function render(model, season, opts = {}) {
+    const faces = model.f, S = OUT * SS, winter = season === "winter";
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const f of faces) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+    x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1; x1 = Math.ceil(x1) + 1; y1 = Math.ceil(y1) + 1;
+    const W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3);
+    for (const f of faces) {
+      if (f.vis <= 0.02) continue;
+      const q = f.pts.map((p) => { const r = proj(p); return [(r[0] - x0) * S, (r[1] - y0) * S]; });
+      let area = 0; for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; area += a[0] * b[1] - b[0] * a[1]; }
+      if (Math.abs(area) < 0.5) continue;
+      const sg = Math.sign(area);
+      const bx0 = Math.max(0, Math.floor(Math.min(...q.map((p) => p[0])))), bx1 = Math.min(W - 1, Math.ceil(Math.max(...q.map((p) => p[0]))));
+      const by0 = Math.max(0, Math.floor(Math.min(...q.map((p) => p[1])))), by1 = Math.min(H - 1, Math.ceil(Math.max(...q.map((p) => p[1]))));
+      const ndl = Math.max(0, dot(f.n, SUN)), sky = Math.max(0, f.n[2]);
+      for (let py = by0; py <= by1; py++) for (let px = bx0; px <= bx1; px++) {
+        const X = px + 0.5, Y = py + 0.5;
+        let ok = true;
+        for (let i = 0; i < q.length && ok; i++) { const a = q[i], b = q[(i + 1) % q.length]; if (((b[0] - a[0]) * (Y - a[1]) - (b[1] - a[1]) * (X - a[0])) * sg < -1e-6) ok = false; }
+        if (!ok) continue;
+        const sx = X / S + x0, sy = Y / S + y0, P0 = [sy + sx / 2, sy - sx / 2, 0], tt = (f.d - dot(f.n, P0)) / f.vis;
+        const P = [P0[0] + tt, P0[1] + tt, tt], depth = P[0] + P[1] + P[2], i = py * W + px;
+        if (depth <= zb[i]) continue;
+        zb[i] = depth;
+        const s = dot(P, f.e1) - f.s0, t = f.wall ? P[2] : dot(P, f.e2) - f.t0;
+        let col = decal(f, s, t) || matColor(f.mat, s, t, f, model.seed);
+        let snowy = false;
+        if (winter && f.roof && !f.nosnow && vn(s / 4, t / 4) + 0.35 > 0.5 && t > 1.5) { col = mul(C.snow, 0.94 + 0.06 * vn(s, t)); snowy = true; }
+        let drift = false;
+        if (winter && f.wall && f.zb < 0.5 && f.mat.k !== "flat") {   // a drift against the foot of the wall, deepest in the corners
+          const ec = Math.min(s, f.sw - s), dh = 2.4 + 3.6 * vn(s / 7 + model.seed, 3.7) + Math.max(0, 4 - ec) * 1.2;
+          if (P[2] < dh) { drift = true; col = mul(C.snow, 0.93 + 0.07 * vn(s * 1.5, P[2] * 2) - 0.12 * Math.max(0, 1 - (dh - P[2]) / 1.5)); }
+        }
+        // warm sunlight, cool sky in the shade, darker at the foot of walls and under the eaves
+        let lk = f.roof ? 0.28 + 1.0 * ndl + 0.08 * sky : 0.32 + 0.86 * ndl + 0.1 * sky;
+        if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) lk *= 1 - 0.22 * Math.max(0, 1 - (f.top - P[2]) / 4.5); }
+        if (drift) lk = Math.max(lk, 0.72 + 0.3 * ndl);
+        if (snowy) lk = Math.max(lk, 0.62 + 0.45 * ndl);                                          // snow keeps the sky light on the shaded slope
+        const warm = ndl * 0.62 / lk;
+        cb[i * 3] = col[0] * lk * (0.92 + 0.16 * warm); cb[i * 3 + 1] = col[1] * lk * (0.96 + 0.06 * warm); cb[i * 3 + 2] = col[2] * lk * (1.08 - 0.16 * warm);
+      }
+    }
+    // downsample to the sprite
+    const w = x1 - x0, h = y1 - y0, c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
+    const g = c.getContext("2d"), im = g.createImageData(c.width, c.height), px = im.data;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+      let r = 0, gg = 0, b = 0, n = 0;
+      for (let j = 0; j < SS; j++) for (let k = 0; k < SS; k++) { const i = (y * SS + j) * W + (x * SS + k); if (zb[i] > -1e8) { r += cb[i * 3]; gg += cb[i * 3 + 1]; b += cb[i * 3 + 2]; n++; } }
+      if (!n) continue;
+      const o = (y * c.width + x) * 4; px[o] = r / n; px[o + 1] = gg / n; px[o + 2] = b / n; px[o + 3] = Math.round(255 * n / (SS * SS));
+    }
+    g.putImageData(im, 0, 0);
+    // the shadow: every face pressed onto the ground along the sunlight, softened
+    let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity;
+    const shp = faces.filter((f) => !f.noshadow).map((f) => f.pts.map((p) => { const q = proj(ground(p)); sx0 = Math.min(sx0, q[0]); sx1 = Math.max(sx1, q[0]); sy0 = Math.min(sy0, q[1]); sy1 = Math.max(sy1, q[1]); return q; }));
+    sx0 = Math.floor(sx0) - 6; sy0 = Math.floor(sy0) - 6; sx1 = Math.ceil(sx1) + 6; sy1 = Math.ceil(sy1) + 6;
+    const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
+    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 0.8}px)`; sgx.fillStyle = "#1c2430";
+    sgx.beginPath();
+    for (const q of shp) { q.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sgx.lineTo(X, Y); else sgx.moveTo(X, Y); }); sgx.closePath(); }
+    if (shp.length) sgx.fill("nonzero");
+    const an = model.anchor || [0, 0];
+    const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
+    return { c, chims, ox: x0 - an[0], oy: y0 - an[1], w, h, shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 };
+  }
+
+  // ---------------------------------------------------------------- the buildings
+  // Each is centred on its footprint; its anchor is the front corner of the footprint on screen (the street side).
+  const win = (s, t, w = 4.2, h = 6) => ({ k: "win", s, t, w, h });
+  const door = (s, t, w = 5.5, h = 10, c) => ({ k: "door", s, t, w, h, c });
+  const awin = (s, t, w = 4, h = 8) => ({ k: "win", s, t, w, h, arch: true });
+  const adoor = (s, t, w = 7, h = 11) => ({ k: "door", s, t, w, h, arch: true });
+
+  function house(id, variant) {
+    const r = (k) => hash(variant * 13 + k, id.length * 7), m = new Model(variant * 977 + id.length);
+    const P = (lo, hi, k) => lo + (hi - lo) * r(k);
+    let U, V;
+    if (id === "hut") {
+      U = 26; V = 20; const H = 12;
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, { k: "logs" }, { top: null, dec: { v: [door(U / 2 - 4, 0, 5, 9)], u: [win(V / 2 - 7, 5, 3.6, 4)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 11, "u", { k: "thatch", c: mix(C.thatch, [150, 130, 90], r(2)) }, 3, { k: "planks" });
+    } else if (id.startsWith("cottage")) {
+      U = 42; V = 28; const H = 18;
+      const walls = id === "cottage_red" ? { k: "stone" } : id === "cottage_moss" ? { k: "planks", plinth: 3 } : { k: "plaster", c: mix(C.plaster, C.white, r(3)), plinth: 3.5 };
+      const roof = id === "cottage_red" ? { k: "tile", c: mix(C.tile, [160, 100, 70], r(4) * 0.5) } : id === "cottage_moss" ? { k: "thatch", c: C.moss, moss: true } : { k: "thatch" };
+      const ds = P(4, U - 12, 5);
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(ds, 0), win(ds > U / 2 ? 5 : U - 10, 7), win(ds > U / 2 ? ds - 9 : ds + 9, 7)], u: [win(V / 2 - 2, 7)] } });
+      const rise = roof.k === "thatch" ? 19 : 15;
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c });
+      m.chimney(P(-U / 2 + 6, U / 2 - 6, 6), 0, H + rise + 4);
+    } else if (id.startsWith("townhouse")) {
+      U = 32; V = 30; const H = 36, fl = 17, dark = id === "townhouse_dark";
+      const walls = { k: "timber", c: dark ? C.ochre : C.white, tc: dark ? C.dtimber : C.timber, floors: [fl], post: 10, brace: r(1) > 0.4, plinth: 4, pc: C.dstone };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: {
+        v: [door(5, 0, 6, 11), win(17, 5), win(24, 5), win(5, fl + 4), win(14, fl + 4), win(23, fl + 4)],
+        u: [win(5, 5), win(18, 5), win(5, fl + 4), win(18, fl + 4)] } });
+      const roof = dark ? { k: "tile", c: C.dtile } : { k: "slate" };
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 20, "v", roof, 3, walls, [win(U / 2 - 3, H + 4, 4, 5)]);
+      m.chimney(-U / 2 + 6, P(-6, 6, 7), H + 24);
+    } else if (id === "longhouse") {
+      U = 60; V = 26; const H = 20;
+      const walls = { k: "timber", c: C.plaster, floors: [], post: 12, brace: true, plinth: 3 };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(26, 0), win(6, 7), win(15, 7), win(38, 7), win(48, 7)], u: [win(V / 2 - 2, 7)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 16, "u", { k: "tile", c: mix(C.tile, C.dtile, r(2)) }, 3, { k: "plaster" });
+      m.chimney(-U / 2 + 12, 0, H + 20); m.chimney(U / 2 - 14, 0, H + 20);
+    } else if (id === "tavern") {
+      U = 54; V = 38; const H = 34, fl = 14;
+      const walls = { k: "timber", c: C.ochre, floors: [fl], post: 11, brace: true, plinth: fl, pc: C.stone };
+      // a lower wing behind, then the main house
+      m.box(-U / 2 - 24, -U / 2, -V / 2 + 4, V / 2 - 6, 0, 22, { k: "stone" }, { top: null, dec: { v: [win(8, 8), door(16, 0, 5, 9)] } });
+      m.gable(-U / 2 - 24, -U / 2 + 2, -V / 2 + 4, V / 2 - 6, 22, 12, "u", { k: "tile", c: C.dtile }, 2, { k: "stone" });
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: {
+        v: [door(22, 0, 9, 12), win(6, 4, 6, 6), win(38, 4, 6, 6), win(5, fl + 5), win(15, fl + 5), win(27, fl + 5), win(39, fl + 5), win(47, fl + 5)],
+        u: [win(6, 4, 6, 6), win(26, 4, 6, 6), win(8, fl + 5), win(26, fl + 5)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 22, "u", { k: "tile" }, 3, walls);
+      m.chimney(-U / 2 + 8, -4, H + 26); m.chimney(U / 2 - 10, 2, H + 26);
+      // the hanging sign
+      m.box(-2, 7, V / 2, V / 2 + 7, 22, 23, { k: "flat", c: C.dtimber });
+      m.box(1, 6, V / 2 + 6, V / 2 + 6.8, 15, 21.5, { k: "planks", c: [140, 96, 52] }, {});
+    } else if (id === "town_hall") {
+      U = 64; V = 44; const H = 38, fl = 17;
+      const walls = { k: "stone", c: [150, 142, 126] };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: {
+        v: [adoor(28, 0, 9, 12), awin(6, 6, 4, 6), awin(14, 6, 4, 6), awin(44, 6, 4, 6), awin(52, 6, 4, 6), win(6, fl + 6, 4, 7), win(14, fl + 6, 4, 7), win(30, fl + 6, 4, 7), win(44, fl + 6, 4, 7), win(52, fl + 6, 4, 7)],
+        u: [awin(8, 6, 4, 6), awin(20, 6, 4, 6), awin(32, 6, 4, 6), win(8, fl + 6, 4, 7), win(20, fl + 6, 4, 7), win(32, fl + 6, 4, 7)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 22, "u", { k: "slate" }, 3, walls);
+      // the clock tower rising from the middle of the roof
+      m.box(-8, 8, -8, 8, H, H + 44, walls, { top: null, dec: { v: [{ k: "clock", s: 3.5, t: H + 30, w: 9, h: 9 }], u: [{ k: "clock", s: 3.5, t: H + 30, w: 9, h: 9 }, awin(6, H + 16, 4, 7)] } });
+      m.pyramid(-8, 8, -8, 8, H + 44, 24, { k: "slate" }, 2.5);
+      m.chimney(-U / 2 + 8, -10, H + 24); m.chimney(U / 2 - 8, 10, H + 24);
+    }
+    m.anchor = [0, (U + V) / 4]; m.U = U; m.V = V;
+    return m;
+  }
+
+  function church(stage, variant) {
+    const m = new Model(500 + stage * 31 + variant);
+    let U, V;
+    if (stage <= 1) {
+      U = 44; V = 24; const H = 19;
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, { k: "planks", plinth: 3 }, { top: null, dec: { v: [awin(8, 6, 3.5, 6), awin(20, 6, 3.5, 6), awin(32, 6, 3.5, 6)], u: [adoor(V / 2 - 3.5, 0, 7, 10)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 14, "u", { k: "shingle" }, 3, { k: "planks" });
+      m.box(U / 2 - 12, U / 2 - 5, -3.5, 3.5, H + 8, H + 22, { k: "planks" }, { top: null });   // belfry
+      m.pyramid(U / 2 - 12, U / 2 - 5, -3.5, 3.5, H + 22, 10, { k: "shingle" }, 1.5);
+    } else {
+      const big = stage >= 4;
+      U = big ? 80 : stage === 3 ? 62 : 58; V = big ? 32 : 28; const H = big ? 34 : 28, st = { k: "stone", c: big ? [154, 146, 130] : C.stone };
+      const roof = stage === 2 ? { k: "tile", c: C.dtile } : { k: "slate" };
+      const n = Math.floor((U - 16) / 11);
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, st, { top: null, dec: { v: Array.from({ length: n }, (_, i) => awin(8 + i * 11, 8, 4, big ? 12 : 9)), u: stage === 2 ? [adoor(V / 2 - 4, 0, 8, 12), awin(V / 2 - 2, 18, 4, 6)] : [] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, big ? 22 : 18, "u", roof, 3, st);
+      if (big) {   // transept
+        m.box(-12, 8, -V / 2 - 14, V / 2 + 14, 0, H, st, { top: null, dec: { v: [awin(6, 8, 7, 12)], u: [awin(6, 8, 4, 10), awin(34, 8, 4, 10)] } });
+        m.gable(-12, 8, -V / 2 - 14, V / 2 + 14, H, 20, "v", roof, 3, st, [{ k: "win", s: 7, t: H + 4, w: 6, h: 6, arch: true }]);
+      }
+      if (stage === 2) { m.box(U / 2 - 3, U / 2 + 1, -3, 3, H + 14, H + 24, st, { top: null }); m.pyramid(U / 2 - 3, U / 2 + 1, -3, 3, H + 24, 6, roof, 1); }
+      else {   // the tower at the west front, the door in its foot
+        const tw = big ? 22 : 18, th = big ? 84 : 64, tu0 = U / 2, tu1 = U / 2 + tw;
+        m.box(tu0, tu1, -tw / 2, tw / 2, 0, th, st, { top: null, dec: {
+          u: [adoor(tw / 2 - 4, 0, 8, 13), awin(tw / 2 - 2, th - 16, 4, 9)], v: [awin(tw / 2 - 2, 26, 3.5, 7), awin(tw / 2 - 2, th - 16, 4, 9)] } });
+        if (big) m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 58, { k: "slate" }, 1.5);
+        else m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 22, roof, 2);
+        U = U + tw * 2;   // keep the anchor under the whole church
+      }
+    }
+    m.anchor = [0, (U + V) / 4]; m.U = U; m.V = V;
+    return m;
+  }
+
+
+  // ---------------------------------------------------------------- rowhouses
+  // one narrow house of a terrace; neighbours share walls, so each differs in height, colour and roof
+  // spec: { w, d, h, roof: "u" (eaves to the street) | "v" (gable to the street), pal, seed, back, chim, shop }
+  const ROW_WALLS = [
+    { k: "timber", c: C.white, tc: C.timber },
+    { k: "timber", c: C.ochre, tc: C.dtimber },
+    { k: "plaster", c: [196, 176, 146] },
+    { k: "stone", c: [150, 140, 122] },
+    { k: "plaster", c: [186, 190, 168] },
+    { k: "stone", c: [150, 100, 80] },
+    { k: "timber", c: [210, 196, 170], tc: [92, 60, 44] },
+  ];
+  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [164, 96, 66] }];
+  // a unit's look follows from its width, depth and design number, so a town reuses a small set of sprites
+  function rowSpec(u) {
+    const v = u.v | 0, k = v * 7 + u.w * 3 + u.d;
+    return { w: u.w, d: u.d, h: [24, 28, 32, 36, 40][v] + (u.w % 4 === 1 ? 4 : 0), roof: (k >> 1) % 2 ? "v" : "u", pal: (k * 5 + 3) % 7, seed: k % 20, back: !!u.back, shop: !!u.shop, chim: k % 3 !== 0 };
+  }
+  function rowModel(u) {
+    const sp = rowSpec(u);
+    const m = new Model(1200 + sp.seed), w = sp.w, d = sp.d, h = sp.h, storeys = h >= 33 ? 3 : 2, fh = (h - 1) / storeys;
+    const base = ROW_WALLS[sp.pal % ROW_WALLS.length], floors = []; for (let i = 1; i < storeys; i++) floors.push(Math.round(i * fh));
+    const walls = { ...base, floors, post: w / 2 - 0.2, brace: (sp.seed % 3) === 0, plinth: base.k === "stone" ? 0 : 3, pc: C.dstone };
+    const front = [], side = [];
+    if (sp.back) front.push(door(w - 6, 0, 4, 8, [80, 62, 44]), win(2, 4, 3.4, 4));
+    else if (sp.shop) front.push(door(1.6, 0, 4.6, 9), win(w / 2, 2.5, w / 2 - 1.6, 6.5));
+    else front.push(door(1.8, 0, 4.4, 9), win(w - 6, 4, 3.8, 5.5));
+    for (const fl of floors) { front.push(win(2, fl + 3.5, 3.6, 5.5)); if (w > 13) front.push(win(w - 5.8, fl + 3.5, 3.6, 5.5)); side.push(win(d / 2 - 2, fl + 3.5, 3.6, 5)); }
+    m.box(-w / 2, w / 2, -d / 2, d / 2, 0, h, walls, { top: null, dec: { v: front, u: side } });
+    const roof = ROW_ROOFS[(sp.seed >> 2) % ROW_ROOFS.length];
+    if (sp.roof === "v") m.gable(-w / 2, w / 2, -d / 2, d / 2, h, w * 0.72, "v", roof, 1.2, walls, [win(w / 2 - 1.6, h + 2.5, 3.2, 4)]);
+    else m.gable(-w / 2, w / 2, -d / 2, d / 2, h, d * 0.42, "u", roof, 1.2, walls);
+    if (sp.chim) m.chimney(sp.roof === "v" ? -w / 2 + 3 : 0, sp.roof === "v" ? 0 : -d / 4, h + (sp.roof === "v" ? w * 0.72 : d * 0.42) * 0.7 + 4, 6, 3.5);
+    m.anchor = [0, (w + d) / 4]; m.U = w; m.V = d;
+    return m;
+  }
+  // ---------------------------------------------------------------- trees, in clumps
+  const LEAF = {
+    summer: [[72, 98, 48], [92, 112, 54], [64, 90, 52], [104, 118, 60]],
+    spring: [[104, 132, 62], [120, 142, 70], [92, 124, 60], [132, 146, 76]],
+    autumn: [[172, 104, 44], [190, 146, 58], [140, 82, 40], [112, 112, 52], [196, 124, 48]],
+    winter: [[96, 86, 76], [104, 94, 82]],
+  };
+  const PINE = { summer: [44, 70, 48], spring: [52, 80, 52], autumn: [46, 70, 48], winter: [40, 62, 50] };
+  const LS = nrm([-0.78, -0.42, 0.55]);   // the sun, in screen terms (left, a little up, toward us)
+  function grove(n, season, bush) {
+    const rng = (k) => hash(n * 101 + k + (bush ? 5000 : 0), 77), trees = [], count = bush ? 1 + Math.floor(rng(1) * 3) : 5 + Math.floor(rng(1) * 4);
+    for (let i = 0; i < count; i++) {
+      const a = rng(10 + i) * Math.PI * 2, d = i === 0 ? 0 : bush ? 3 + rng(20 + i) * 5 : 12 + rng(20 + i) * 36;
+      const pine = !bush && rng(30 + i) < (season === "winter" ? 0.45 : 0.3);
+      trees.push({ u: Math.cos(a) * d, v: Math.sin(a) * d, h: bush ? 9 + rng(40 + i) * 7 : 28 + rng(40 + i) * 38, pine, k: i, bush });
+    }
+    trees.sort((a, b) => (a.u + a.v) - (b.u + b.v));
+    const blobs = [];   // {x, y, depth, r, col, kind}
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const shadows = [];
+    for (const t of trees) {
+      const base = proj([t.u, t.v, 0]), dep = t.u + t.v;
+      if (t.pine) {
+        const w = t.h * 0.42; blobs.push({ kind: "pine", x: base[0], y: base[1], h: t.h * 1.15, w, depth: dep, col: PINE[season] });
+        x0 = Math.min(x0, base[0] - w); x1 = Math.max(x1, base[0] + w); y0 = Math.min(y0, base[1] - t.h * 1.15); y1 = Math.max(y1, base[1] + 2);
+        shadows.push({ pine: true, u: t.u, v: t.v, h: t.h * 1.15, w });
+      } else {
+        const pal = LEAF[season], col = pal[Math.floor(rng(50 + t.k) * pal.length)], nb = t.bush ? 2 + Math.floor(rng(60 + t.k) * 2) : 5 + Math.floor(rng(60 + t.k) * 3), R = t.h * (t.bush ? 0.5 : 0.36);
+        if (!t.bush) blobs.push({ kind: "trunk", x: base[0], y: base[1], h: t.h * 0.5, depth: dep - 0.5 });
+        for (let j = 0; j < nb; j++) {
+          const aa = rng(70 + t.k * 9 + j) * Math.PI * 2, dd = j === 0 ? 0 : R * (0.5 + rng(95 + j) * 0.35), zz = t.bush ? R * (0.7 + rng(90 + j) * 0.3) : t.h * 0.56 + (j === 0 ? R * 0.25 : rng(90 + j) * R * 0.6 - R * 0.2);
+          const cu = t.u + Math.cos(aa) * dd, cv = t.v + Math.sin(aa) * dd, r = R * (j === 0 ? 1 : 0.62 + rng(80 + j) * 0.3), q = proj([cu, cv, zz]);
+          blobs.push({ kind: "blob", x: q[0], y: q[1], r, depth: cu + cv + zz, col, blossom: season === "spring" && rng(5 + t.k) < 0.3, bare: season === "winter" });
+          x0 = Math.min(x0, q[0] - r); x1 = Math.max(x1, q[0] + r); y0 = Math.min(y0, q[1] - r); y1 = Math.max(y1, q[1] + r);
+          shadows.push({ u: cu, v: cv, z: zz, r });
+        }
+        y1 = Math.max(y1, base[1] + 2);
+      }
+    }
+    x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2; x1 = Math.ceil(x1) + 2; y1 = Math.ceil(y1) + 2;
+    const S = OUT * SS, W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3), ab = new Uint8Array(W * H);
+    const put = (px, py, depth, col) => { const i = py * W + px; if (depth <= zb[i]) return; zb[i] = depth; cb[i * 3] = col[0]; cb[i * 3 + 1] = col[1]; cb[i * 3 + 2] = col[2]; ab[i] = 1; };
+    const winter = season === "winter";
+    for (const b of blobs) {
+      if (b.kind === "trunk") {
+        const tw = 1.6;
+        for (let py = Math.floor((b.y - b.h - y0) * S); py < (b.y - y0) * S; py++) for (let px = Math.floor((b.x - tw - x0) * S); px < (b.x + tw - x0) * S; px++) {
+          const fx = ((px / S + x0) - (b.x - tw)) / (2 * tw);
+          put(px, py, b.depth + (1 - Math.abs(fx - 0.5) * 2) * 2, mul([92, 72, 54], 0.62 + 0.5 * (1 - fx)));
+        }
+        continue;
+      }
+      if (b.kind === "pine") {
+        const tiers = 6;
+        for (let py = Math.floor((b.y - b.h - y0) * S); py < (b.y - y0) * S; py++) {
+          const Y = py / S + y0, h = b.y - Y, fr = h / b.h;
+          if (fr < 0.08) { for (let px = Math.floor((b.x - 1.4 - x0) * S); px < (b.x + 1.4 - x0) * S; px++) put(px, py, b.depth, [70, 54, 40]); continue; }
+          const ti = Math.min(tiers - 1, Math.floor((fr - 0.08) / 0.92 * tiers)), tf = ((fr - 0.08) / 0.92 * tiers) - ti;
+          const half = b.w * 0.82 * (1 - (ti / tiers) * 0.7) * (1 - tf * 0.7) * (0.84 + 0.16 * vn(Y * 1.3, ti));
+          for (let px = Math.floor((b.x - half - x0) * S); px < (b.x + half - x0) * S; px++) {
+            const X = px / S + x0, fx = (X - b.x) / Math.max(1, half);
+            if (Math.abs(fx) > 0.72 && vn(X * 1.4, Y * 2.2) < (Math.abs(fx) - 0.72) * 3) continue;   // ragged tips of the branches
+            const nl = 0.5 - fx * 0.5 + (1 - tf) * -0.12, needles = 0.7 + 0.45 * vn(X * 1.3, Y * 1.9) * vn(X * 0.5 + 3, Y * 0.7);
+            let col = mul(b.col, (0.62 + 0.7 * Math.max(0, nl)) * needles);
+            if (tf < 0.18) col = mul(col, 0.72);                                                  // shade under each tier
+            if (winter && tf > 0.45 && vn(X * 0.8, Y * 0.8) > 0.35 && fx < 0.4) col = mul(C.snow, 0.9 + 0.1 * (0.5 - fx * 0.3));
+            put(px, py, b.depth + (1 - Math.abs(fx)) * half * 0.6, col);
+          }
+        }
+        continue;
+      }
+      // a leafy blob: shaded as a lumpy sphere, its leaves in small clumps
+      for (let py = Math.floor((b.y - b.r - y0) * S); py < (b.y + b.r - y0) * S; py++) for (let px = Math.floor((b.x - b.r - x0) * S); px < (b.x + b.r - x0) * S; px++) {
+        const X = px / S + x0, Y = py / S + y0, dx = (X - b.x) / b.r, dy = (Y - b.y) / b.r, d2 = dx * dx + dy * dy;
+        const lump = 0.8 + 0.16 * vn(X / 3.2 + b.r, Y / 3.2) + 0.12 * vn(X / 1.3, Y / 1.3);
+        if (d2 > lump * lump) continue;
+        if (b.bare && vn(X / 1.4, Y / 1.4) < 0.52) continue;                                       // bare winter crowns: twigs and gaps
+        const nz = Math.sqrt(Math.max(0, 1 - d2));
+        // leaf clusters: a jittered cell pattern, each cell a small lit dome; gaps between them fall into deep shade
+        const cs = 3.4 + 2.4 * ((b.r * 7.3) % 1), gx = X / cs + b.r, gy = Y / cs, ix = Math.floor(gx), iy = Math.floor(gy);
+        let d1 = 9, ox = 0, oy = 0, hc = 0;
+        for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+          const cx = ix + k, cy = iy + j, fx = cx + 0.1 + 0.8 * hash(cx, cy + 41), fy = cy + 0.1 + 0.8 * hash(cy - 17, cx), dd = ((gx - fx) ** 2 + (gy - fy) ** 2) / (0.7 + 0.6 * hash(cx + 5, cy + 9));
+          if (dd < d1) { d1 = dd; ox = gx - fx; oy = gy - fy; hc = hash(cx * 13, cy * 7); }
+        }
+        const cr = 0.74, cd = Math.sqrt(d1) / cr, cz = Math.sqrt(Math.max(0, 1 - Math.min(1, cd * cd)));
+        const n2 = nrm([dx * 0.8 + (ox / cr) * 0.45, dy * 0.8 + (oy / cr) * 0.45, nz * 0.7 + cz * 0.4]);
+        let lk = 0.24 + 1.06 * Math.max(0, dot(n2, LS));
+        lk *= 0.78 + 0.22 * vn(X / 9 + b.r, Y / 9);                                              // broad light and dark masses in the crown
+        if (cd > 0.95) lk *= 0.62 + 0.2 * nz;                                                     // gaps between the clusters
+        lk *= 0.72 + 0.28 * Math.max(0, 1 - Math.max(0, dy) * 1.1);                              // the underside in its own shade
+        const bc = mix(b.col, hc < 0.5 ? mul(b.col, 0.82) : [b.col[0] * 1.12, b.col[1] * 1.08, b.col[2] * 0.86], Math.abs(hc - 0.5) * 0.7);   // each cluster its own tint
+        let col = lk > 1 ? mix(bc, [182, 188, 104], Math.min(0.5, (lk - 1) * 1.3)) : mul(bc, lk);
+        if (lk > 1) col = mul(col, 1 + (lk - 1) * 0.35);
+        if (b.blossom && vn(X * 1.3, Y * 1.3) > 0.68) col = mul([236, 210, 214], 0.75 + 0.3 * lk);
+        if (b.bare && dy < -0.25 && vn(X, Y) > 0.5) col = mul(C.snow, 0.92);
+        put(px, py, b.depth + nz * b.r, col);
+      }
+    }
+    const w = x1 - x0, h = y1 - y0, c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
+    const g = c.getContext("2d"), im = g.createImageData(c.width, c.height), pxs = im.data;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+      let r = 0, gg = 0, bb = 0, k = 0;
+      for (let j = 0; j < SS; j++) for (let q = 0; q < SS; q++) { const i = (y * SS + j) * W + (x * SS + q); if (ab[i]) { r += cb[i * 3]; gg += cb[i * 3 + 1]; bb += cb[i * 3 + 2]; k++; } }
+      if (!k) continue;
+      const o = (y * c.width + x) * 4; pxs[o] = r / k; pxs[o + 1] = gg / k; pxs[o + 2] = bb / k; pxs[o + 3] = Math.round(255 * k / (SS * SS));
+    }
+    g.putImageData(im, 0, 0);
+    // shadows on the ground. A mirrored grove (drawn flipped) needs its own shadow, not a mirrored one: mirroring
+    // the picture swaps u and v, so the shadow is cast again from the swapped positions and still falls away from the sun.
+    const shade = (swap) => {
+      const UV2 = (u, v) => swap ? [v, u] : [u, v];
+      const ground = (p) => { const q = groundSun(p); return [p[0] + (q[0] - p[0]) * 0.72, p[1] + (q[1] - p[1]) * 0.72, 0]; };   // trees cast a little shorter, so crown and trunk stay joined
+      let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity; const sh = [];
+      const grow = (p, r) => { sx0 = Math.min(sx0, p[0] - r); sx1 = Math.max(sx1, p[0] + r); sy0 = Math.min(sy0, p[1] - r); sy1 = Math.max(sy1, p[1] + r); };
+      for (const s of shadows) {
+        const [u, v] = UV2(s.u, s.v);
+        if (s.pine) { const a = proj([u, v, 0]), tip = proj(ground([u, v, s.h])), mid = proj(ground([u, v, s.h * 0.15])); sh.push({ tri: [[a[0] - s.w * 0.5, a[1]], [mid[0] - s.w * 0.4, mid[1] + s.w * 0.25], tip, [mid[0] + s.w * 0.4, mid[1] - s.w * 0.1], [a[0] + s.w * 0.5, a[1]]] }); grow(a, s.w); grow(tip, s.w); }
+        else { const q = proj(ground([u, v, s.z])); sh.push({ x: q[0], y: q[1], rx: s.r * 1.05, ry: s.r * 0.62 }); grow(q, s.r * 1.1); }
+      }
+      for (const t of trees) {   // the trunk's own shadow, joining the crown's shadow to the foot of the tree
+        const [u, v] = UV2(t.u, t.v), a = proj([u, v, 0]);
+        sh.push({ x: a[0], y: a[1], rx: 5, ry: 2.5 });
+        if (!t.pine && !t.bush) { const top = proj(ground([u, v, t.h * 0.52])), wd = 2.2; sh.push({ tri: [[a[0] - wd, a[1] - wd * 0.5], [a[0] + wd, a[1] + wd * 0.5], [top[0] + wd * 1.6, top[1] + wd], [top[0] - wd * 1.6, top[1] - wd]] }); grow(top, 4); }
+      }
+      const bx0 = swap ? -x1 : x0, bx1 = swap ? -x0 : x1;
+      sx0 = Math.floor(Math.min(sx0, bx0)) - 6; sy0 = Math.floor(Math.min(sy0, y0)) - 6; sx1 = Math.ceil(Math.max(sx1, bx1)) + 6; sy1 = Math.ceil(Math.max(sy1, y1)) + 6;
+      const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
+      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.3}px)`; sg.fillStyle = "#1c2430"; sg.beginPath();
+      for (const s of sh) {
+        if (s.tri) { s.tri.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sg.lineTo(X, Y); else sg.moveTo(X, Y); }); sg.closePath(); }
+        else { sg.moveTo((s.x + s.rx - sx0) * OUT, (s.y - sy0) * OUT); sg.ellipse((s.x - sx0) * OUT, (s.y - sy0) * OUT, s.rx * OUT, s.ry * OUT, -0.12, 0, Math.PI * 2); }
+      }
+      sg.fill("nonzero");
+      return { shadow: sc, sox: sx0, soy: sy0, sw: sx1 - sx0, sh: sy1 - sy0 };
+    };
+    const S0 = shade(false), S1 = shade(true);
+    return { c, ox: x0, oy: y0, w, h, ...S0, flipShadow: S1 };
+  }
+
+  // ---------------------------------------------------------------- walls, towers, mill bodies
+  const UV = (p) => [p.y + p.x / 2, p.y - p.x / 2];   // screen point on the ground -> (u, v)
+  function wallModel(pa, pb, kind) {
+    // built from the segment's start, so every equal segment of a wall shares one sprite
+    const m = new Model(Math.round((pb.x - pa.x) * 3 + (pb.y - pa.y))), A = [0, 0], B = UV({ x: pb.x - pa.x, y: pb.y - pa.y }), du = B[0] - A[0], dv = B[1] - A[1], L = Math.hypot(du, dv) || 1;
+    const ex = [du / L, dv / L], nx = [-dv / L, du / L], T = kind === "wood" ? 2.2 : 3.4, Hh = kind === "wood" ? 20 : 24;
+    const quad = (s0, s1, o0, o1, z0, z1, mat, top) => {
+      const P = (s, o, z) => [A[0] + ex[0] * s + nx[0] * o, A[1] + ex[1] * s + nx[1] * o, z], c = P((s0 + s1) / 2, (o0 + o1) / 2, (z0 + z1) / 2);
+      m.face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o0, z1), P(s0, o0, z1)], mat, c, { zb: z0, eave: false });
+      m.face([P(s0, o1, z0), P(s1, o1, z0), P(s1, o1, z1), P(s0, o1, z1)], mat, c, { zb: z0, eave: false });
+      m.face([P(s0, o0, z0), P(s0, o1, z0), P(s0, o1, z1), P(s0, o0, z1)], mat, c, { zb: z0, eave: false });
+      m.face([P(s1, o0, z0), P(s1, o1, z0), P(s1, o1, z1), P(s1, o0, z1)], mat, c, { zb: z0, eave: false });
+      if (top) m.face([P(s0, o0, z1), P(s1, o0, z1), P(s1, o1, z1), P(s0, o1, z1)], top, c);
+    };
+    if (kind === "wood") {   // a palisade: sharpened logs side by side, with a rail behind
+      for (let s = 0; s < L - 0.5; s += 3) {
+        const s1 = Math.min(L, s + 2.8), h = Hh - 2 + hash(Math.round(s), 7) * 3, P = (ss, o, z) => [A[0] + ex[0] * ss + nx[0] * o, A[1] + ex[1] * ss + nx[1] * o, z];
+        quad(s, s1, -T / 2, T / 2, 0, h, { k: "logs", c: [104, 78, 52] }, null);
+        const c = P((s + s1) / 2, 0, h), tip = P((s + s1) / 2, 0, h + 3.5);
+        m.face([P(s, -T / 2, h), P(s1, -T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
+        m.face([P(s, T / 2, h), P(s1, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
+        m.face([P(s, -T / 2, h), P(s, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
+        m.face([P(s1, -T / 2, h), P(s1, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
+      }
+    } else {   // stone curtain wall with a walkway and merlons
+      quad(0, L, -T, T, 0, Hh, { k: "stone" }, { k: "stone", c: C.dstone });
+      for (let s = 1; s < L - 2; s += 6) quad(s, Math.min(L, s + 3.2), -T, -T + 1.6, Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
+      for (let s = 1; s < L - 2; s += 6) quad(s, Math.min(L, s + 3.2), T - 1.6, T, Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
+    }
+    return m;
+  }
+  function towerModel(kind, tall) {
+    const m = new Model(tall ? 71 : 72);
+    if (kind === "wood") {   // a watchtower: four posts, a planked room, a roof
+      const r = 7, top = tall ? 36 : 28;
+      for (const [a, b] of [[-r, -r], [r - 2, -r], [-r, r - 2], [r - 2, r - 2]]) m.box(a, a + 2, b, b + 2, 0, top - 10, { k: "logs" }, {});
+      m.box(-r - 1, r + 1, -r - 1, r + 1, top - 10, top, { k: "planks" }, { top: null, dec: { v: [win(r - 2, top - 7, 4, 4)], u: [win(r - 2, top - 7, 4, 4)] } });
+      m.pyramid(-r - 1, r + 1, -r - 1, r + 1, top, 12, { k: "thatch" }, 2.5);
+    } else {   // a round stone tower with a conical roof
+      const r = 8.5, top = tall ? 46 : 36;
+      m.prism(0, 0, r, r * 0.94, 0, top, 10, { k: "stone" }, { decSide: 2, dec: [awin(2, top - 14, 3, 5)] });
+      m.prism(0, 0, r + 1.3, r + 1.3, top - 3, top + 3, 10, { k: "stone", c: C.dstone });
+      m.cone(0, 0, r + 2.2, top + 3, tall ? 24 : 18, 10, { k: "slate", c: [120, 72, 58] });
+    }
+    m.anchor = [0, 0];
+    return m;
+  }
+  // a gatehouse over a gateway in the wall: dir is the wall's direction on screen, gap the half-width of the opening
+  function gatehouseModel(dir, gap, kind) {
+    const m = new Model(kind === "wood" ? 61 : 62), E = UV(dir), L = Math.hypot(E[0], E[1]) || 1;
+    const ex = [E[0] / L, E[1] / L], nx = [-ex[1], ex[0]], h = gap * L - 3;
+    const P = (s, o, z) => [ex[0] * s + nx[0] * o, ex[1] * s + nx[1] * o, z];
+    const quad = (s0, s1, o0, o1, z0, z1, mat, top, dec) => {
+      const c = P((s0 + s1) / 2, (o0 + o1) / 2, (z0 + z1) / 2), w = { zb: z0, eave: false };
+      m.face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o0, z1), P(s0, o0, z1)], mat, c, { ...w, dec });
+      m.face([P(s0, o1, z0), P(s1, o1, z0), P(s1, o1, z1), P(s0, o1, z1)], mat, c, { ...w, dec });
+      m.face([P(s0, o0, z0), P(s0, o1, z0), P(s0, o1, z1), P(s0, o0, z1)], mat, c, w);
+      m.face([P(s1, o0, z0), P(s1, o1, z0), P(s1, o1, z1), P(s1, o0, z1)], mat, c, w);
+      if (top) m.face([P(s0, o0, z1), P(s1, o0, z1), P(s1, o1, z1), P(s0, o1, z1)], top, c);
+    };
+    const hip = (s0, s1, o0, o1, z, rise, mat) => {   // a hipped roof
+      const r = (o1 - o0) / 2, om = (o0 + o1) / 2, a = P(s0 + r, om, z + rise), b = P(s1 - r, om, z + rise), c = P((s0 + s1) / 2, om, z);
+      m.face([P(s0, o0, z), P(s1, o0, z), b, a], mat, c); m.face([P(s0, o1, z), P(s1, o1, z), b, a], mat, c);
+      m.face([P(s0, o0, z), P(s0, o1, z), a], mat, c); m.face([P(s1, o0, z), P(s1, o1, z), b], mat, c);
+    };
+    const S = 2 * h, gw = 12;
+    if (kind === "wood") {
+      const D = 6;
+      quad(-h, h, -D, D, 0, 22, { k: "logs", c: [104, 78, 52] }, null, [{ k: "door", s: S / 2 - gw / 2, t: 0, w: gw, h: 12, arch: true, c: [92, 66, 42] }]);
+      quad(-h - 1.5, h + 1.5, -D - 1.5, D + 1.5, 20, 29, { k: "planks", c: [118, 90, 60] }, null, [win(S / 2 - 1, 23, 3, 3)]);
+      hip(-h - 3, h + 3, -D - 3, D + 3, 29, 9, { k: "thatch" });
+    } else {
+      const D = 9, Hh = 40;
+      quad(-h, h, -D, D, 0, Hh, { k: "stone" }, { k: "stone", c: C.dstone }, [{ k: "gate", s: S / 2 - gw / 2, t: 0, w: gw, h: 13, arch: true }, awin(S / 2 - 7, 27, 2.2, 6), awin(S / 2 + 4.8, 27, 2.2, 6)]);
+      quad(-h - 1, h + 1, -D - 1.2, D + 1.2, Hh - 2.5, Hh, { k: "stone", c: C.dstone }, { k: "stone", c: C.dstone });   // the corbelled parapet
+      for (const sd of [-1, 1]) for (let s = -h; s < h - 1; s += 5.5) quad(s, Math.min(h + 1, s + 3), sd * (D + 1.2) - (sd > 0 ? 1.8 : 0), sd * (D + 1.2) + (sd < 0 ? 1.8 : 0), Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
+      for (const sd of [-1, 1]) quad(sd > 0 ? h - 0.8 : -h - 1, sd > 0 ? h + 1 : -h + 0.8, -D, D, Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
+      hip(-h + 3, h - 3, -D + 2, D - 2, Hh, 8, { k: "slate", c: [120, 72, 58] });   // a low roof over the winch room
+    }
+    m.anchor = [0, 0];
+    return m;
+  }
+  function millModel() {
+    const m = new Model(81);
+    m.prism(0, 0, 10, 7.2, 0, 44, 8, { k: "plaster", c: C.white }, { decSide: 2, dec: [door(1.5, 0, 4.5, 8), win(2, 24, 3, 4)] });
+    m.cone(0, 0, 8.6, 44, 13, 8, { k: "shingle", c: [102, 80, 62] });
+    m.anchor = [0, 0];
+    return m;
+  }
+
+
+  // ---------------------------------------------------------------- yards and props
+  // a fenced plot of w x d (u x v): a vegetable garden, or a paddock with a haystack; open on the side facing the house
+  function yardModel(w, d, kind, seed, open, season) {
+    const m = new Model(900 + seed), r = (k) => hash(seed * 17 + k, 5);
+    const soil = { k: "flat", c: [96, 74, 52] }, grass = { k: "flat", c: [104, 112, 62] };
+    if (kind === "garden") {
+      m.face([[-w / 2, -d / 2, 0.2], [w / 2, -d / 2, 0.2], [w / 2, d / 2, 0.2], [-w / 2, d / 2, 0.2]], soil, [0, 0, -5], { noshadow: true });
+      const crops = [[88, 120, 56], [70, 104, 50], [120, 128, 60], [96, 112, 48]];
+      if (season !== "winter") for (let i = 0, y = -d / 2 + 2.5; y < d / 2 - 2; y += 4, i++) {     // crop rows: little lumps of leaves
+        const col = crops[Math.floor(r(i) * crops.length)];
+        for (let x = -w / 2 + 2; x < w / 2 - 2.5; x += 2.6) m.box(x, x + 2, y, y + 2, 0.2, 1.6 + r(i * 31 + Math.round(x)) * 1.2, { k: "flat", c: mul(col, 0.9 + 0.2 * r(Math.round(x * 3) + i)) }, {});
+      }
+    } else {
+      m.face([[-w / 2, -d / 2, 0.15], [w / 2, -d / 2, 0.15], [w / 2, d / 2, 0.15], [-w / 2, d / 2, 0.15]], grass, [0, 0, -5], { noshadow: true });
+      m.prism(-w / 6, -d / 6, 5.5, 4.2, 0, 6, 9, { k: "thatch", c: [190, 160, 96] }); m.cone(-w / 6, -d / 6, 4.2, 6, 4, 9, { k: "thatch", c: [196, 166, 100] });
+      if (r(3) < 0.6) { m.box(w / 5, w / 5 + 6, d / 6, d / 6 + 2.4, 0, 2.4, { k: "planks" }, {}); }   // a trough
+    }
+    // the fence: posts and two rails, with a gate gap on the side toward the house
+    const wood = { k: "planks", c: [118, 92, 64] }, H = 4.2;
+    const run = (a, b, side) => {
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / 3.5));
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+        if (side === open && Math.abs(t - 0.5) < 0.18) continue;
+        m.box(x - 0.45, x + 0.45, y - 0.45, y + 0.45, 0, H, wood, {});
+      }
+      for (const z of [1.6, 3.4]) {
+        const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, nx = -uy * 0.25, ny = ux * 0.25;
+        const segs = side === open ? [[0, 0.32], [0.68, 1]] : [[0, 1]];
+        for (const [t0, t1] of segs) m.face([[a[0] + (b[0] - a[0]) * t0 + nx, a[1] + (b[1] - a[1]) * t0 + ny, z], [a[0] + (b[0] - a[0]) * t1 + nx, a[1] + (b[1] - a[1]) * t1 + ny, z], [a[0] + (b[0] - a[0]) * t1 + nx, a[1] + (b[1] - a[1]) * t1 + ny, z + 0.8], [a[0] + (b[0] - a[0]) * t0 + nx, a[1] + (b[1] - a[1]) * t0 + ny, z + 0.8]], wood, [a[0] + (b[0] - a[0]) * 0.5 - nx * 9, a[1] + (b[1] - a[1]) * 0.5 - ny * 9, z], { nosnow: true });
+      }
+    };
+    const A = [-w / 2, -d / 2], B = [w / 2, -d / 2], Cc = [w / 2, d / 2], D = [-w / 2, d / 2];
+    run(A, B, "-v"); run(B, Cc, "+u"); run(D, Cc, "+v"); run(A, D, "-u");
+    m.anchor = [0, (w + d) / 4];
+    return m;
+  }
+  function propModel(kind, seed) {
+    const m = new Model(950 + seed), r = (k) => hash(seed * 13 + k, 9);
+    if (kind === "woodpile") {           // split logs stacked under a little lean-to
+      for (let i = 0; i < 3; i++) m.box(-7, 7, -2.2 + i * 0.2, 2.2, i * 2.2, i * 2.2 + 2.2, { k: "logs", c: [138, 104, 66] }, { top: { k: "flat", c: [176, 140, 96] } });
+      m.box(-7.5, 7.5, -3, 3.2, 7, 7.7, { k: "planks", c: [96, 76, 56] }, {});
+    } else if (kind === "barrels") {
+      const n = 2 + Math.floor(r(1) * 2);
+      for (let i = 0; i < n; i++) { const u = (i % 2) * 4.6 - 2, v = Math.floor(i / 2) * 4.6 - 1 + (i % 2) * 0.8; m.prism(u, v, 2, 2.2, 0, 5.2, 8, { k: "planks", c: [128, 90, 56] }); m.prism(u, v, 2.05, 2.05, 5.2, 5.3, 8, { k: "flat", c: [70, 54, 40] }); m.face([[u - 2, v - 2, 5.3], [u + 2, v - 2, 5.3], [u + 2, v + 2, 5.3], [u - 2, v + 2, 5.3]].map((p, k) => { const a = k / 4 * Math.PI * 2 + 0.785; return [u + Math.cos(a) * 2, v + Math.sin(a) * 2, 5.3]; }), { k: "flat", c: [112, 82, 54] }, [u, v, 0]); }
+    } else if (kind === "crates") {
+      m.box(-3, 2, -2.5, 2.5, 0, 4.6, { k: "planks", c: [150, 116, 76] }, {});
+      m.box(-2.2, 1.6, -1.8, 1.8, 4.6, 8.2, { k: "planks", c: [140, 108, 70] }, {});
+      m.box(2.6, 6.6, -1.5, 2.5, 0, 4, { k: "planks", c: [132, 100, 66] }, {});
+    } else if (kind === "haystack") {
+      m.prism(0, 0, 6.5, 5.2, 0, 6.5, 10, { k: "thatch", c: [192, 160, 94] }); m.cone(0, 0, 5.2, 6.5, 5, 10, { k: "thatch", c: [198, 166, 100] });
+    } else if (kind === "cart") {
+      m.box(-6, 6, -3.2, 3.2, 3, 4, { k: "planks", c: [130, 98, 64] }, {});
+      for (const sd of [-1, 1]) m.box(-6, 6, sd * 3.2 - 0.4, sd * 3.2 + 0.4, 4, 6, { k: "planks", c: [118, 88, 58] }, {});
+      for (const sd of [-1, 1]) m.prism(0, sd * 3.8, 3, 3, 0.5, 0.5, 10, { k: "flat", c: [70, 54, 40] });
+      for (const sd of [-1, 1]) { const c = [0, sd * 3.9, 2.8], pts = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; pts.push([Math.cos(a) * 2.8, sd * 3.9, 2.8 + Math.sin(a) * 2.8]); } m.face(pts, { k: "flat", c: [92, 70, 48] }, [0, 0, 2.8]); }
+      m.box(6, 12, -0.4, 0.4, 3, 3.8, { k: "planks", c: [110, 84, 56] }, {});
+    }
+    m.anchor = [0, 0];
+    return m;
+  }
+
+  // ---------------------------------------------------------------- bridges
+  // o: { len, hw (ground-plane px), dx, dy (ground-plane direction), stone, ww (water width) }
+  const SQ2 = Math.SQRT2;
+  function bridgeShape(o) {
+    const Lu = o.len / SQ2, W = o.hw / SQ2 * 1.4, wu = (o.ww || (o.len - 40) / 1.6) / SQ2;
+    const span = Math.min(Lu * 0.78, wu * 1.25 + 6), n = o.stone ? Math.max(1, Math.ceil(span / 46)) : 1, pier = 4;
+    const each = (span - pier * (n - 1)) / n, Ha = o.stone ? Math.min(each * 0.36, 12) : Math.min(each * 0.24, 7.5), Hd = Ha + (o.stone ? 4 : 2.6);
+    if (o.draw) return { Lu, W, span, Hd: 3, deck: () => 3, arch: () => null };   // a drawbridge: a flat timber deck on piles
+    const deck = (sx) => { const q = Math.min(1, Math.abs(sx) / (Lu / 2)); return Hd * Math.max(0, 1 - Math.pow(q, 2.6)); };
+    const arch = (sx) => {   // the soffit height over an opening, or null where the bridge is solid to the ground
+      if (Math.abs(sx) > span / 2) return null;
+      const k = Math.min(n - 1, Math.floor((sx + span / 2) / (each + pier))), c0 = -span / 2 + k * (each + pier), t = (sx - c0) / each;
+      if (t < 0 || t > 1) return null;
+      const f = 2 * t - 1; return Ha * Math.sqrt(Math.max(0, 1 - f * f)) - 1.5;
+    };
+    return { Lu, W, span, Hd, deck, arch };
+  }
+  function bridgeModel(o) {
+    const m = new Model(Math.round(o.len * 7 + o.hw)), B = bridgeShape(o), { Lu, W } = B;
+    const ex = [(o.dx + o.dy) / 2 * SQ2, (o.dy - o.dx) / 2 * SQ2], nx = [-ex[1], ex[0]];
+    const P = (sx, so, z) => [ex[0] * sx + nx[0] * so, ex[1] * sx + nx[1] * so, z];
+    const N = Math.max(16, Math.round(Lu / 2.5)), ds = Lu / N;
+    const stoneM = { k: "stone", c: [132, 122, 106] }, deckM = o.stone ? { k: "stone", c: [104, 96, 84] } : { k: "planks", c: [124, 94, 62] };
+    const wood = { k: "planks", c: [104, 78, 52] }, dark = { k: "planks", c: [82, 62, 44] };
+    const par = o.stone ? 3.2 : 0, pt = 1.4;
+    for (let k = 0; k < N; k++) {
+      const s0 = -Lu / 2 + k * ds, s1 = s0 + ds, z0 = B.deck(s0), z1 = B.deck(s1), a0 = B.arch(s0), a1 = B.arch(s1);
+      const ctr = P((s0 + s1) / 2, 0, Math.min(z0, z1) - 6);
+      // the deck (on a drawbridge, the lifting leaf next to the gate is darker, with iron straps)
+      const leaf = o.draw && ((s0 + s1) / 2) * (o.gateEnd || 1) > Lu / 2 - Math.min(16, Lu * 0.4);
+      const dm = leaf ? { k: "planks", c: (Math.round((s0 + Lu) / ds) % 4 === 0) ? [60, 56, 52] : [104, 78, 50] } : deckM;
+      m.face([P(s0, -W + (o.draw ? 0 : pt), z0), P(s1, -W + (o.draw ? 0 : pt), z1), P(s1, W - (o.draw ? 0 : pt), z1), P(s0, W - (o.draw ? 0 : pt), z0)], dm, ctr, { abs: true });
+      if (o.stone) {
+        const b0 = a0 == null ? -2 : a0, b1 = a1 == null ? -2 : a1;
+        for (const sd of [-1, 1]) {
+          const c2 = P((s0 + s1) / 2, sd * (W - pt / 2), Math.min(z0, z1) - 2), cin = P((s0 + s1) / 2, sd * (W - pt * 3), z0 + par);
+          m.face([P(s0, sd * W, b0), P(s1, sd * W, b1), P(s1, sd * W, z1 + par), P(s0, sd * W, z0 + par)], stoneM, c2, { zb: -2, abs: true });   // spandrel and parapet
+          m.face([P(s0, sd * (W - pt), z0), P(s1, sd * (W - pt), z1), P(s1, sd * (W - pt), z1 + par), P(s0, sd * (W - pt), z0 + par)], stoneM, cin, { zb: z0, abs: true });
+          m.face([P(s0, sd * W, z0 + par), P(s1, sd * W, z1 + par), P(s1, sd * (W - pt), z1 + par), P(s0, sd * (W - pt), z0 + par)], { k: "stone", c: [140, 132, 118] }, P((s0 + s1) / 2, sd * (W - pt / 2), -5), { abs: true });
+          if (a0 != null && a1 != null) {   // a band of voussoirs round the arch
+            m.face([P(s0, sd * (W + 0.3), a0), P(s1, sd * (W + 0.3), a1), P(s1, sd * (W + 0.3), a1 + 2), P(s0, sd * (W + 0.3), a0 + 2)], { k: "stone", c: [104, 96, 86] }, P((s0 + s1) / 2, 0, a0), { zb: a0, abs: true });
+          }
+        }
+      } else {
+        for (const sd of [-1, 1]) {
+          const c2 = P((s0 + s1) / 2, sd * (W - 2), Math.min(z0, z1) - 2);
+          m.face([P(s0, sd * W, z0 - 1.6), P(s1, sd * W, z1 - 1.6), P(s1, sd * W, z1), P(s0, sd * W, z0)], dark, c2, { eave: false });             // the fascia beam
+          if (a0 != null && a1 != null) m.face([P(s0, sd * W, a0), P(s1, sd * W, a1), P(s1, sd * W, a1 + 1.8), P(s0, sd * W, a0 + 1.8)], dark, c2, { eave: false });   // the timber arch
+          if (!o.draw) m.face([P(s0, sd * W, z0 + 3.4), P(s1, sd * W, z1 + 3.4), P(s1, sd * W, z1 + 4.2), P(s0, sd * W, z0 + 4.2)], wood, P((s0 + s1) / 2, 0, z0), { eave: false });   // the hand rail
+        }
+      }
+    }
+    if (o.draw) {   // piles under the deck, and the lifting chains running up from the leaf into the gatehouse
+      const g = o.gateEnd || 1, leafL = Math.min(16, Lu * 0.4);
+      for (let sx = -Lu / 2 + 3; sx < Lu / 2 - leafL; sx += 7) for (const sd of [-1, 1]) { const pp = P(sx, sd * (W - 0.8), 0); m.box(pp[0] - 0.8, pp[0] + 0.8, pp[1] - 0.8, pp[1] + 0.8, -2, 1.6, dark, {}); }
+      const iron = { k: "flat", c: [44, 42, 40] };
+      for (const sd of [-1, 1]) for (let k = 0; k <= 12; k++) {
+        const t = k / 12, sx = g * (Lu / 2 - leafL + 1.5 + t * (leafL + 4)), z = 3 + t * 21, pp = P(sx, sd * (W - 0.6), 0);
+        m.box(pp[0] - 0.35, pp[0] + 0.35, pp[1] - 0.35, pp[1] + 0.35, z, z + 1.6, iron, { top: null });
+      }
+    } else if (!o.stone) {   // posts: railing posts, and struts from the arch up to the deck
+      for (let sx = -Lu / 2 + 2; sx <= Lu / 2 - 1; sx += 4.5) for (const sd of [-1, 1]) {
+        const z = B.deck(sx), a = B.arch(sx), at = (so, z0, z1) => { const p0 = P(sx, so, 0); return [p0[0], p0[1], z0, z1]; };
+        const pp = at(sd * W, 0, 0);
+        m.box(pp[0] - 0.5, pp[0] + 0.5, pp[1] - 0.5, pp[1] + 0.5, z - 1.6, z + 4.4, wood, {});
+        if (a != null && z - a > 3) m.box(pp[0] - 0.45, pp[0] + 0.45, pp[1] - 0.45, pp[1] + 0.45, a + 1, z - 1.6, dark, {});
+        if (a == null && z > 2.5) m.box(pp[0] - 0.6, pp[0] + 0.6, pp[1] - 0.6, pp[1] + 0.6, -2, z - 1.6, dark, {});
+      }
+    } else {   // piers and their cutwaters
+      // (the spandrel faces already reach down to the water between the openings)
+    }
+    m.anchor = [0, 0];
+    return m;
+  }
+  // ---------------------------------------------------------------- caches and the public face
+  const cache = new Map();
+  let deadline = Infinity;   // sprites are built a few at a time, so a new view never stalls a frame for long
+  const get = (key, make) => { key = OUT + key; let v = cache.get(key); if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); } return v; };
+  const metaCache = new Map();
+  function meta(id, stage) {
+    const key = id + (stage || 0);
+    if (metaCache.has(key)) return metaCache.get(key);
+    const r = (() => {
+      const m = id === "church" ? church(stage, 0) : house(id, 0);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const f of m.f) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+      const an = m.anchor;
+      return { w: Math.round(x1 - x0), h: Math.round(y1 - y0), ax: Math.round(an[0] - x0), ay: Math.round(an[1] - y0), U: m.U, V: m.V };
+    })();
+    metaCache.set(key, r); return r;
+  }
+  return {
+    get OUT() { return OUT; },
+    // which detail sprites are made (and looked up) at: "hi" for close views, "lo" (a ninth of the pixels) for the wide view
+    detail: (d) => { const was = OUT === OUT_HI ? "hi" : "lo"; if (d) OUT = d === "hi" ? OUT_HI : OUT_LO; return was; },
+    has: (key) => cache.has(key),
+    meta,
+    frameStart: (ms) => { deadline = performance.now() + ms; },
+    pending: () => performance.now() > deadline,
+    building: (id, stage, variant, face, season) => get(`b${id}|${stage}|${variant}|${face}|${season}`, () => {
+      let m = id === "church" ? church(stage, variant) : house(id, variant);
+      if (face === "u") m = m.mirror();
+      return render(m, season);
+    }),
+    row: (u, face, season) => get(`r${u.w}|${u.d}|${u.v}|${!!u.back}|${!!u.shop}|${face}|${season}`, () => {
+      let m = rowModel(u); if (face === "u") m = m.mirror(); return render(m, season);
+    }),
+    rowSpec,
+    rowMeta: (u) => { const sp = rowSpec(u); const w = sp.w, d = sp.d, top = sp.h + (sp.roof === "v" ? sp.w * 0.72 : sp.d * 0.42) + 2; return { w: Math.round(w + d), h: Math.round((w + d) / 2 + top), ax: Math.round((w + d) / 2), ay: Math.round((w + d) / 2 + top), U: w, V: d }; },
+    grove: (n, season) => get(`g${n}|${season}`, () => grove(n, season)),
+    bush: (n, season) => get(`b${n}|${season}`, () => grove(n, season, true)),
+    wall: (pa, pb, kind, season) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}`, () => { const m = wallModel(pa, pb, kind); m.anchor = [0, 0]; const r = render(m, season); return r; }),
+    tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
+    yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
+    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (rot === "v") m = m.mirror(); return render(m, season); }),
+    bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
+    gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
+    // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
+    bridgeDeck: (o, al) => { const B = bridgeShape(o); return B.deck(al / SQ2); },
+    mill: (season) => get(`m${season}`, () => render(millModel(), season)),
+  };
+})();
