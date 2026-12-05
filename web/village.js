@@ -1973,14 +1973,63 @@ function buildOverview(list) {
     for (const a of inTree) for (let b = 0; b < n; b++) if (!inTree.includes(b)) for (const ea in S[a].exits) for (const eb in S[b].exits) {
       const d = dist(S[a].exits[ea], S[b].exits[eb]); if (d < best[0]) best = [d, a, b, ea, eb];
     }
-    const [, a, b, ea, eb] = best; inTree.push(b); pairs.push([a, b]);
-    addRoad(a, b, ea, eb);
+    const [, a, b] = best; inTree.push(b); pairs.push([a, b]);
+    addRoad(a, b, false);
   }
-  function addRoad(a, b, ea, eb) {
+  // how often a road would cross the roads already laid (not counting where roads meet at a shared gate)
+  function crossings(pts) {
+    const ends = [pts[0], pts[pts.length - 1]], near = (p, e) => e.some((q) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y) < 40);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    let c = 0;
+    for (const r of roads) {
+      const re = [r[0], r[r.length - 1]];
+      for (let j = 0; j < r.length - 1; j++) {
+        const c0 = r[j], c1 = r[j + 1];
+        if (Math.max(c0.x, c1.x) < x0 || Math.min(c0.x, c1.x) > x1 || Math.max(c0.y, c1.y) < y0 || Math.min(c0.y, c1.y) > y1) continue;
+        for (let i = 0; i < pts.length - 1; i++) if (segX(pts[i], pts[i + 1], c0, c1)) {
+          const m = V((pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+          if (!near(m, ends)) c++;
+        }
+      }
+    }
+    return c;
+  }
+  // a road between two towns: the nearest pair of gates first; if that would cross another road, other wiggles and
+  // other gates are tried. A road that has to exist (the tree) takes the fewest crossings; an extra one is dropped.
+  function addRoad(a, b, optional) {
     const outw = (st, p) => { const d = GP(V(p.x - st.center.x, p.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return SP(V(GP(p).x + d.x / l * 110, GP(p).y + d.y / l * 110)); };
-    const pa = S[a].exits[ea], pb = S[b].exits[eb], qa = outw(S[a], pa), qb = outw(S[b], pb);
-    const rw = big[a] && big[b] ? 30 : 26, pts = bankRoad([pa].concat(wanderBetween(qa, qb, rng)).concat([pb]), rw);
+    // a gate that already has a road out of it: the new road forks off that road a little way out, instead of
+    // leaving the gate beside it and braiding across it
+    const fork = (st, g) => {
+      for (const r of roads) {
+        const rp = Math.hypot(r[0].x - g.x, r[0].y - g.y) < 1 ? r : Math.hypot(r[r.length - 1].x - g.x, r[r.length - 1].y - g.y) < 1 ? r.slice().reverse() : null;
+        if (!rp) continue;
+        let run = 0, k = 1;
+        for (; k < rp.length - 1 && run < 200; k++) run += dist(rp[k - 1], rp[k]);
+        const at = rp[k], d = GP(V(at.x - st.center.x, at.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1;
+        return [at, SP(V(GP(at).x + d.x / l * 90, GP(at).y + d.y / l * 90))];
+      }
+      return [g, outw(st, g)];
+    };
+    const gates = [];
+    for (const ea in S[a].exits) for (const eb in S[b].exits) gates.push([dist(S[a].exits[ea], S[b].exits[eb]), ea, eb]);
+    gates.sort((u, v) => u[0] - v[0]);
+    const rw = big[a] && big[b] ? 30 : 26;
+    let best = null;
+    for (let gi = 0; gi < Math.min(3, gates.length) && !(best && best.c === 0); gi++) {
+      if (gi > 0 && gates[gi][0] > gates[0][0] * 1.35 + 150) break;   // not a long way round to another gate
+      const [pa, qa] = fork(S[a], S[a].exits[gates[gi][1]]), [pb, qb] = fork(S[b], S[b].exits[gates[gi][2]]);
+      for (let t = 0; t < 5 && !(best && best.c === 0); t++) {
+        const r = gi === 0 && t === 0 ? rng : rngOf(a * 7919 + b * 104729 + gi * 31 + t * 977 + 13);
+        const pts = bankRoad([pa].concat(wanderBetween(qa, qb, r)).concat([pb]), rw), c = crossings(pts);
+        if (!best || c < best.c) best = { pts, c };
+      }
+    }
+    if (optional && best.c > 0) return false;
+    const pts = best.pts;
     world.ground.addPath(pts, rw, big[a] && big[b]); roadPts.push(...pts); roads.push(pts); roadW.push(rw);
+    return true;
   }
   // near neighbours get a road of their own, even where the tree joins them the long way round
   for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
@@ -1991,7 +2040,7 @@ function buildOverview(list) {
     if (d > 1500) continue;
     let clear = true;   // not through a third town
     for (let k = 0; k <= 20 && clear; k++) { const p = V(pa.x + (pb.x - pa.x) * k / 20, pa.y + (pb.y - pa.y) * k / 20); if (S.some((st, i) => i !== a && i !== b && gdist(p, st) < st.radius + 120)) clear = false; }
-    if (clear) { pairs.push([a, b]); addRoad(a, b, ea, eb); }
+    if (clear && addRoad(a, b, true)) pairs.push([a, b]);
   }
   // a bridge wherever a road meets the water
   roads.forEach((r, i) => { for (const wt of waters) addBridges(world, [r], wt, roadW[i] / 2 + 2, roadW[i] >= 30); });
