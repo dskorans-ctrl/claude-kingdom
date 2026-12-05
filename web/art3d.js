@@ -225,7 +225,13 @@ const A3 = (() => {
       }
     }
     chimney(u, v, zTop, h = 9, w = 4.5) { this.chims.push([u, v, zTop + 1]); this.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, zTop - h - 6, zTop, { k: "stone", c: C.dstone }, { top: { k: "flat", c: [52, 46, 42] } }); }
-    mirror() { const m = new Model(this.seed); for (const f of this.f) m.face(f.pts.map((p) => [p[1], p[0], p[2]]), f.mat, [0, 0, -50], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow }); m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); return m; }
+    mirror() {   // each face keeps its own outward side (mirrored), wherever it stands in the model
+      const m = new Model(this.seed);
+      for (const f of this.f) {
+        const pts = f.pts.map((p) => [p[1], p[0], p[2]]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
+        m.face(pts, f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow });
+      }
+      m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); return m; }
   }
 
   // ---------------------------------------------------------------- rasterizer
@@ -398,6 +404,180 @@ const A3 = (() => {
     return m;
   }
 
+
+  // ---------------------------------------------------------------- the keep, and the castles it grows into
+  // stage 1 keep · 2 castle · 3 fortress · 4 citadel. Each stands beside its town; every stage keeps the last one's
+  // keep at its heart and builds out round it.
+  function crenel(m, loop, z, mat, step = 6, w = 3.2, h = 4.5) {   // merlons along a closed loop of [u, v] points
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i], b = loop[(i + 1) % loop.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(2, Math.round(L / step));
+      for (let k = 0; k < n; k += 2) { const t = (k + 0.5) / n, u = a[0] + (b[0] - a[0]) * t, v = a[1] + (b[1] - a[1]) * t; m.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, z, z + h, mat); }
+    }
+  }
+  const sq = (u0, u1, v0, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+  const ring = (u, v, r, n = 10) => Array.from({ length: n }, (_, i) => [u + Math.cos(i / n * Math.PI * 2 + 0.3) * r, v + Math.sin(i / n * Math.PI * 2 + 0.3) * r]);
+  function roundTower(m, u, v, r, h, mat, roof) {
+    m.prism(u, v, r, r * 0.95, 0, h, 12, mat);
+    if (roof) { m.prism(u, v, r * 0.95 + 1.2, r * 0.95 + 1.2, h - 3, h, 12, mat); m.cone(u, v, r + 2.2, h, r * 2.2, 12, roof); }
+    else { m.prism(u, v, r + 1.4, r + 1.4, h - 3, h, 12, mat); crenel(m, ring(u, v, r + 0.6, 12), h, mat, 4.5, 3, 4); }
+  }
+  // a curtain wall round a square, a walk along the top behind its merlons, with a gate in the middle of the +v side
+  function curtain(m, S, h, mat, gate) {
+    const t = 5, g = gate / 2;
+    m.box(-S, S, -S, -S + t, 0, h, mat); m.box(-S, -S + t, -S, S, 0, h, mat); m.box(S - t, S, -S, S, 0, h, mat);
+    m.box(-S, -g, S - t, S, 0, h, mat); m.box(g, S, S - t, S, 0, h, mat);
+    m.box(-g, g, S - t, S, h - 9, h, mat);   // over the gate
+    m.box(-g, g, S - 0.6, S + 0.2, 0, h - 9, { k: "flat", c: [40, 34, 30] }, { top: null });   // the dark of the gateway
+    crenel(m, sq(-S + 1.5, S - 1.5, -S + 1.5, S - 1.5), h, mat);
+  }
+  function keepTower(m, K, h, mat, roofed) {
+    const k = K / 2;
+    m.box(-k, k, -k, k, 0, h, mat, { dec: {
+      v: [awin(k - 2, h * 0.3, 3, 6), awin(k - 2, h * 0.55, 3.5, 7), awin(k * 0.4, h * 0.78, 3, 6), awin(k * 1.4, h * 0.78, 3, 6)],
+      u: [awin(k - 2, h * 0.45, 3, 6), awin(k * 0.4, h * 0.78, 3, 6), awin(k * 1.4, h * 0.78, 3, 6)] } });
+    if (roofed) { m.box(-k + 3, k - 3, -k + 3, k - 3, h, h + 12, mat, { top: null, dec: { v: [win(k - 5, h + 3, 3, 5), win(k + 1, h + 3, 3, 5)], u: [win(k - 3, h + 3, 3, 5)] } }); m.pyramid(-k + 3, k - 3, -k + 3, k - 3, h + 12, k * 0.9, { k: "slate" }, 1.5); }
+    crenel(m, sq(-k, k, -k, k), h, mat, 5.5);
+    for (const [cu, cv] of [[-k, -k], [k, -k], [k, k], [-k, k]]) {   // corner turrets, corbelled out at the top
+      m.prism(cu, cv, 3.6, 3.6, h - 10, h + 6, 8, mat); m.cone(cu, cv, 4.6, h + 6, 8, 8, { k: "slate" });
+    }
+  }
+  function castle(stage, variant) {
+    const m = new Model(900 + stage * 17 + variant), st = { k: "stone", c: stage >= 3 ? [150, 144, 132] : [140, 132, 118] }, roof = { k: "slate" };
+    let U;
+    if (stage <= 1) {
+      U = 52;
+      keepTower(m, 30, 62, st, false);
+      // the forebuilding with the stair up to the door
+      m.box(-7, 7, 15, 29, 0, 22, st, { dec: { v: [adoor(5, 0, 6, 10)] } }); crenel(m, sq(-7, 7, 15, 29), 22, st, 5);
+    } else {
+      const S = stage === 2 ? 46 : 62, h = stage === 2 ? 24 : 30, tr = stage === 2 ? 9 : 12, th = stage === 2 ? 38 : 48;
+      // the hall along the back wall, and in a fortress a chapel by it
+      m.box(-S + 6, -S + 26, -S + 14, S - 22, 0, h + 6, { k: "stone", c: [156, 146, 128] }, { top: null, dec: { u: Array.from({ length: Math.floor((2 * S - 40) / 12) }, (_, i) => awin(6 + i * 12, 10, 3.5, 9)) } });
+      m.gable(-S + 6, -S + 26, -S + 14, S - 22, h + 6, 12, "v", roof, 2, st);
+      if (stage >= 3) { m.box(S - 40, S - 14, -S + 8, -S + 22, 0, h + 2, st, { top: null, dec: { u: [awin(6, 8, 4, 10)] } }); m.gable(S - 40, S - 14, -S + 8, -S + 22, h + 2, 10, "u", roof, 2, st); }
+      // the keep, at the heart
+      const K = stage === 2 ? 30 : 38, kh = stage === 2 ? 60 : stage === 3 ? 78 : 92;
+      m.box(-8 - K / 2, -8 + K / 2, -8 - K / 2, -8 + K / 2, 0, 0.1, st, { top: null });
+      { const sub = new Model(0); keepTower(sub, K, kh, st, stage >= 3); for (const f of sub.f) m.face(f.pts.map((p) => [p[0] - 8, p[1] - 8, p[2]]), f.mat, [-8, -8, kh / 2], { dec: f.dec, zb: f.zb, top: f.top }); }
+      if (stage >= 4) { m.prism(-8 + K / 2 - 6, -8 + K / 2 - 6, 6, 5.5, kh, kh + 22, 10, st); m.cone(-8 + K / 2 - 6, -8 + K / 2 - 6, 7.5, kh + 22, 26, 10, roof); }
+      curtain(m, S, h, st, 14);
+      for (const [cu, cv] of [[-S, -S], [S, -S], [S, S], [-S, S]]) roundTower(m, cu, cv, tr, th, st, roof);
+      if (stage >= 3) for (const [cu, cv] of [[0, -S], [-S, 0], [S, 0]]) roundTower(m, cu, cv, tr - 3, th - 8, st, null);
+      // the gatehouse: two towers flanking the gate
+      for (const cu of [-13, 13]) roundTower(m, cu, S, stage === 2 ? 7 : 9, h + 12, st, stage >= 3 ? roof : null);
+      U = S * 2 + tr * 2;
+      if (stage >= 4) {   // the outer ring: a lower wall with open towers, its gate in line with the inner one
+        const O = S + 34, oh = 18;
+        curtain(m, O, oh, st, 14);
+        for (const [cu, cv] of [[-O, -O], [O, -O], [O, O], [-O, O], [0, -O], [-O, 0], [O, 0]]) roundTower(m, cu, cv, 8, 28, st, null);
+        for (const cu of [-12, 12]) roundTower(m, cu, O, 7, oh + 10, st, null);
+        U = O * 2 + 16;
+      }
+    }
+    m.anchor = [0, U / 2]; m.U = U; m.V = U;
+    return m;
+  }
+
+  // ---------------------------------------------------------------- docks and ports (stage 1 jetty · 2 harbour · 3 port)
+  // built with the land behind (-v) and the water ahead (+v): the anchor is where the shore runs
+  const TIMBER = { k: "planks", c: [120, 92, 64] }, DTIMBER = { k: "planks", c: [92, 70, 50] };
+  function ship(m, u, v, L, big) {   // a cog lying along v: a hull, a deck, a mast with its sail furled or set
+    const B = big ? 22 : 17, H = big ? 13 : 10, hull = { k: "planks", c: [78, 56, 40] };
+    m.box(u - B / 2, u + B / 2, v - L / 2 + B / 2, v + L / 2 - B / 2, 0, H, hull, { top: null });
+    m.box(u - B / 2 + 1.6, u + B / 2 - 1.6, v - L / 2 + B / 2, v + L / 2 - B / 2, 0, H - 3, hull, { top: { k: "planks", c: [150, 120, 84] } });   // the deck, below the gunwale
+    m.face([[u - B / 2, v + L / 2 - B / 2, 0], [u + B / 2, v + L / 2 - B / 2, 0], [u, v + L / 2 + 2, H + 2]], hull, [u, v, H / 2]);
+    m.face([[u - B / 2, v + L / 2 - B / 2, H], [u - B / 2, v + L / 2 - B / 2, 0], [u, v + L / 2 + 2, H + 2]], hull, [u, v, H / 2]);
+    m.face([[u + B / 2, v + L / 2 - B / 2, H], [u + B / 2, v + L / 2 - B / 2, 0], [u, v + L / 2 + 2, H + 2]], hull, [u, v, H / 2]);
+    m.box(u - B / 2, u + B / 2, v - L / 2, v - L / 2 + B / 2, 0, H + 4, hull, { top: { k: "planks", c: [150, 120, 84] } });   // the castle at the stern
+    m.box(u - 0.9, u + 0.9, v - 0.9, v + 0.9, H, H + (big ? 62 : 48), DTIMBER, { top: null });
+    const sz = big ? 24 : 18, sh = big ? 34 : 26, sail = { k: "flat", c: [228, 220, 198] };
+    m.face([[u - sz, v + 1.2, H + 10], [u + sz, v + 1.2, H + 10], [u + sz, v + 1.2, H + 10 + sh], [u - sz, v + 1.2, H + 10 + sh]], sail, [u, v - 5, H + 20], { noshadow: false });
+  }
+  function dockModel(stage, variant) {
+    const m = new Model(1300 + stage * 13 + variant), L = stage === 1 ? 80 : stage === 2 ? 130 : 160;
+    const pier = (u, len, w) => {
+      m.box(u - w / 2, u + w / 2, -4, len, 4, 6, TIMBER, { top: { k: "planks", c: [146, 116, 82] } });
+      for (let v = 6; v < len; v += 14) for (const s of [-1, 1]) m.box(u + s * (w / 2 - 1) - 1, u + s * (w / 2 - 1) + 1, v - 1, v + 1, 0, 8, DTIMBER, { top: null });
+    };
+    if (stage === 1) {
+      pier(0, L, 9);
+      m.box(-24, -4, -30, -8, 0, 14, TIMBER, { top: null, dec: { v: [adoor(7, 0, 8, 10)] } }); m.gable(-24, -4, -30, -8, 14, 9, "u", { k: "shingle" }, 2, TIMBER);   // a boat shed
+      m.box(8, 16, 34, 54, 0, 4, { k: "planks", c: [104, 76, 52] }, { top: { k: "planks", c: [140, 110, 78] } });   // a rowing boat alongside
+      for (const [a, b] of [[16, -14], [21, -18]]) m.box(a - 3, a + 3, b - 3, b + 3, 0, 5, DTIMBER);   // barrels on the shore
+    } else {
+      // the quay along the shore, then the piers out into the water
+      const Q = stage === 2 ? 50 : 84, qm = stage === 3 ? { k: "stone", c: [150, 142, 128] } : TIMBER;
+      m.box(-Q, Q, -10, 6, 0, 6, qm, { top: stage === 3 ? { k: "stone", c: [168, 160, 144] } : { k: "planks", c: [146, 116, 82] } });
+      const piers = stage === 2 ? [0] : [-46, 46];
+      for (const pu of piers) pier(pu, L, 12);
+      // warehouses behind the quay
+      const sheds = stage === 2 ? [[-44, -6]] : [[-80, -42], [-30, 8], [40, 78]];
+      for (const [a, b] of sheds) { m.box(a, b, -46, -16, 0, 22, { k: "plaster" }, { top: null, dec: { v: [adoor((b - a) / 2 - 5, 0, 10, 14), win(6, 12), win(b - a - 10, 12)] } }); m.gable(a, b, -46, -16, 22, 12, "u", { k: "tile" }, 2, { k: "plaster" }); }
+      // a crane on the quay
+      const cu = stage === 2 ? 22 : 0; m.box(cu - 4, cu + 4, -6, 2, 6, 30, DTIMBER); m.box(cu - 1, cu + 1, -2, 20, 28, 31, DTIMBER, { top: null });
+      for (const pu of piers) ship(m, pu + (stage === 2 ? 26 : -30), L * 0.6, stage === 2 ? 76 : 92, stage === 3);
+      if (stage === 3) {   // the lighthouse at the end of the far pier
+        roundTower(m, 46, L + 4, 8, 52, { k: "stone", c: [210, 204, 190] }, { k: "tile", c: [150, 70, 52] });
+        ship(m, 78, L * 0.5, 76, false);
+      }
+    }
+    const U = stage === 3 ? 180 : stage === 2 ? 110 : 70;
+    m.anchor = [0, 0]; m.U = U; m.V = 40;
+    return m;
+  }
+
+  // a craggy outcrop: a low-poly mound of rock, a dome roughened by noise, steeper on its +v face where it is dug into
+  function crag(m, cu, cv, R, H, seed, mat, dmat) {
+    const N = 9, h = (i, j) => {
+      const u = (i / N) * 2 - 1, v = (j / N) * 2 - 1, r = Math.hypot(u, v * 1.1);
+      if (r >= 1) return 0;
+      const lump = 0.55 + 0.45 * Math.cos((u + 0.4) * 2.3) * Math.cos((v + 0.2) * 1.9);   // a higher shoulder to one side
+      return H * Math.pow(1 - r * r, 0.8) * lump * (0.55 + 0.8 * hash(seed + i * 17, j * 31)) * (v > 0.2 ? 0.75 : 1);
+    };
+    const P = (i, j) => [cu + ((i / N) * 2 - 1) * R, cv + ((j / N) * 2 - 1) * R, h(i, j)];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const a = P(i, j), b = P(i + 1, j), c = P(i + 1, j + 1), d = P(i, j + 1);
+      for (const t of (i + j) % 2 ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]]) {
+        if (t.every((p) => p[2] <= 0.01)) continue;
+        const k = 0.86 + 0.26 * hash(seed + i * 5 + j, 7 + i), base = hash(seed + j * 3, i * 11) < 0.3 ? dmat.c : mat.c;
+        m.face(t, { k: "flat", c: base.map((x) => Math.round(x * k)) }, [cu, cv, -R * 2]);
+      }
+    }
+  }
+  // ---------------------------------------------------------------- mines (stage 1 adit · 2 pithead · 3 works with a smelter)
+  // dug into an outcrop of the hills; the way in faces +v
+  function mineModel(stage, variant) {
+    const m = new Model(1500 + stage * 11 + variant), rock = { c: [112, 106, 94] }, drock = { c: [90, 86, 80] };
+    const R = stage === 1 ? 34 : stage === 2 ? 44 : 52;
+    crag(m, -R * 0.3, -R * 0.45, R * 1.15, R * 0.8, 1500 + variant, rock, drock);
+    // the adit: a timbered mouth in the rock, rails running out of it, a cart
+    const au = -R * 0.25, av = R * 0.32;
+    m.box(au - 9, au + 9, av, av + 2, 0, 15, { k: "flat", c: [30, 26, 24] }, { top: null });
+    for (const s of [-1, 1]) m.box(au + s * 8 - 1.5, au + s * 8 + 1.5, av + 1, av + 4, 0, 16, DTIMBER);
+    m.box(au - 10, au + 10, av + 1, av + 4, 14, 17.5, DTIMBER);
+    for (const s of [-1, 1]) m.box(au + s * 3 - 0.6, au + s * 3 + 0.6, av + 2, av + 40, 0, 0.8, { k: "flat", c: [70, 62, 56] }, { top: null });
+    m.box(au - 4, au + 4, av + 18, av + 28, 1, 7, { k: "planks", c: [84, 64, 48] });
+    m.pyramid(au - 4, au + 4, av + 18, av + 28, 7, 2.5, { k: "stone", c: [78, 74, 72] }, 0);   // ore heaped in the cart
+    // the spoil heap
+    m.pyramid(R * 0.5, R * 0.5 + 26, R * 0.1, R * 0.1 + 24, 0, 11, { k: "flat", c: [110, 98, 84] }, 0);
+    if (stage >= 2) {   // a winding house and the headframe over the shaft
+      const hu = R * 0.9, hv = -R * 0.3;
+      m.box(hu - 10, hu + 10, hv - 8, hv + 12, 0, 16, TIMBER, { top: null, dec: { v: [adoor(7, 0, 7, 10)], u: [win(8, 8)] } }); m.gable(hu - 10, hu + 10, hv - 8, hv + 12, 16, 8, "u", { k: "shingle" }, 2, TIMBER);
+      const fu = R * 0.6, fv = R * 0.6;
+      for (const [a, b] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) m.box(fu + a - 1.2, fu + a + 1.2, fv + b - 1.2, fv + b + 1.2, 0, 34, DTIMBER, { top: null });
+      m.box(fu - 7, fu + 7, fv - 7, fv + 7, 32, 35, DTIMBER);
+      m.prism(fu, fv + 7.5, 6, 6, 36, 37, 10, DTIMBER);
+    }
+    if (stage >= 3) {   // the smelter: a stone furnace with its chimney, a stack of charcoal
+      const su = -R * 1.15, sv = R * 0.55;
+      m.box(su - 12, su + 12, sv - 10, sv + 10, 0, 20, { k: "stone", c: [140, 120, 100] }, { top: { k: "flat", c: [70, 60, 54] }, dec: { v: [adoor(9, 0, 7, 8)] } });
+      m.chimney(su + 4, sv - 2, 46, 26, 7);
+      m.pyramid(su + 16, su + 30, sv - 8, sv + 6, 0, 8, { k: "flat", c: [46, 42, 40] }, 0);
+    }
+    m.anchor = [0, R * 0.5]; m.U = 2 * R; m.V = 2 * R;
+    return m;
+  }
+  const modelOf = (id, stage, variant) => id === "church" ? church(stage, variant) : id === "keep" ? castle(stage, variant) : id === "dock" ? dockModel(stage, variant) : id === "mine" ? mineModel(stage, variant) : house(id, variant);
 
   // ---------------------------------------------------------------- rowhouses
   // one narrow house of a terrace; neighbours share walls, so each differs in height, colour and roof
@@ -811,7 +991,7 @@ const A3 = (() => {
     const key = id + (stage || 0);
     if (metaCache.has(key)) return metaCache.get(key);
     const r = (() => {
-      const m = id === "church" ? church(stage, 0) : house(id, 0);
+      const m = modelOf(id, stage, 0);
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const f of m.f) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
       const an = m.anchor;
@@ -828,7 +1008,7 @@ const A3 = (() => {
     frameStart: (ms) => { deadline = performance.now() + ms; },
     pending: () => performance.now() > deadline,
     building: (id, stage, variant, face, season) => get(`b${id}|${stage}|${variant}|${face}|${season}`, () => {
-      let m = id === "church" ? church(stage, variant) : house(id, variant);
+      let m = modelOf(id, stage, variant);
       if (face === "u") m = m.mirror();
       return render(m, season);
     }),

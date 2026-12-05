@@ -16,6 +16,10 @@ the page is served from your own machine. A fresh clone starts empty and fills i
 
 ![A fresh kingdom before any projects](screenshots/empty-kingdom.jpg)
 
+A simulated year (`?sim`): villages settle into the same fixed spots, oldest project first, and grow with the work done in them.
+
+![A simulated year of projects](screenshots/simulated-year.jpg)
+
 ## Quick start (browser)
 
 Needs Python 3 and nothing else.
@@ -104,19 +108,25 @@ cut from a painted kingdom; the web page draws all of its own art in code and is
     Where a river only cuts across the edge of the walled area (no houses beyond it), the wall turns back and follows the near bank instead of crossing the water. It only crosses with water gates where the river runs through the town. A gate whose road runs straight out over the river gets a gatehouse, with a portcullis, and a timber drawbridge with lifting chains, which reaches across to a track on the far bank.
   - **Roads:** dirt in villages and between them. Cities get paved streets, and a road between two cities is paved too.
   - **Houses** stand beside their street, stepped out from it until they clear it. They are never placed on a street or the river.
-  - **Countryside:** outside the walls are farms with crop rows, farmhouses and windmills. Roads leaving town never wander back through it.
+  - **Countryside:** outside the walls are farms with crop rows, farmhouses and windmills: fields along the roads with more worked behind them, and a ring of fields up against the town's edge. Roads leaving town never wander back through it.
   - **Crowded centres:** above 100M tokens the town centre fills with terraces of narrow rowhouses along every street, from the square outwards. The infilled area grows with the tokens (it reaches most of the walled town by about 1.5B).
     From about 600M, lanes cut across between the streets, so the interior becomes blocks lined with rowhouses on all sides. Each rowhouse differs in height, colour, walls and roof (eaves or a gable to the street), and some on the main streets have shop fronts.
   - **River towns:** a village whose plot lies on one of the land's rivers is a river town: the river runs through the middle, with a bridge on the high street and water gates in the wall. Its own village view shows the same.
+  - **Outer walls:** a big walled town (600M tokens and 12 or more buildings) walls in its suburbs too, with a second, wider ring that bulges out along the roads where the suburbs run, gates where the main roads pass and market-garden plots in the band between the walls. It stops at a river that runs past.
+  - **Keeps and castles:** only the busiest towns build one, beside the town and outside its walls, with a lane to the nearest road: a keep at 500M tokens, a castle with a curtain wall, round towers and a gatehouse at 1.5B, a fortress with a hall, chapel and wall towers at 4B, and a citadel with an outer ring at 10B.
+  - **Docks and ports:** a town within reach of the sea builds a jetty on the shore at 30M tokens, a harbour with a quay, warehouse, crane and moored cog at 300M, and a port with a stone quay, two piers, warehouses, ships and a lighthouse at 1.2B. Its village view takes in the shore.
+  - **Mines:** a town near the mountains digs into an outcrop on the mountain side of town: a timbered adit with rails and an ore cart at 30M tokens, a pithead with a headframe and winding house at 300M, and smelting works with a furnace chimney at 1.2B.
 - **Kingdom map (web).** The land is fixed, and the villages settle into it. It is the same land whatever projects there are, made from a fixed seed in the land's own coordinates:
   a wall of mountains along the north, ranges in the open country, and rivers that rise at the foot of the northern mountains, find their way round the ranges and widen on their way to the sea along the south, which has bays, a sandy beach and surf. Streams from the hills join the rivers. Mountains, sea and rivers never move.
   - **Villages** settle in oldest first (by their first session), each on the best free plot nearest the middle of the land, clear of the mountains, the sea and the streams. Each plot is sized for the largest town a village can grow into, so growing never crowds a neighbour, and a new village never moves an old one. The Outskirts hamlet keeps a plot of its own out towards the coast. As more projects arrive the kingdom spreads east and west along the land, and the map shows the part of the land round the villages, from the mountains down into the sea.
   - **Forest** covers the land on a fixed lattice, so each tree keeps its place. Villages, their farms and the roads between them clear it. Each town's fields and each road's course are seeded by the towns themselves, so they stay put when villages are added elsewhere.
   - **River towns:** a plot right on a river makes a river town. The river is bent locally to run in through the town's channel: it lines up with the channel before it flows in, so it never hooks back round the walls, and it rejoins its old course only out ahead of the town (or makes its own way to the sea).
   - The land is worked out once and kept in the browser's local storage, under a hash of the code that makes it.
+  - **Zoom in to enter:** zooming in close on a village on the map opens its full village view, with the same spot staying under the cursor; zooming out of a village returns to the map. Clicking a village still works too.
   Winding roads run gate to gate. Rivers wind in long, easy meanders with no sharp kinks. Every road that
   crosses water gets a bridge, in stone on paved roads. A road never crosses a river only to cross straight back: it follows the near bank instead. Where a road runs beside a river, its verge keeps clear of the water, so roads only meet rivers on bridges. Roads never cross each other: where a second road leaves the same gate it forks off the first a little way out, and a road that would cross another tries other courses and gates. Towns that stand close together get a road of their own, even where the network already joins them the long way round, unless it could only get there by crossing another road.
   Mountains are real low-poly terrain: each range is a heightfield of ridged noise, drawn as flat-shaded facets on the land's own grid, so a mountain looks the same however the map is cut. Snow lies on the gentler slopes, dark rock shows on the steep faces, the west faces catch the sun, and the peaks cast shadows across the slopes and the ground below. In summer the snow stays on the summits and grass covers the foothills. In winter the snow comes down to the valleys. Valleys are carved out where roads and rivers pass through, and around towns. Forest grows up the foothills to where the rock begins. Zoom goes out to 0.125× to see the whole kingdom.
+- **Growth simulation:** open the page with `?sim` to replace your projects with a made-up year of them, started one after another and worked at their own pace, so you can watch a kingdom grow. `?sim=5` runs at 5 days a second (default 2), `&day=200` starts part way through, `?sim=0&day=365` holds the end of the year, and `&seed=2` shows another person's year. The seasons follow the simulated months. Every kingdom has the same village spots, filled oldest project first; only the sizes of the villages differ.
 - **Look (web).** The look is painted and pre-rendered:
   a low sun from the north-west with crisp, cool, long shadows, a warm contrast grade by day with a soft vignette, amber dusk, lit windows and glows at night.
   - **Weathering:** roofs mix three tile tones with odd replaced tiles, ridge caps, rain streaks and moss low on the slope. Plaster walls have grime at the foot,
@@ -131,7 +141,7 @@ cut from a painted kingdom; the web page draws all of its own art in code and is
   - **Yards and props:** where there is room, houses get a fenced vegetable garden or a paddock with a haystack. Woodpiles, barrels, crates, carts and haystacks stand against the walls. None go on roads, water, walls or other houses.
   - **Bridges:** stone bridges have arches over the water (several on wide rivers), with parapets and voussoirs round each arch.
     Wooden bridges have a timber arch, posts and hand rails. Villagers walk up and over the deck.
-  - **Ground:** painted per pixel from distance fields at full resolution in villages. Meadows have gentle relief lit from the north-west, grain and tufts, pale dry patches,
+  - **Ground:** painted per pixel from distance fields at full resolution in villages. Meadows roll in long, low swells and knolls, lit from the north-west and a little paler on the tops, with grain and tufts, pale dry patches,
     a broad drift of colour, and flowers in spring and summer. The earth is trodden bare round every house.
     Dirt roads have frayed verges, two wheel ruts with grass on the hump between, and pebbles. Paved roads and the square are cobbled with rounded stones and kerbs.
     Rivers have muddy banks with reeds and stones, and shallows that deepen to the middle. The water moves: slicks of sky, troughs and glints drift downstream all the time,
