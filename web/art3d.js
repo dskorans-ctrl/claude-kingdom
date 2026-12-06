@@ -281,6 +281,13 @@ const A3 = (() => {
       }
     }
     chimney(u, v, zTop, h = 9, w = 4.5) { this.chims.push([u, v, zTop + 1]); this.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, zTop - h - 6, zTop, { k: "stone", c: C.dstone }, { top: { k: "flat", c: [52, 46, 42] } }); }
+    scaled(k) {   // the same model, k times the size
+      const m = new Model(this.seed);
+      for (const f of this.f) {
+        const pts = f.pts.map((p) => [p[0] * k, p[1] * k, p[2] * k]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
+        m.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { dec: f.dec, zb: f.zb * k, top: f.top == null ? f.top : f.top * k, nosnow: f.nosnow, eave: f.eave });
+      }
+      m.anchor = this.anchor; m.chims = this.chims.map((p) => p.map((x) => x * k)); return m; }
     mirror() {   // each face keeps its own outward side (mirrored), wherever it stands in the model
       const m = new Model(this.seed);
       for (const f of this.f) {
@@ -1043,6 +1050,7 @@ const A3 = (() => {
     m.anchor = [0, (w + d) / 4];
     return m;
   }
+  const PROP_FULL = new Set(["stall", "well", "reeds", "laundry", "fence", "cart"]);   // props already drawn at full size
   function propModel(kind, seed) {
     const m = new Model(950 + seed), r = (k) => hash(seed * 13 + k, 9);
     if (kind === "woodpile") {           // split logs stacked under a little lean-to
@@ -1118,6 +1126,34 @@ const A3 = (() => {
       for (const sd of [-1, 1]) m.box(-4, 4, sd * 2.4 - 0.3, sd * 2.4 + 0.3, 3, 4.4, { k: "planks", c: [116, 88, 58] }, {});
       for (const sd of [-1, 1]) { const pts = []; for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; pts.push([1 + Math.cos(a) * 2.2, sd * 2.9, 2.2 + Math.sin(a) * 2.2]); } m.face(pts, { k: "flat", c: [74, 58, 42] }, [1, sd * 9, 2.2]); }
       for (const sd of [-1, 1]) m.box(-9, -4, sd * 1.6 - 0.3, sd * 1.6 + 0.3, 1.2, 1.8, { k: "planks", c: [104, 80, 54] }, {});
+    } else if (kind === "bench") {       // a plank bench, a little worn
+      m.box(-5, 5, -1.3, 1.3, 2.6, 3.2, { k: "planks", c: [138, 106, 70] }, { top: { k: "flat", c: [156, 122, 82] } });
+      for (const u of [-3.8, 3.8]) m.box(u - 0.5, u + 0.5, -1, 1, 0, 2.6, { k: "planks", c: [96, 74, 52] }, {});
+    } else if (kind === "baskets") {     // wicker baskets of produce
+      const n = 2 + Math.floor(r(1) * 3), GOODS = [[170, 52, 40], [112, 140, 58], [204, 160, 76], [150, 92, 52], [96, 70, 110]];
+      for (let i = 0; i < n; i++) { const u = (i % 3) * 3.4 - 3.4 + r(7 + i) * 0.8, v = Math.floor(i / 3) * 3.4 + (i % 2) * 0.9, rr = 1.3 + r(3 + i) * 0.5;
+        m.prism(u, v, rr * 0.85, rr, 0, 2.2, 8, { k: "flat", c: mul([150, 116, 70], 0.85 + r(9 + i) * 0.3) });
+        m.cone(u, v, rr * 0.92, 2.2, 0.7, 8, { k: "flat", c: GOODS[Math.floor(r(11 + i) * GOODS.length)] }); }
+    } else if (kind === "pots") {        // clay jars and pots
+      const n = 2 + Math.floor(r(1) * 3);
+      for (let i = 0; i < n; i++) { const u = (i % 3) * 2.8 - 2.8 + r(5 + i), v = Math.floor(i / 3) * 2.8 + (i % 2) * 0.7, s0 = 0.8 + r(3 + i) * 0.6, c = mul([170, 102, 66], 0.85 + r(13 + i) * 0.3);
+        m.prism(u, v, 1.0 * s0, 1.7 * s0, 0, 2 * s0, 8, { k: "flat", c }); m.prism(u, v, 1.7 * s0, 0.8 * s0, 2 * s0, 3.6 * s0, 8, { k: "flat", c: mul(c, 1.05) });
+        m.prism(u, v, 0.8 * s0, 0.95 * s0, 3.6 * s0, 4.2 * s0, 8, { k: "flat", c: mul(c, 0.9) }); }
+    } else if (kind === "debris") {      // odd planks, a broken crate and stones left lying about
+      for (let i = 0; i < 3 + Math.floor(r(1) * 3); i++) { const u = (r(20 + i) - 0.5) * 10, v = (r(30 + i) - 0.5) * 8, L2 = 2 + r(40 + i) * 4, c = mul([128, 100, 68], 0.75 + r(50 + i) * 0.4);
+        if (r(60 + i) < 0.5) m.box(u - L2, u + L2, v - 0.5, v + 0.5, 0, 0.5, { k: "planks", c }, {}); else m.box(u - 0.5, u + 0.5, v - L2, v + L2, 0, 0.5, { k: "planks", c }, {}); }
+      if (r(2) < 0.6) m.box(-1.5, 1.8, -1.2, 1.8, 0, 2.2, { k: "planks", c: [120, 94, 62] }, {});
+      for (let i = 0; i < 3; i++) { const u = (r(70 + i) - 0.5) * 9, v = (r(80 + i) - 0.5) * 7, rr = 0.6 + r(90 + i) * 0.7; m.prism(u, v, rr, rr * 0.6, 0, rr, 5, { k: "stone", c: [146, 140, 128] }); }
+    } else if (kind === "cartload") {    // a parked cart loaded with sacks
+      m.box(-6, 6, -3.2, 3.2, 3, 4, { k: "planks", c: [130, 98, 64] }, {});
+      for (const sd of [-1, 1]) m.box(-6, 6, sd * 3.2 - 0.4, sd * 3.2 + 0.4, 4, 6, { k: "planks", c: [118, 88, 58] }, {});
+      for (const sd of [-1, 1]) { const pts = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; pts.push([Math.cos(a) * 2.8, sd * 3.9, 2.8 + Math.sin(a) * 2.8]); } m.face(pts, { k: "flat", c: [92, 70, 48] }, [0, sd * 9, 2.8]); }
+      m.box(6, 12, -0.4, 0.4, 3, 3.8, { k: "planks", c: [110, 84, 56] }, {});
+      for (let i = 0; i < 4; i++) { const u = -4 + i * 2.7, v = (i % 2) * 1.4 - 0.7, c = mul([186, 166, 122], 0.9 + r(5 + i) * 0.2); m.prism(u, v, 1.4, 1.2, 4, 6.6, 7, { k: "flat", c }); m.cone(u, v, 1.2, 6.6, 0.9, 7, { k: "flat", c: mul(c, 1.06) }); }
+    } else if (kind === "goods") {       // barrels, a crate and sacks stacked together outside a door
+      for (let i = 0; i < 2; i++) { const u = -3 + i * 4.4, v = -1.5; m.prism(u, v, 2, 2.2, 0, 5.2, 8, { k: "planks", c: [128, 90, 56] }); m.prism(u, v, 2.05, 2.05, 5.2, 5.3, 8, { k: "flat", c: [70, 54, 40] }); }
+      m.box(-1, 3, 1.8, 5.4, 0, 3.6, { k: "planks", c: [150, 116, 76] }, {});
+      for (let i = 0; i < 2; i++) { const u = -4 + i * 2.6, v = 3.2, c = mul([184, 164, 120], 0.9 + r(5 + i) * 0.2); m.prism(u, v, 1.4, 1.2, 0, 2.8, 7, { k: "flat", c }); m.cone(u, v, 1.2, 2.8, 1, 7, { k: "flat", c: mul(c, 1.06) }); }
     }
     m.anchor = [0, 0];
     return m;
@@ -1277,7 +1313,7 @@ const A3 = (() => {
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
-    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (rot === "v") m = m.mirror(); return render(m, season); }),
+    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); return render(m, season); }),
     bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
     gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)

@@ -1535,7 +1535,7 @@ function addYards(world, rng, waters) {
       take(r); n--;
     }
   };
-  const PSZ = { cart: 9, haystack: 7, woodpile: 8, laundry: 12, fence: 12, logpile: 9, handcart: 8, trough: 7, sacks: 5, rocks: 7, stump: 9 }, TURN = new Set(["woodpile", "cart", "laundry", "fence", "logpile", "handcart", "trough"]);
+  const PSZ = { cart: 9, cartload: 9, haystack: 7, woodpile: 8, laundry: 12, fence: 12, logpile: 9, handcart: 8, trough: 7, sacks: 5, rocks: 7, stump: 9, bench: 7, baskets: 6, pots: 5, debris: 8, goods: 7 }, TURN = new Set(["woodpile", "cart", "cartload", "laundry", "fence", "logpile", "handcart", "trough", "bench", "debris"]);
   const propsAround = (h, kinds, want, sd) => {
     for (let t = 0; t < 30 && want > 0; t++) {
       const kind = kinds[(sd + t) % kinds.length], sz = PSZ[kind] || 4.5;
@@ -1555,7 +1555,7 @@ function addYards(world, rng, waters) {
   for (const h of houses) {
     localTo(h);
     const sd0 = hashInt(Math.round(h.o.x) * 17 + Math.round(h.o.y) * 3);
-    if (h.o.id === "row") { if (sd0 % 3 === 0) bushAt(h, sd0, 1); if (sd0 % 3 !== 1) propsAround(h, ["barrels", "crates", "sacks", "handcart"], 1 + (sd0 % 2), sd0); continue; }
+    if (h.o.id === "row") { if (sd0 % 3 === 0) bushAt(h, sd0, 1); propsAround(h, ["barrels", "goods", "crates", "bench", "sacks", "pots", "handcart", "baskets", "debris"], 2 + (sd0 % 3), sd0); continue; }
     bushAt(h, sd0, 1 + (sd0 % 3));
     if (sd0 % 5 < 3) for (let t = 0; t < 6; t++) {   // a tree or two in the yard behind, as round any village house
       const side = (sd0 + t) % 4, off = 16 + ((sd0 >> t) % 3) * 6, sz = 14;
@@ -1591,14 +1591,14 @@ function addYards(world, rng, waters) {
       }
     }
     // a couple of props against the walls
-    const kinds = civic ? ["crates", "cart", "barrels", "sacks"] : o.id === "tavern" ? ["barrels", "barrels", "crates", "cart", "sacks", "trough"] : small ? ["woodpile", "barrels", "laundry", "haystack", "sacks", "logpile", "crates", "handcart", "trough", "fence"] : ["barrels", "woodpile", "crates", "laundry", "cart", "sacks", "handcart", "haystack", "trough"];
-    propsAround(h, kinds, civic ? 3 : o.id === "tavern" ? 6 : 5 + (sd % 3), sd);
+    const kinds = civic ? ["crates", "cartload", "barrels", "bench", "sacks", "goods", "pots"] : o.id === "tavern" ? ["barrels", "bench", "goods", "crates", "cart", "sacks", "trough", "pots"] : small ? ["woodpile", "barrels", "laundry", "haystack", "pots", "sacks", "logpile", "debris", "crates", "handcart", "baskets", "trough", "fence", "bench"] : ["barrels", "woodpile", "goods", "crates", "laundry", "cartload", "pots", "sacks", "handcart", "bench", "haystack", "debris", "trough", "baskets"];
+    propsAround(h, kinds, civic ? 5 : o.id === "tavern" ? 8 : 6 + (sd % 3), sd);
   }
   // the open ground between the houses and out to the fields: lone trees, bushes and the odd haystack, so the grass is never empty
   for (const h of houses) {
     localTo(h);
     const sd = hashInt(Math.round(h.o.x) * 7 + Math.round(h.o.y) * 13 + 5);
-    let want = h.o.id === "row" ? 1 : 5 + (sd % 3);
+    let want = h.o.id === "row" ? 2 : 8 + (sd % 4);
     for (let t = 0; t < 30 && want > 0; t++) {
       const a = ((sd >> (t % 16)) % 360) * Math.PI / 180 + t * 2.4, d = 34 + ((sd + t * 37) % 120);
       const u = h.cu + Math.cos(a) * d, v = h.cv + Math.sin(a) * d, k = (sd + t) % 11, sz = k < 3 ? 14 : k === 9 ? 12 : 8;
@@ -1613,12 +1613,21 @@ function addYards(world, rng, waters) {
     }
   }
   // the open country: a sparse scatter of boulders, stumps and lone bushes, so no stretch of meadow is bare
-  for (let y = 60; y < world.h - 60; y += 96) for (let x = 60; x < world.w - 60; x += 120) {
+  for (let y = 50; y < world.h - 50; y += 60) for (let x = 50; x < world.w - 50; x += 74) {
     const sd = hashInt(x * 131 + y * 7 + 3), q = sd % 100;
-    if (q > 64) continue;
-    const px0 = x + ((sd >> 8) % 90) - 45, py0 = y + ((sd >> 16) % 70) - 35, c = UVOF(V(px0, py0));
+    if (q > 70) continue;
+    const px0 = x + ((sd >>> 8) % 60) - 30, py0 = y + ((sd >>> 16) % 46) - 23, c = UVOF(V(px0, py0));
     localTo({ o: { x: px0, y: py0 }, cu: c.u, cv: c.v });
-    const kind = q < 20 ? "rocks" : q < 28 ? "stump" : q < 32 ? "fence" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
+    if (q < 3) {   // a woodcutter's or farmer's corner: a few things left together where someone works
+      const kit = [["logpile", "stump", "handcart", "debris"], ["haystack", "haystack", "sacks", "cartload"], ["woodpile", "stump", "debris", "rocks"]][(sd >>> 4) % 3];
+      for (let j = 0; j < kit.length; j++) {
+        const kind = kit[j], sz = PSZ[kind] || 5, ang = j * 1.9 + (sd % 7), u = c.u + (j ? Math.cos(ang) * 11 : 0), v = c.v + (j ? Math.sin(ang) * 11 : 0), r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
+        if (!clear(...r)) continue;
+        const p = XY(u, v); world.objects.push({ type: "prop", kind, seed: (sd + j) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: TURN.has(kind) && (sd >>> j) & 1 ? "v" : "" }); take(r);
+      }
+      continue;
+    }
+    const kind = q < 18 ? "rocks" : q < 27 ? "stump" : q < 31 ? "debris" : q < 34 ? "logpile" : q < 38 ? "fence" : q < 41 ? "haystack" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
     if (!clear(...r)) continue;
     if (kind === "bush") world.objects.push({ type: "bush", n: sd % 12, flip: (sd & 1) === 1, x: px0, y: py0 + 1 });
     else world.objects.push({ type: "prop", kind, seed: sd % 4, x: px0, y: py0 + 2, px: px0, py: py0, rot: (sd >> 3) & 1 ? "v" : kind === "fence" ? "u" : "" });
@@ -1643,6 +1652,28 @@ function addYards(world, rng, waters) {
       }
     }
   }
+  // along the roads: a cart pulled onto the verge, sacks waiting, a bench by a town street, odd rubbish in the grass
+  for (const pth of world.ground.paths) {
+    const [pp, w, paved] = pth; if (w < 8) continue;
+    const kindsR = paved ? ["goods", "bench", "barrels", "pots", "crates", "handcart", "debris", "baskets", "sacks"] : ["cartload", "sacks", "debris", "rocks", "handcart", "logpile", "stump", "fence", "haystack"];
+    for (let k = 0; k < pp.length - 1; k++) {
+      const a = pp[k], b = pp[k + 1], L0 = Math.hypot(b.x - a.x, b.y - a.y); if (L0 < 1) continue;
+      const nx = -(b.y - a.y) / L0, ny = (b.x - a.x) / L0;
+      for (let s = 10; s < L0; s += 34) {
+        const sd = hashInt(Math.round(a.x + s) * 19 + Math.round(a.y) * 7 + k * 3 + w);
+        if (sd % 100 > (paved ? 58 : 40)) continue;
+        const kind = kindsR[(sd >>> 5) % kindsR.length], sz = PSZ[kind] || 4.5, side = sd & 1 ? 1 : -1, off = w / 2 * (paved ? 1 : pth[3] || 1) + 5 + sz * 1.15;
+        const p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off), c = UVOF(p);
+        if (p.x < 30 || p.y < 30 || p.x > world.w - 30 || p.y > world.h - 30) continue;
+        localTo({ o: { x: p.x, y: p.y }, cu: c.u, cv: c.v });
+        const r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
+        if (!clear(...r)) continue;
+        const along = Math.abs(b.x - a.x) * 0.5 > Math.abs(b.y - a.y) ? ((b.x - a.x) * (b.y - a.y) > 0 ? "" : "v") : "";
+        world.objects.push({ type: "prop", kind, seed: (sd >>> 9) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: TURN.has(kind) ? (along || ((sd >> 3) & 1 ? "v" : "")) : "" });
+        take(r);
+      }
+    }
+  }
   // the market square: a well in the middle and a ring of stalls round it
   for (const [c, rx, ry] of world.ground.plazas) {
     const sd = hashInt(Math.round(c.x) * 5 + Math.round(c.y));
@@ -1652,6 +1683,18 @@ function addYards(world, rng, waters) {
       if (hashInt(sd + k) % 5 === 0) continue;
       const a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2, p = V(c.x + Math.cos(a) * rx * 0.55, c.y + Math.sin(a) * ry * 0.55);
       world.objects.push({ type: "prop", kind: "stall", seed: (sd + k) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: Math.abs(Math.cos(a)) > 0.7 ? "v" : "" });
+      for (let j = 0; j < 3; j++) {   // the stall's own clutter: baskets of goods, crates and sacks round its legs
+        if (hashInt(sd + k * 11 + j) % 4 === 0) continue;
+        const kind = ["baskets", "crates", "sacks", "pots", "barrels", "baskets"][(hashInt(sd + k * 3 + j * 5) >>> 3) % 6], aa = a + (j - 1) * 0.5, d = 17 + j * 2;
+        const q = V(p.x + Math.cos(aa) * d * (j === 1 ? 1 : 0.9), p.y + Math.sin(aa) * d * 0.55 + (j - 1) * 4);
+        world.objects.push({ type: "prop", kind, seed: (sd + k + j) % 4, x: q.x, y: q.y + 2, px: q.x, py: q.y, rot: "" });
+      }
+    }
+    for (let k = 0; k < Math.round(rx / 10); k++) {   // carts, benches and stacked goods round the rim of the square
+      const h1 = hashInt(sd * 3 + k * 17); if (h1 % 3 === 0) continue;
+      const a = (k + (h1 % 100) / 140) / Math.round(rx / 10) * Math.PI * 2, kind = ["cartload", "bench", "goods", "barrels", "handcart", "crates", "bench"][(h1 >>> 4) % 7];
+      const p = V(c.x + Math.cos(a) * rx * (0.8 + (h1 % 7) / 50), c.y + Math.sin(a) * ry * (0.8 + (h1 % 7) / 50));
+      world.objects.push({ type: "prop", kind, seed: (h1 >>> 8) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: TURN.has(kind) ? (Math.abs(Math.cos(a)) > 0.7 ? "v" : "") : "" });
     }
   }
   // hedgerows: a broken line of bushes along the back (north) edges of each field
@@ -3055,6 +3098,8 @@ class Tiles {
     }
     g.globalAlpha = 0.16 + 0.08 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.82, rh = o.m.w * 0.36; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
+    g.globalAlpha = 0.3 + 0.12 * day;
+    for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" ? 9 : o.kind === "well" ? 8 : 5.5; g.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
     g.globalAlpha = 0.38 + 0.42 * day;
@@ -3166,6 +3211,8 @@ function draw(dt, dpr, vs) {
   }
   ctx.globalAlpha = 0.22 + 0.12 * day;   // a wide, faint pool round each house: where houses stand close, the pools overlap and the alley between them goes dark
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.82, rh = o.m.w * 0.36; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
+  ctx.globalAlpha = 0.42 + 0.18 * day;   // every loose prop sits in its own small patch of contact shade
+  for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" ? 9 : o.kind === "well" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   ctx.globalAlpha = 0.36 + 0.32 * day;   // cast shadows: clear, but open enough to see the ground through
