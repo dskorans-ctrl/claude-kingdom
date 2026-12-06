@@ -13,7 +13,7 @@ const A3 = (() => {
   const nrm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const SUN = nrm([-1.25, 0.75, 1.75]);          // toward the sun: a summer forenoon from the west-north-west, shadows a little longer than the things that cast them
+  const SUN = nrm([-1.25, 0.75, 1.5]);          // toward the sun: a summer forenoon from the west-north-west, shadows a little longer than the things that cast them
   const proj = (p) => [p[0] - p[1], (p[0] + p[1]) / 2 - p[2]];
   const ground = (p) => [p[0] - SUN[0] * p[2] / SUN[2], p[1] - SUN[1] * p[2] / SUN[2], 0], groundSun = ground;
   const hash = (a, b) => { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -325,12 +325,12 @@ const A3 = (() => {
           if (P[2] < dh) { drift = true; col = mul(C.snow, 0.93 + 0.07 * vn(s * 1.5, P[2] * 2) - 0.12 * Math.max(0, 1 - (dh - P[2]) / 1.5)); }
         }
         // warm sunlight, cool sky in the shade, darker at the foot of walls and under the eaves
-        let lk = f.roof ? 0.28 + 1.0 * ndl + 0.08 * sky : 0.32 + 0.86 * ndl + 0.1 * sky;
+        let lk = f.roof ? 0.24 + 1.06 * ndl + 0.1 * sky : 0.26 + 0.94 * ndl + 0.12 * sky;   // a bright sun and a deeper shade
         if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) { const ed = f.top - P[2]; lk *= ed < 1.6 ? 0.52 : 1 - 0.26 * Math.max(0, 1 - (ed - 1.6) / 4); } }   // the roof's overhang casts a hard band, then a soft fade
         if (drift) lk = Math.max(lk, 0.72 + 0.3 * ndl);
         if (snowy) lk = Math.max(lk, 0.62 + 0.45 * ndl);                                          // snow keeps the sky light on the shaded slope
         const warm = ndl * 0.62 / lk;
-        cb[i * 3] = col[0] * lk * (0.92 + 0.16 * warm); cb[i * 3 + 1] = col[1] * lk * (0.96 + 0.06 * warm); cb[i * 3 + 2] = col[2] * lk * (1.08 - 0.16 * warm);
+        cb[i * 3] = col[0] * lk * (0.88 + 0.22 * warm); cb[i * 3 + 1] = col[1] * lk * (0.95 + 0.08 * warm); cb[i * 3 + 2] = col[2] * lk * (1.14 - 0.24 * warm);   // warm where the sun falls, cool in the shade
       }
     }
     // downsample to the sprite
@@ -348,13 +348,20 @@ const A3 = (() => {
     const shp = faces.filter((f) => !f.noshadow).map((f) => f.pts.map((p) => { const q = proj(ground(p)); sx0 = Math.min(sx0, q[0]); sx1 = Math.max(sx1, q[0]); sy0 = Math.min(sy0, q[1]); sy1 = Math.max(sy1, q[1]); return q; }));
     sx0 = Math.floor(sx0) - 6; sy0 = Math.floor(sy0) - 6; sx1 = Math.ceil(sx1) + 6; sy1 = Math.ceil(sy1) + 6;
     const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
-    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 0.8}px)`; sgx.fillStyle = "#1f2b1c";
+    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 0.7}px)`; sgx.fillStyle = "#18222c";   // a crisp, cool shadow: the blue sky lights what the sun does not
     sgx.beginPath();
     for (const q0 of shp) {   // every outline wound the same way, so faces seen from behind add to the shadow instead of cutting holes in it
       let ar = 0; for (let i = 0; i < q0.length; i++) { const a = q0[i], b = q0[(i + 1) % q0.length]; ar += a[0] * b[1] - b[0] * a[1]; }
       const q = ar < 0 ? q0.slice().reverse() : q0;
       q.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sgx.lineTo(X, Y); else sgx.moveTo(X, Y); }); sgx.closePath(); }
     if (shp.length) sgx.fill("nonzero");
+    if (shp.length) {   // darkest at the object's foot, opening up as it reaches away: the sky fills a long shadow, and its far edge goes softer
+      let cu = 0, cv = 0, nn = 0; for (const f of faces) for (const p of f.pts) if (p[2] < 0.5) { cu += p[0]; cv += p[1]; nn++; }
+      const b0 = proj([nn ? cu / nn : 0, nn ? cv / nn : 0, 0]), bx = (b0[0] - sx0) * OUT, by = (b0[1] - sy0) * OUT, far = Math.hypot(sc.width, sc.height);
+      const fade = sgx.createRadialGradient(bx, by, 0, bx, by, far * 0.8);
+      fade.addColorStop(0, "rgba(0,0,0,1)"); fade.addColorStop(0.3, "rgba(0,0,0,0.95)"); fade.addColorStop(1, "rgba(0,0,0,0.6)");
+      sgx.filter = "none"; sgx.globalCompositeOperation = "destination-in"; sgx.fillStyle = fade; sgx.fillRect(0, 0, sc.width, sc.height); sgx.globalCompositeOperation = "source-over";
+    }
     const an = model.anchor || [0, 0];
     const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
     return { c, chims, ox: x0 - an[0], oy: y0 - an[1], w, h, shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 };
@@ -850,7 +857,7 @@ const A3 = (() => {
         const lf = vn(X / 0.85 + b.r, Y / 0.85), lf2 = vn(X / 2.1, Y / 1.6 + b.r);                 // single leaves and little sprays of them
         lk *= 0.8 + 0.34 * lf;
         if (lf2 < 0.26) lk *= 0.62;                                                               // dark holes into the crown
-        lk *= 0.72 + 0.28 * Math.max(0, 1 - Math.max(0, dy) * 1.1);                              // the underside in its own shade
+        lk *= 0.56 + 0.44 * Math.max(0, 1 - Math.max(0, dy) * 1.25);                              // the underside in its own shade
         const bc = mix(b.col, hc < 0.5 ? mul(b.col, 0.82) : [b.col[0] * 1.12, b.col[1] * 1.08, b.col[2] * 0.86], Math.abs(hc - 0.5) * 0.7);   // each cluster its own tint
         let col = lk > 1 ? mix(bc, [168, 176, 100], Math.min(0.35, (lk - 1) * 1.0)) : mul(bc, lk);
         if (lk > 1) col = mul(col, 1 + (lk - 1) * 0.2);
@@ -889,12 +896,19 @@ const A3 = (() => {
       const bx0 = swap ? -x1 : x0, bx1 = swap ? -x0 : x1;
       sx0 = Math.floor(Math.min(sx0, bx0)) - 6; sy0 = Math.floor(Math.min(sy0, y0)) - 6; sx1 = Math.ceil(Math.max(sx1, bx1)) + 6; sy1 = Math.ceil(Math.max(sy1, y1)) + 6;
       const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
-      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.3}px)`; sg.fillStyle = "#1f2b1c"; sg.beginPath();
+      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.2}px)`; sg.fillStyle = "#182528"; sg.beginPath();
       for (const s of sh) {
         if (s.tri) { s.tri.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sg.lineTo(X, Y); else sg.moveTo(X, Y); }); sg.closePath(); }
         else { sg.moveTo((s.x + s.rx - sx0) * OUT, (s.y - sy0) * OUT); sg.ellipse((s.x - sx0) * OUT, (s.y - sy0) * OUT, s.rx * OUT, s.ry * OUT, -0.12, 0, Math.PI * 2); }
       }
       sg.fill("nonzero");
+      {   // each tree's shadow is densest under the crown and opens up towards its tip
+        const bases = sh.filter((q) => !q.tri); let bxs = 0, bys = 0; for (const q of bases) { bxs += q.x; bys += q.y; }
+        const bx = ((bases.length ? bxs / bases.length : 0) - sx0) * OUT, by = ((bases.length ? bys / bases.length : 0) - sy0) * OUT, far = Math.hypot(sc.width, sc.height);
+        const fade = sg.createRadialGradient(bx, by, 0, bx, by, far * 0.7);
+        fade.addColorStop(0, "rgba(0,0,0,1)"); fade.addColorStop(0.35, "rgba(0,0,0,0.92)"); fade.addColorStop(1, "rgba(0,0,0,0.55)");
+        sg.filter = "none"; sg.globalCompositeOperation = "destination-in"; sg.fillStyle = fade; sg.fillRect(0, 0, sc.width, sc.height); sg.globalCompositeOperation = "source-over";
+      }
       return { shadow: sc, sox: sx0, soy: sy0, sw: sx1 - sx0, sh: sy1 - sy0 };
     };
     const S0 = shade(false), S1 = shade(true);

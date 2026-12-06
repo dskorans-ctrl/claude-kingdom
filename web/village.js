@@ -60,6 +60,12 @@ function aoSprite() {
   gr.addColorStop(0, "rgba(22,20,14,0.85)"); gr.addColorStop(0.55, "rgba(22,20,14,0.5)"); gr.addColorStop(1, "rgba(22,20,14,0)");
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); aoCanvas = c; return c;
 }
+// a person's shadow: a soft little stroke laid on the ground away from the sun, dark at the feet
+function figShadow(ctx, x, y, day) {
+  if (day < 0.15) return;
+  const ao = aoSprite(); ctx.save(); ctx.globalAlpha = (0.2 + 0.3 * day); ctx.translate(x, y); ctx.rotate(0.38);
+  ctx.drawImage(ao, -3, -2.2, 15, 4.4); ctx.drawImage(ao, -2.5, -1.6, 6, 3.2); ctx.restore();
+}
 const STAGED = new Set(["church", "keep", "dock", "mine"]), stageOf = (o) => STAGED.has(o.id) ? o.stage || 0 : 0;
 function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
 
@@ -203,7 +209,7 @@ function hash64(str) { let a = 2166136261 >>> 0, b = 5381; for (let i = 0; i < s
 // and the meadow gets soft relief lit by the same north-west sun as the buildings.
 class Ground {
   constructor(w, h, seed, cell = CELL) { this.cell = cell; this.w = w; this.h = h; this.cw = Math.ceil(w / cell); this.ch = Math.ceil(h / cell); this.seed = (seed % 1000) * 0.137; this.paths = []; this.plazas = []; this.fields = []; this.water = []; this.rock = []; this.wear = []; this.canvas = null; this.season = ""; }
-  addPath(pts, width, paved) { this.paths.push([pts, width, !!paved]); }
+  addPath(pts, width, paved, wide = 1) { this.paths.push([pts, width, !!paved, wide]); }   // wide: how much broader than its lane an earth track is painted
   addPlaza(c, rx, ry) { this.plazas.push([c, rx, ry]); }
   addField(poly) { this.fields.push(poly); }
   addWater(pts, width) { this.water.push([pts, width]); }
@@ -228,7 +234,7 @@ class Ground {
         }
       }
     };
-    for (const [pts, width, paved] of this.paths) field(pe, pr, pts, paved ? width / 2 : width * 0.75, paved ? 9 : 14, (i) => { pv[i] = paved ? 1 : 0; });   // dirt tracks are painted half as wide again as the lane they follow
+    for (const [pts, width, paved, wide] of this.paths) field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1), paved ? 9 : 14, (i) => { pv[i] = paved ? 1 : 0; });   // dirt tracks are painted half as wide again as the lane they follow
     for (const [pts0, width] of this.water) {
       let pts = pts0;
       if (this.sea && pts.length > 1) {   // a river that reaches the coast carries on out to sea, so its mouth opens into the bay
@@ -272,7 +278,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex15" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex18" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -337,7 +343,7 @@ class Ground {
     const shadeAt = (X, Y) => {
       const x = Math.min(lw - 2, Math.max(1, Math.round(X / LS))), y = Math.min(lh - 2, Math.max(1, Math.round(Y / LS)));
       const slope = (H[(y + 1) * lw + x + 1] - H[(y - 1) * lw + x - 1]) / (LS * 2.83), top = (H[y * lw + x] - 72) / 72;   // lit on the north-west faces, a little paler on the tops
-      return Math.max(0.78, Math.min(1.22, 1 + slope * 0.95 + top * 0.04));
+      return Math.max(0.72, Math.min(1.26, 1 + slope * 1.25 + top * 0.05));
     };
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = cw; cv.height = ch;
@@ -1395,7 +1401,7 @@ function emitTown(world, town, cx, cy, key) {
   let site = -1, top = Infinity;
   if (town.plaza) world.ground.addPlaza(V(cx, cy), town.plaza.rx, town.plaza.ry);
   for (const p of town.paths) {
-    const pts = p.pts.map(off); if (!p.hidden) world.ground.addPath(pts, p.width, p.paved);
+    const pts = p.pts.map(off); if (!p.hidden) world.ground.addPath(pts, p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
     let prev = -1;
     pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
     if (p.door && (p.lot.b.id === "church" || (site < 0 && ["town_hall", "tavern"].includes(p.lot.b.kind)))) site = node(pts[0]);
@@ -1953,7 +1959,7 @@ function addGatehouses(world, waters) {
     const farEnd = seen ? a + sg * 6 : -sg * b.len / 2, mid = (farEnd + nearEnd) / 2;
     b.x = Math.round(b.x + b.dx * mid); b.y = Math.round(b.y + b.dy * mid / 2); b.sort = b.y - 400;
     b.len = Math.round(Math.abs(nearEnd - farEnd)); b.draw = true; b.gateEnd = sg; b.stone = false;
-    if (seen) world.ground.addPath([at(farEnd + sg * 4), at(farEnd - sg * 40), at(farEnd - sg * 80)].map((p) => V(Math.round(p.x), Math.round(p.y))), 20);   // the track on from the far bank
+    if (seen) world.ground.addPath([at(farEnd + sg * 4), at(farEnd - sg * 40), at(farEnd - sg * 80)].map((p) => V(Math.round(p.x), Math.round(p.y))), 20, false, 1.5);   // the track on from the far bank
     world.objects.push({ type: "gatehouse", kind: gt.kind, x: gt.p.x, y: gt.p.y + 3, dir: gt.dir, gap: gt.gap });
     world.glows.push({ x: gt.p.x, y: gt.p.y - 14, s: 0.8 });
   }
@@ -2011,7 +2017,7 @@ function buildVillage(v) {
       const bad = cand.findIndex((p, i) => i > 4 && back(p));
       if (bad < 0) pts = cand; else if (tries === 7) pts = cand.slice(0, Math.max(2, bad - 3));
     }
-    world.ground.addPath(pts, SW + 2); roadPts.push(...pts); roads.push(pts);
+    world.ground.addPath(pts, SW + 2, false, 1.5); roadPts.push(...pts); roads.push(pts);
   }
   bridgeRP = roadPts;
   for (const wt of waters) addBridges(world, roads, wt, SW / 2 + 3);
@@ -2583,7 +2589,7 @@ function buildOverview(list) {
     }
     if (optional && best.c > 0) return false;
     const pts = best.pts;
-    world.ground.addPath(pts, rw, big[a] && big[b]); roadPts.push(...pts); roads.push(pts); roadW.push(rw);
+    world.ground.addPath(pts, rw, big[a] && big[b], 1.5); roadPts.push(...pts); roads.push(pts); roadW.push(rw);
     return true;
   }
   // near neighbours get a road of their own, even where the tree joins them the long way round
@@ -3042,12 +3048,16 @@ class Tiles {
     A3.detail("lo"); A3.frameStart(1e9);
     const ao = aoSprite();
     const day = this.day;
-    g.globalAlpha = 0.45 + 0.2 * day;   // contact shade and cast shadows, as strong as the live view draws them at this hour
+    g.globalAlpha = 0.4 + 0.18 * day;   // contact shade and cast shadows, as strong as the live view draws them at this hour
     for (const o of list) {
       if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.56, rh = o.m.w * 0.22; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.18 - rh, rw * 2, rh * 2); }
       else if (o.type === "tower" || o.type === "gatehouse") g.drawImage(ao, o.x - 18, o.y - 10, 36, 16);
     }
-    g.globalAlpha = 0.32 + 0.4 * day;
+    g.globalAlpha = 0.16 + 0.08 * day;
+    for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.82, rh = o.m.w * 0.36; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
+    g.globalAlpha = 0.36 + 0.14 * day;
+    for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
+    g.globalAlpha = 0.38 + 0.42 * day;
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp || !sp.shadow) continue;
       const [x, y] = objAt(o), sd = (o.type === "forest" || o.type === "bush") && o.flip && sp.flipShadow ? sp.flipShadow : sp;
@@ -3149,12 +3159,16 @@ function draw(dt, dpr, vs) {
   const at = (o) => objAt(o);
   // 1. soft cast shadows and contact shade, under everything
   const ao = aoSprite();
-  ctx.globalAlpha = 0.45 + 0.2 * day;   // ambient occlusion: the ground darkens all round a building's base
+  ctx.globalAlpha = 0.55 + 0.2 * day;   // ambient occlusion: the ground darkens all round a building's base
   for (const o of list) {
     if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.56, rh = o.m.w * 0.22; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.18 - rh, rw * 2, rh * 2); }
     else if (o.type === "tower" || o.type === "mill" || o.type === "gatehouse") ctx.drawImage(ao, o.x - 18, o.y - 10, 36, 16);
   }
-  ctx.globalAlpha = 0.34 + 0.36 * day;
+  ctx.globalAlpha = 0.22 + 0.12 * day;   // a wide, faint pool round each house: where houses stand close, the pools overlap and the alley between them goes dark
+  for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.82, rh = o.m.w * 0.36; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
+  ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
+  for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
+  ctx.globalAlpha = 0.36 + 0.32 * day;   // cast shadows: clear, but open enough to see the ground through
   for (const o of list) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
@@ -3183,15 +3197,17 @@ function draw(dt, dpr, vs) {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
         A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
-        if (sp.shadow) { ctx.globalAlpha = 0.34 + 0.36 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
+        if (sp.shadow) { ctx.globalAlpha = 0.3 + 0.28 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
         ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
       } else if (sheet.complete) {
+        figShadow(ctx, x, y, day);
         const pose = t.wait > 0 ? 0 : 4 + (Math.floor(t.anim * 5) % 2), bob = t.wait > 0 ? 0 : (Math.floor(t.anim * 6) % 2 ? 0 : -1);
         if (t.flip) { ctx.save(); ctx.translate(x, y + bob); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
         else ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, x - 17, y + bob - 32, 34, 34);
       }
     } else if (o.type === "villager" && sheet.complete) {
       const v = o.vg, x = Math.round(v.x), y = Math.round(v.y + v.bob - bridgeLift(v.x, v.y));
+      figShadow(ctx, x, Math.round(v.y - bridgeLift(v.x, v.y)), day);
       if (v.flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, v.pose * 34, v.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
       else ctx.drawImage(sheet, v.pose * 34, v.row * 34, 34, 34, x - 17, y - 32, 34, 34);
     }
@@ -3213,9 +3229,14 @@ function draw(dt, dpr, vs) {
   if (day > 0.05 && day < 1) { ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = `rgba(255,170,90,${0.35 * (1 - Math.abs(day - 0.5) * 2)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (day > 0.5) { ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(200,205,190,${0.06 + 0.06 * (cam.zoom < 0.5 ? 1 : 0)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   // a sunny grade: fuller colour and a little more punch by day (a CSS filter on the canvas costs nothing to draw)
-  { const f = day > 0.5 ? "sepia(0.12) saturate(0.9) contrast(1.15) brightness(1.04)" : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
+  { const f = day > 0.5 ? "sepia(0.1) saturate(1.04) contrast(1.15) brightness(1.04)" : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
   if (day > 0.5) {   // a warm key
     ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = "rgba(255,230,170,0.12)"; ctx.fillRect(0, 0, cv.width, cv.height);
+    { // the light comes from the north-west: a touch warmer and brighter up there, cooler towards the far corner
+      const W = cv.width, Hh = cv.height, lg = ctx.createLinearGradient(0, 0, W, Hh);
+      lg.addColorStop(0, "rgba(255,236,196,0.16)"); lg.addColorStop(0.55, "rgba(128,128,128,0)"); lg.addColorStop(1, "rgba(70,90,120,0.16)");
+      ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = lg; ctx.fillRect(0, 0, W, Hh);
+    }
   }
   ctx.globalCompositeOperation = "source-over";
   { const vg = ctx.createRadialGradient(cv.width / 2, cv.height / 2, Math.min(cv.width, cv.height) * 0.55, cv.width / 2, cv.height / 2, Math.hypot(cv.width, cv.height) * 0.56);
