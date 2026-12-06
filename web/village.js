@@ -1650,7 +1650,7 @@ function addYards(world, rng, waters) {
   const propsAround = (h, kinds, want, sd) => {
     for (let t = 0; t < 30 && want > 0; t++) {
       const kind = kinds[(sd + t) % kinds.length], sz = PSZ[kind] || 4.5;
-      const side = (sd + t * 3) % 4, f = ((sd >> (t % 24 + 2)) % 7) / 6 - 0.5, gap = kind === "laundry" || kind === "fence" ? 6 : 1.5;
+      const side = (sd + (t & 1)) % 4, f = -0.42 + ((t >> 1) % 4) * 0.28, gap = kind === "laundry" || kind === "fence" ? 6 : 1.5;
       let u = h.cu, v = h.cv;
       if (side === 0) { u -= h.U / 2 + sz / 2 + gap; v += f * (h.V - sz); }
       else if (side === 1) { v -= h.V / 2 + sz / 2 + gap; u += f * (h.U - sz); }
@@ -1703,13 +1703,13 @@ function addYards(world, rng, waters) {
     }
     // a couple of props against the walls
     const kinds = civic ? ["crates", "cartload", "barrels", "bench", "sacks", "goods", "pots"] : o.id === "tavern" ? ["barrels", "bench", "goods", "crates", "cart", "sacks", "trough", "pots"] : small ? ["woodpile", "hens", "barrels", "laundry", "haystack", "pots", "sacks", "logpile", "debris", "crates", "hens", "handcart", "baskets", "trough", "fence", "bench"] : ["barrels", "woodpile", "goods", "crates", "laundry", "cartload", "pots", "sacks", "handcart", "bench", "haystack", "debris", "trough", "baskets"];
-    propsAround(h, kinds, civic ? 5 : o.id === "tavern" ? 8 : 6 + (sd % 3), sd);
+    propsAround(h, kinds, civic ? 3 : o.id === "tavern" ? 4 : 2 + (sd % 2), sd);   // a few things kept against the walls, not strewn about
   }
   // the open ground between the houses and out to the fields: lone trees, bushes and the odd haystack, so the grass is never empty
   for (const h of houses) {
     localTo(h);
     const sd = hashInt(Math.round(h.o.x) * 7 + Math.round(h.o.y) * 13 + 5);
-    let want = h.o.id === "row" ? 2 : 8 + (sd % 4);
+    let want = h.o.id === "row" ? 1 : 3 + (sd % 3);
     for (let t = 0; t < 30 && want > 0; t++) {
       const a = ((sd >> (t % 16)) % 360) * Math.PI / 180 + t * 2.4, d = 34 + ((sd + t * 37) % 120);
       const u = h.cu + Math.cos(a) * d, v = h.cv + Math.sin(a) * d, k = (sd + t) % 11, sz = k < 3 ? 14 : k === 9 ? 12 : 8;
@@ -1717,8 +1717,6 @@ function addYards(world, rng, waters) {
       if (!clear(...r)) continue;
       const p = XY(u, v);
       if (k < 3) world.objects.push({ type: "forest", lone: true, n: (sd + t) % 12, flip: ((sd >> t) & 1) === 1, x: p.x, y: p.y + 1 });
-      else if (k === 6) world.objects.push({ type: "prop", kind: "haystack", seed: t % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" });
-      else if (k >= 7) { const kind = k === 8 ? "stump" : k === 9 ? "fence" : "rocks"; world.objects.push({ type: "prop", kind, seed: (sd + t) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: kind === "fence" ? ((sd >> t) & 1 ? "v" : "u") : kind === "stump" && (sd >> t) & 2 ? "v" : "" }); }
       else world.objects.push({ type: "bush", n: (sd + t * 7) % 12, flip: ((sd >> t) & 1) === 1, x: p.x, y: p.y + 1 });
       take(r); want--;
     }
@@ -1726,10 +1724,10 @@ function addYards(world, rng, waters) {
   // the open country: a sparse scatter of boulders, stumps and lone bushes, so no stretch of meadow is bare
   for (let y = 50; y < world.h - 50; y += 60) for (let x = 50; x < world.w - 50; x += 74) {
     const sd = hashInt(x * 131 + y * 7 + 3), q = sd % 100, busy = hashInt(Math.floor(x / 290) * 17 + Math.floor(y / 230) * 31 + 9) % 100 < 38;   // the country goes in busy and quiet stretches
-    if (q > (busy ? 70 : 22)) continue;
+    if (q > (busy ? 40 : 12)) continue;
     const px0 = x + ((sd >>> 8) % 60) - 30, py0 = y + ((sd >>> 16) % 46) - 23, c = UVOF(V(px0, py0));
     localTo({ o: { x: px0, y: py0 }, cu: c.u, cv: c.v });
-    if (busy && q < 9) {   // a woodcutter's or farmer's corner: things left together where someone works, in a loose huddle
+    if (busy && q < 3) {   // a woodcutter's or farmer's corner: things left together where someone works, in a loose huddle
       const kit = [["logpile", "stump", "handcart", "debris", "stump", "woodpile"], ["haystack", "haystack", "sacks", "cartload", "baskets"], ["woodpile", "stump", "debris", "rocks", "logpile"], ["barrels", "crates", "cart", "sacks", "debris"], ["haystack", "fence", "trough", "haystack", "baskets"]][(sd >>> 4) % 5];
       for (let j = 0; j < kit.length; j++) {
         const kind = kit[j], sz = PSZ[kind] || 5, ang = j * 2.2 + (sd % 7), rad = j ? 9 + ((sd >>> (j + 3)) % 9) : 0, u = c.u + Math.cos(ang) * rad, v = c.v + Math.sin(ang) * rad, r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
@@ -1738,7 +1736,7 @@ function addYards(world, rng, waters) {
       }
       continue;
     }
-    const kind = !busy ? (q < 8 ? "rocks" : "bush") : q < 22 ? "rocks" : q < 30 ? "stump" : q < 34 ? "fence" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
+    const kind = q < 8 ? "rocks" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
     if (!clear(...r)) continue;
     if (kind === "bush") world.objects.push({ type: "bush", n: sd % 12, flip: (sd & 1) === 1, x: px0, y: py0 + 1 });
     else world.objects.push({ type: "prop", kind, seed: sd % 4, x: px0, y: py0 + 2, px: px0, py: py0, rot: (sd >> 3) & 1 ? "v" : kind === "fence" ? "u" : "" });
@@ -1766,13 +1764,13 @@ function addYards(world, rng, waters) {
   // along the roads: a cart pulled onto the verge, sacks waiting, a bench by a town street, odd rubbish in the grass
   for (const pth of world.ground.paths) {
     const [pp, w, paved] = pth; if (w < 8) continue;
-    const kindsR = paved ? ["goods", "bench", "barrels", "pots", "crates", "handcart", "debris", "baskets", "sacks"] : ["cartload", "sacks", "debris", "rocks", "handcart", "logpile", "stump", "fence", "haystack"];
+    const kindsR = paved ? ["goods", "bench", "barrels", "pots", "crates", "handcart", "debris", "baskets", "sacks"] : ["cartload", "sacks", "handcart", "haystack"];
     for (let k = 0; k < pp.length - 1; k++) {
       const a = pp[k], b = pp[k + 1], L0 = Math.hypot(b.x - a.x, b.y - a.y); if (L0 < 1) continue;
       const nx = -(b.y - a.y) / L0, ny = (b.x - a.x) / L0;
       for (let s = 10; s < L0; s += 34) {
         const sd = hashInt(Math.round(a.x + s) * 19 + Math.round(a.y) * 7 + k * 3 + w);
-        if (sd % 100 > (paved ? 58 : 40)) continue;
+        if (sd % 100 > (paved ? 16 : 7)) continue;
         const kind = kindsR[(sd >>> 5) % kindsR.length], sz = PSZ[kind] || 4.5, side = sd & 1 ? 1 : -1, off = w / 2 * (paved ? 1 : pth[3] || 1) + 5 + sz * 1.15;
         const p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off), c = UVOF(p);
         if (p.x < 30 || p.y < 30 || p.x > world.w - 30 || p.y > world.h - 30) continue;
