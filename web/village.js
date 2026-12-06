@@ -531,8 +531,8 @@ const ISO = (u, v) => V(u - v, (u + v) / 2);
 const UVOF = (p) => ({ u: p.y + p.x / 2, v: p.y - p.x / 2 });
 const SW = 22;          // street width
 const ROW = 190;        // distance between parallel streets (in v)
-const WALL_MIN = 12;
-const OUTER_WALL_AT = 600e6;   // tokens before a big town walls in its suburbs with a second ring    // buildings needed before a town gets walls
+const WALL_MIN = 12;    // buildings needed before a town gets walls
+const OUTER_FULL = 0.15, OUTER_SPILL = 4;   // outer wall once the walled centre is full (built over this share of it: streets, square and lanes take the rest, so 0.17 is packed) and this many houses stand outside
 const WALL_H = 24;
 const STONE = ["#3f3d3a", "#55524c", "#6a665e", "#7f7a70", "#959084"];
 const ROOF = ["#4a2520", "#68342a", "#844435", "#9c5541"];
@@ -742,33 +742,6 @@ function layoutTown(plan, seed, opts) {
     place(order.slice(coreN), makeCands([0, "h"]), clear);
   }
 
-  // ---- the outer wall: a big town walls in its suburbs too, with a second, wider ring well out from the first
-  let outer = null;
-  if (walled && opts.outer && coreN < n) {
-    const ors = new Array(NA).fill(0), put = (p, extra = 0) => { const g = GP(p), a = Math.atan2(g.y, g.x); const i = ((Math.round(a / (2 * Math.PI) * NA) % NA) + NA) % NA; ors[i] = Math.max(ors[i], Math.hypot(g.x, g.y) + extra); };
-    for (const f of feet) for (const p of [V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h)]) put(p, 70);
-    for (const p of poly) put(p, 130);
-    const od = ors.map((_, i) => { let m = 0; for (let d = -4; d <= 4; d++) m = Math.max(m, ors[(i + d + NA) % NA] - Math.abs(d) * 22); return m; });   // bulging out along the roads where the suburbs run
-    const q1 = rng.range(0, 6.3), q2 = rng.range(0, 6.3);
-    const orr = od.map((r, i) => { const a = i / NA * 2 * Math.PI; return r + 20 + 10 * Math.sin(2 * a + q1) + 6 * Math.sin(3 * a + q2); });
-    const nvo = nv + 5, so = 2 * Math.PI / nvo, b0 = rng.range(0, so);
-    outer = [];
-    for (let i = 0; i < nvo; i++) {
-      const a = b0 + i * so + rng.range(-0.2, 0.2) * so, half = so / 2;
-      let r = 0; for (let k = 0; k < NA; k++) { let d = k / NA * 2 * Math.PI - (a - half); d = Math.atan2(Math.sin(d), Math.cos(d)); if (d >= 0 && d <= 2 * half) r = Math.max(r, orr[k]); }
-      r /= Math.cos(half);
-      if (river && !river.inTown) {   // stop short of a river that runs past
-        let rh = 0; while (rh < r && polyDist(V(Math.cos(a) * rh, Math.sin(a) * rh), river.g) > river.w / 2 + 40) rh += 6;
-        r = Math.max(Math.min(r, rh), 0);
-      }
-      outer.push(SP(V(Math.cos(a) * r, Math.sin(a) * r)));
-    }
-    // the ring must stand clear outside the inner wall everywhere; else there is no room for it
-    const oc = outer.concat([outer[0]]);
-    if (poly.some((p) => pointInPoly(p, outer) === false || polyDist(p, oc) < 70)) outer = null;
-  }
-
-
   // ---- infill: as tokens grow, the centre fills with terraces of rowhouses along every street, and in the
   // biggest towns lanes cut across between the streets, so the interior becomes blocks lined with houses
   const terraces = [], lanes = [];
@@ -862,6 +835,37 @@ function layoutTown(plan, seed, opts) {
       }
     }
   }
+  // ---- the outer wall: once the walled centre is full (houses and the terraces packed between them cover most of it)
+  // and the town has spread out along the roads beyond the gates, it walls in those suburbs with a second, wider ring
+  const area = (pl) => Math.abs(pl.reduce((s2, p, i) => { const q = pl[(i + 1) % pl.length]; return s2 + p.x * q.y - q.x * p.y; }, 0) / 2);
+  const built = lots.filter((l) => pointInPoly(l.base, poly)).reduce((s2, l) => s2 + (l.m.U || 22) * (l.m.V || 22), 0) + terraces.reduce((s2, t) => s2 + t.unit.w * t.unit.d, 0);
+  const fill = walled ? built / Math.max(1, area(poly)) : 0, outside = walled ? lots.filter((l) => !pointInPoly(l.base, poly)).length : 0;
+  let outer = null;
+  if (walled && !opts.outskirts && fill >= OUTER_FULL && outside >= OUTER_SPILL) {
+    const ors = new Array(NA).fill(0), put = (p, extra = 0) => { const g = GP(p), a = Math.atan2(g.y, g.x); const i = ((Math.round(a / (2 * Math.PI) * NA) % NA) + NA) % NA; ors[i] = Math.max(ors[i], Math.hypot(g.x, g.y) + extra); };
+    for (const f of feet) for (const p of [V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h)]) put(p, 70);
+    for (const p of poly) put(p, 130);
+    const od = ors.map((_, i) => { let m = 0; for (let d = -4; d <= 4; d++) m = Math.max(m, ors[(i + d + NA) % NA] - Math.abs(d) * 22); return m; });   // bulging out along the roads where the suburbs run
+    const q1 = rng.range(0, 6.3), q2 = rng.range(0, 6.3);
+    const orr = od.map((r, i) => { const a = i / NA * 2 * Math.PI; return r + 20 + 10 * Math.sin(2 * a + q1) + 6 * Math.sin(3 * a + q2); });
+    const nvo = nv + 5, so = 2 * Math.PI / nvo, b0 = rng.range(0, so);
+    outer = [];
+    for (let i = 0; i < nvo; i++) {
+      const a = b0 + i * so + rng.range(-0.2, 0.2) * so, half = so / 2;
+      let r = 0; for (let k = 0; k < NA; k++) { let d = k / NA * 2 * Math.PI - (a - half); d = Math.atan2(Math.sin(d), Math.cos(d)); if (d >= 0 && d <= 2 * half) r = Math.max(r, orr[k]); }
+      r /= Math.cos(half);
+      if (river && !river.inTown) {   // stop short of a river that runs past
+        let rh = 0; while (rh < r && polyDist(V(Math.cos(a) * rh, Math.sin(a) * rh), river.g) > river.w / 2 + 40) rh += 6;
+        r = Math.max(Math.min(r, rh), 0);
+      }
+      outer.push(SP(V(Math.cos(a) * r, Math.sin(a) * r)));
+    }
+    // the ring must stand clear outside the inner wall everywhere; else there is no room for it
+    const oc = outer.concat([outer[0]]);
+    if (poly.some((p) => pointInPoly(p, outer) === false || polyDist(p, oc) < 70)) outer = null;
+  }
+
+
   // ---- exits: where the main roads leave the wall, and past the last suburb house
   const outward = (f, ds, pl = poly) => { let s = 0; while (pointInPoly(f(s), pl) && Math.abs(s) < 3000) s += ds; return s; };
   const wne = outward(H, -4), wsw = outward(H, 4), wnw = outward((u) => S(0, u), -4), wse = outward((u) => S(0, u), 4);
@@ -919,7 +923,7 @@ function layoutTown(plan, seed, opts) {
     paths.push({ pts: [V(0, 0)].concat(hs.filter((p) => p.y > 0 && !inPlaza(p, 0.4))), width: SW + 4, paved });
   } else paths.push({ pts: hs, width: SW + 4, paved });
 
-  return { lots, terraces, paths, plaza, poly, outer, outerGates, walled, wallKind: opts.stone ? "stone" : "wood", gates, exits, river, rows, seed, paved };
+  return { lots, terraces, paths, plaza, poly, outer, outerGates, fill, outside, walled, wallKind: opts.stone ? "stone" : "wood", gates, exits, river, rows, seed, paved };
 }
 
 // Where a river only cuts across the edge of a town's wall (no houses stand beyond it), the wall is pulled back to the
@@ -1682,7 +1686,7 @@ function townOpts(v, plan) {
   const city = plan.some((b) => b.kind === "town_hall") || plan.length >= 26;
   // how built-up the centre is: nothing below 100M tokens, packed terraces and blocks by about 1.5B
   const density = v.outskirts ? 0 : Math.max(0, Math.min(1, (Math.log10(Math.max(1, +v.tokens || 0)) - 8) / 1.2));
-  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10, stone: city || plan.length >= 22, paved: city, city, density, outer: !v.outskirts && plan.length >= 12 && (+v.tokens || 0) >= OUTER_WALL_AT };
+  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10, stone: city || plan.length >= 22, paved: city, city, density };
 }
 
 // how high a bridge deck lifts a walker standing at (x, y)
@@ -2472,7 +2476,7 @@ function screenToWorld(sx, sy) { const vs = viewSize(); return V((sx - vs.x / 2)
 
 function worldSignature() {
   const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (SIM ? season() : "");
-  if (mode === "overview") return settlementList().map((v) => `${v.key}:${overviewCount(v)}:${v.name}:${lm(v)}:${townOpts(v, planBuildings(v)).outer ? 1 : 0}`).join(";");
+  if (mode === "overview") return settlementList().map((v) => `${v.key}:${overviewCount(v)}:${v.name}:${lm(v)}`).join(";");
   const v = findVillage(villageKey); return v ? planBuildings(v).map((b) => b.id + (b.stage || "")).join(",") + lm(v) : "";
 }
 // ---- loading: a new scene is built completely (world, ground, every sprite) behind a progress bar,
