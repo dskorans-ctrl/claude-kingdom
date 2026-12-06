@@ -7,7 +7,7 @@ const CELL = 2;
 const STEPS = [0.125, 0.25, 0.5, 1, 2, 3, 4];
 const LIVE_COLOR = "#8fe07a";
 const PALETTES = {
-  summer: { grass: ["#465729", "#52652d", "#5e7232", "#6c8037", "#7c8d3d"], dirt: ["#57422f", "#6a5038", "#7c5f41", "#8c6d4b", "#9a7a55"], speck: ["#c9b95a", "#e2d6a0", "#9fb24c"], field: ["#b0913f", "#c8a64b", "#8c7a33"] },
+  summer: { grass: ["#425a24", "#52702c", "#637f34", "#76913c", "#8a9f4a"], dirt: ["#6a5236", "#7d6242", "#93774f", "#a88a60", "#b89a6a"], speck: ["#d8d0b0", "#a88ac0", "#e0c040", "#c86a8a"], field: ["#b0913f", "#c8a64b", "#8c7a33"] },
   autumn: { grass: ["#4a4a25", "#5c5a2a", "#6f6a30", "#857536", "#9a7d3a"], dirt: ["#523829", "#664632", "#7c573b", "#906746", "#a27852"], speck: ["#c0702f", "#d08a3a", "#a8452a"], field: ["#a77a35", "#bf8f42", "#7d5a2a"] },
   winter: { grass: ["#c3d1e2", "#cfdbe9", "#dbe5f0", "#e6eef6", "#f1f6fb"], dirt: ["#7d89a3", "#8b97b0", "#99a5bc", "#a8b3c8", "#b6c0d3"], speck: ["#ffffff", "#b9c9dc", "#a9bbd1"], field: ["#d9e4f0", "#eef4fa", "#b9c9db"] },
   spring: { grass: ["#466a2c", "#527a31", "#5f8936", "#6d973c", "#7da443"], dirt: ["#5d4330", "#704f37", "#866241", "#9a754c", "#ab8758"], speck: ["#f4a6c8", "#fff1f6", "#f2e27a"], field: ["#6f9a3c", "#83ad46", "#5d8433"] },
@@ -65,6 +65,7 @@ function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
 
 // ------------------------------------------------------------ clock
 const params = new URLSearchParams(location.search);
+if (params.get("ui") === "0") document.head.insertAdjacentHTML("beforeend", "<style>body > :not(canvas){visibility:hidden!important}</style>");   // bare frames for screenshots
 const clock = { forcedSeason: params.get("season") || "", forcedHour: params.has("hour") ? parseFloat(params.get("hour")) : -1 };
 function season() {
   if (clock.forcedSeason) return clock.forcedSeason;
@@ -271,7 +272,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex6" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -309,7 +310,7 @@ class Ground {
     this.season = seasonName;
     const { cw, ch, seed, cell: C } = this, { pe, pr, pv, we, wr, wa, fm, ze, rm, wm } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
     const G = P.grass.map(hexRGB), D = P.dirt.map(hexRGB), F = P.field.map(hexRGB), SPK = P.speck.map(hexRGB);
-    const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[98, 94, 86], [128, 122, 110], [156, 150, 136]];
+    const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[108, 98, 84], [138, 126, 106], [168, 154, 128]];
     const sd = Math.round(seed * 7919) | 0;
     const h = (x, y) => { let n = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + sd) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
     const vn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
@@ -341,7 +342,7 @@ class Ground {
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = cw; cv.height = ch;
     const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data;
-    const SHALLOW = [112, 132, 116], DEEP = [52, 78, 82], GLINT = [196, 212, 204], STREAK = [120, 148, 150];
+    const SHALLOW = [100, 128, 112], DEEP = [44, 84, 88], GLINT = [196, 212, 204], STREAK = [118, 140, 124];
     const ICE = [[176, 194, 212], [198, 212, 226], [222, 230, 238]];
     const sea = this.sea, SEA = winter ? [[104, 128, 142], [76, 100, 116], [52, 72, 88]] : [[78, 112, 112], [50, 84, 92], [30, 54, 68]];
     const SAND = winter ? [[196, 200, 204], [170, 176, 182]] : [[184, 168, 128], [150, 136, 104]], FOAM = winter ? [228, 234, 240] : [206, 212, 204];
@@ -349,24 +350,49 @@ class Ground {
     const flowers = !winter && seasonName !== "autumn";
     const wl = [], wal = [], wac = [], wdp = [], wsp = [];
     const DRY = seasonName === "autumn" ? [150, 128, 84] : seasonName === "spring" ? [138, 140, 88] : [164, 150, 104], YEL = seasonName === "spring" ? [120, 134, 64] : [132, 128, 70];
+    // painted textures (assets/gen), when they loaded: the meadow, earth, cobbles and crops take their detail from them
+    const TXG = !winter && A3.hasTex("grass"), TXD = A3.hasTex("dirt"), TXC = A3.hasTex("cobble"), TXF = !winter && A3.hasTex("wheat");
+    const GM = TXG ? A3.texMean("grass") : null;
+    const grassAt = (X, Y, tint) => {   // two samples of the lawn, drifting from one to the other, so the tile never shows
+      const a = A3.texAt("grass", X, Y * 2), b = A3.texAt("grass", Y * 2 + 131, X + 77), k = Math.min(1, Math.max(0, (vn(X / 170, Y / 120) - 0.42) * 6));
+      return [(a[0] + (b[0] - a[0]) * k) * tint[0] / GM[0], (a[1] + (b[1] - a[1]) * k) * tint[1] / GM[1], (a[2] + (b[2] - a[2]) * k) * tint[2] / GM[2]];
+    };
+    const dirtAt = (X, Y, tint) => A3.texTint("dirt", X + 0.5 * Y, Y * 2 - 0.3 * X, tint);
+    const cobAt = (X, Y, tint) => A3.texTint("cobble", X, Y * 2, tint);
     for (let y = 0; y < ch; y++) { if ((y & 7) === 7) yield; for (let x = 0; x < cw; x++) {
       const i = y * cw + x, X = (x + 0.5) * C, Y = (y + 0.5) * C, r = h(x, y);
       // meadow: broad soft patches, blades of grass, clumps, a few flowers, and the light on the slopes
       const n = vn(X / 110, Y / 110) * 0.5 + vn(X / 32, Y / 32) * 0.28 + vn(X / 9, Y / 9) * 0.12 + r * (winter ? 0.03 : 0.05);
-      let col = ramp(G, n - 0.02 + (vn(X / 420, Y / 300) - 0.5) * 0.35);
-      col = mulc(col, 0.9 + 0.18 * vn(X / 1.4, Y / 4.5));                                       // blades
-      if (vn(X / 6, Y / 6) > 0.72) col = lerp(col, G[0], winter ? 0.1 : 0.3);                   // lush clumps
+      let col = ramp(G, n - 0.02 + (vn(X / 420, Y / 300) - 0.5) * 0.5 + (vn(X / 90, Y / 64) - 0.5) * 0.55 + (vn(X / 26, Y / 20) - 0.5) * 0.25);
+      if (!winter) col = lerp(col, YEL, Math.max(0, vn(X / 150 + 4, Y / 110) - 0.55) * 0.9);      // sun-dried swathes
+      if (TXG) col = grassAt(X, Y, col);
+      else {
+        col = mulc(col, 0.9 + 0.18 * vn(X / 1.4, Y / 4.5));                                     // blades
+        if (vn(X / 6, Y / 6) > 0.72) col = lerp(col, G[0], winter ? 0.1 : 0.3);                 // lush clumps
+      }
       if (!winter) {
         // pale, dry, worn patches at several scales with ragged edges, like grazed summer pasture
-        const dv = vn(X / 40, Y / 28) * 0.45 + vn(X / 11, Y / 8) * 0.35 + vn(X / 2.6, Y / 2.2) * 0.2;
-        if (dv > 0.62) col = lerp(col, lerp(DRY, ramp(D, 0.85), vn(X / 9, Y / 9) * 0.5), Math.min(0.8, (dv - 0.62) * 7));
-        else if (vn(X / 18, Y / 13) > 0.68) col = lerp(col, YEL, 0.32);                         // yellowed grass
-        const gr = h(x * 3 + 1, y * 7 + 2);                                                     // grain: single blades in three greens
-        col = gr < 0.3 ? mulc(col, 0.88) : gr > 0.76 ? lerp(col, YEL, 0.25) : col;
-        if (r > 0.95) col = mulc(col, 0.68);                                                    // dark tufts
-        else if (r < 0.025) col = lerp(col, DRY, 0.6);                                          // bits of straw
+        const dv = vn(X / 26, Y / 18) * 0.45 + vn(X / 8, Y / 6) * 0.35 + vn(X / 2.6, Y / 2.2) * 0.2;
+        if (dv > (TXG ? 0.64 : 0.7)) {   // small bare patches: trodden earth with a dry, pale rim and stray blades in it
+          const t = Math.min(1, (dv - (TXG ? 0.64 : 0.7)) * 9), b0 = lerp(ramp(D, 0.62 + vn(X / 4, Y / 4) * 0.3), DRY, 0.25), bare = TXD ? dirtAt(X, Y, b0) : b0;
+          col = t < 0.45 ? lerp(col, DRY, t * 0.9) : lerp(col, bare, Math.min(0.92, t));
+          if (t > 0.45 && h(x * 5 + 3, y * 3 + 1) > 0.8) col = mulc(G[2], 0.95);
+        }
+        else if (!TXG && vn(X / 18, Y / 13) > 0.68) col = lerp(col, YEL, 0.32);                // yellowed grass
+        else if (TXG) { const sw = vn(X / 46, Y / 34) * 0.7 + vn(X / 12, Y / 9) * 0.3; if (sw > 0.52) col = lerp(col, lerp(YEL, DRY, 0.4), Math.min(0.5, (sw - 0.52) * 2.2)); }   // sun-dried swathes over the painted lawn
+        if (TXG) {   // fine blade grain over the painted lawn, so it stays crisp up close
+          const gr = h(x * 3 + 1, y * 7 + 2);
+          col = mulc(col, gr < 0.22 ? 0.84 : gr > 0.86 ? 1.1 : 0.96 + gr * 0.06);
+          if (r > 0.965) col = mulc(col, 0.72); else if (r < 0.02) col = lerp(col, DRY, 0.5);
+        }
+        if (!TXG) {
+          const gr = h(x * 3 + 1, y * 7 + 2);                                                   // grain: single blades in three greens
+          col = gr < 0.3 ? mulc(col, 0.88) : gr > 0.76 ? lerp(col, YEL, 0.25) : col;
+          if (r > 0.95) col = mulc(col, 0.68);                                                  // dark tufts
+          else if (r < 0.025) col = lerp(col, DRY, 0.6);                                        // bits of straw
+        }
       }
-      if (flowers && r > 0.994 && vn(X / 50, Y / 50) > 0.5) col = SPK[Math.floor(h(y, x) * SPK.length)];
+      if (!TXG && flowers && r > 0.975 && vn(X / 22, Y / 22) > 0.7) col = lerp(col, SPK[Math.floor(h(y, x) * SPK.length)], 0.75);   // wildflowers in a few patches
       if (rm[i]) { const t = rm[i] / 255; col = lerp(col, ramp(STN, vn(X / 10, Y / 10)), Math.min(1, t * 1.4) * (0.6 + 0.4 * vn(X / 6, Y / 6))); }
       if (wm[i]) {   // trodden earth round the houses, frayed into the grass
         const t = wm[i] / 255, ed = t * 1.6 - 0.25 + (vn(X / 5, Y / 5) - 0.5) * 0.9;
@@ -377,12 +403,41 @@ class Ground {
             col = lerp(col, dc, Math.min(1, dr * 1.6));
             if (dr < 0.12) col = mulc(col, 0.9);                                                 // the soft rim where the drift meets the snowfield
           }
-        } else if (ed > 0) col = lerp(col, ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1), Math.min(0.85, ed * 1.4));
+        } else if (ed > 0) { const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? dirtAt(X, Y, e0) : e0, Math.min(0.85, ed * 1.4)); }
       }
       if (fm[i]) {
         const crop = F[(fm[i] - 1) % 3], fr = ((X * 0.5 + Y) / 3.4) % 2, furrow = fr < 0.7;
-        col = winter ? (furrow ? lerp(G[2], D[3], 0.35) : ramp(G, 0.75 + r * 0.2))
-          : furrow ? lerp(D[1], crop, 0.2) : mulc(lerp(crop, ramp(D, 0.5), 0.12 * r), 0.92 + 0.16 * vn(X / 2, Y / 2));
+        if (winter) col = furrow ? lerp(G[2], D[3], 0.35) : ramp(G, 0.75 + r * 0.2);
+        else if (TXF) {   // painted crop rows, running along the field
+          const kind = (fm[i] - 1) % 3, tu = Y + X / 2, tv = Y - X / 2;
+          const edge = !fm[i - 3] || !fm[i + 3] || !fm[i - 3 * cw] || !fm[i + 3 * cw];
+          if (edge) col = TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5);
+          else if (kind === 0) col = seasonName === "summer" ? A3.texAt("wheat", tv * 1.2, tu * 1.2) : A3.texTint("wheat", tv * 1.2, tu * 1.2, crop);
+          else if (kind === 2 && seasonName === "summer") col = A3.texAt("sunflowers", tv * 1.1, tu * 1.1);
+          else col = A3.texAt("vegetables", tv * 1.1, tu * 1.1);
+          if (!edge) {   // relief: each row lit on its sunny flank, the furrow between in shade; the crop's own shadow along the headland
+            const q = tu / (kind === 1 ? 7 : 5.5), fq = q - Math.floor(q);
+            col = mulc(col, 0.7 + 0.42 * Math.sin(Math.PI * fq) + (fq < 0.5 ? 0.06 : -0.04));
+            if (!fm[i - 6] || !fm[i - 6 * cw]) col = mulc(col, 0.8);
+          }
+        }
+        else {   // crop rows: plants in dabs along each row, dark soil showing between the rows
+          const kind = (fm[i] - 1) % 3, q = (X * 0.5 + Y) / (kind === 1 ? 6 : 5), ri = Math.floor(q), fq = q - ri, al = (X - Y * 0.5) / 1.7;
+          const soil = mulc(ramp(D, 0.1 + vn(X / 6, Y / 6) * 0.2), 0.68);
+          const edge = !fm[i - 3] || !fm[i + 3] || !fm[i - 3 * cw] || !fm[i + 3 * cw];   // the headland: a strip of bare earth round the field
+          const dab = vn(al, ri * 3.7) * 0.75 + h(x * 7, y * 3) * 0.25, body = fq > 0.3 && dab > (kind === 1 ? 0.42 : 0.3);
+          if (edge) col = ramp(D, 0.5 + vn(X / 5, Y / 5) * 0.3);
+          else if (!body) col = fq < 0.3 ? soil : mulc(soil, 1.15);
+          else {
+            const lit = 0.82 + 0.3 * Math.min(1, (fq - 0.3) / 0.6) + (dab - 0.5) * 0.3;                // each plant lit on its sunward side
+            if (kind === 0) col = mulc(lerp(crop, [226, 196, 104], vn(al * 2.3, ri) * 0.6), lit);    // wheat
+            else if (kind === 1) col = mulc(lerp([66, 104, 40], [118, 152, 66], vn(al * 1.7, ri * 2)), lit);   // vegetables
+            else {   // sunflowers in summer, else another green crop
+              col = mulc(lerp([70, 100, 38], [104, 132, 52], dab), lit);
+              if (seasonName === "summer" && dab > 0.62 && fq > 0.45) col = dab > 0.8 ? [92, 60, 26] : mulc([238, 196, 44], lit);
+            }
+          }
+        }
       }
       // roads
       const e = pe[i];
@@ -396,34 +451,43 @@ class Ground {
             let c2 = ramp(STN, 0.25 + cobId * 0.6);
             c2 = mulc(c2, 0.9 + cobLit * 0.5);
             if (cobEdge < (kerb ? 0.2 : 0.14)) c2 = lerp(STN[0], D[0], 0.5);
+            if (TXC && !winter) { const t0 = ramp(STN, 0.5); c2 = lerp(cobAt(X, Y, t0), t0, 0.3); }
             if (kerb) c2 = mulc(c2, 0.88);
+            const mud = vn(X / 16, Y / 12) * 0.7 + vn(X / 4, Y / 4) * 0.3;                         // dust and earth washed over the setts
+            if (!winter && mud > 0.56) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.55 + r * 0.3), Math.min(TXC ? 0.45 : 0.75, (mud - 0.56) * (TXC ? 1.6 : 3.2)));
             if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
             col = c2;
           } else {
-            let c2 = lerp(ramp(D, 0.5 + vn(X / 10, Y / 10) * 0.42 + r * 0.08), winter ? D[4] : DRY, 0.28);
+            let c2 = lerp(ramp(D, 0.5 + vn(X / 10, Y / 10) * 0.42 + (TXD ? 0 : r * 0.08)), winter ? D[4] : DRY, 0.28);
+            if (TXD && !winter) c2 = dirtAt(X, Y, mulc(lerp(c2, D[1], 0.35), 0.92));   // a darker, browner track that reads against the grass
             if (rr >= 7) {   // two wheel ruts, grass on the hump between them
-              const rut = Math.abs(dn - 0.52 - (vn(X / 30, Y / 30) - 0.5) * 0.16), rw = 0.05 + 0.05 * vn(X / 7, Y / 7);
-              if (rut < rw) c2 = lerp(c2, mulc(D[1], 0.92), 0.4 * (1 - rut / rw));
+              const rut = Math.abs(Math.abs(dn - 0.5 - (vn(X / 30, Y / 30) - 0.5) * 0.12) - 0.26), rw = 0.07 + 0.05 * vn(X / 7, Y / 7);   // two wheel tracks
+              if (rut < rw) c2 = lerp(c2, mulc(D[0], 0.85), 0.7 * (1 - rut / rw) * (0.6 + 0.4 * vn(X / 5, Y / 5)));
+              else if (Math.abs(dn - 0.5) < 0.12 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.5);   // grass on the hump
               else if (dn < 0.2 && !winter && vn(X / 3, Y / 3) > 0.42) c2 = lerp(c2, G[2], 0.55);
             }
             if (dn > 0.8) c2 = mulc(c2, 0.93);
             if (r > 0.982) c2 = lerp(c2, D[4], 0.6);                                           // pebbles
             if (winter) c2 = lerp(c2, G[2], dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6);
-            col = lerp(col, c2, Math.min(1, (fray - e) / 1.5 + 0.3));
+            col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 1 : 1.5) + (TXD ? 0.45 : 0.3)));
           }
         } else if (e < 7 && !pv[i]) col = lerp(col, ramp(D, 0.55), 0.38 * (1 - e / 7) * vn(X / 4, Y / 4));   // trampled verge
       }
       // the market square
       const z = ze[i];
       if (z) {
-        if (z < 1) {
+        const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.16 + (vn(X / 4, Y / 4) - 0.5) * 0.05 : z;   // a ragged, worn rim instead of a drawn circle
+        if (zr < 1) {
           cobble(X, Y, 5.2);
           let c2 = mulc(ramp(STN, 0.22 + cobId * 0.66), 0.9 + cobLit * 0.5);
           if (cobEdge < 0.14) c2 = lerp(STN[0], D[0], 0.5);
-          if (z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
+          if (TXC && !winter) { const t0 = ramp(STN, 0.5); c2 = lerp(cobAt(X, Y, t0), t0, 0.3); }
+          if (!TXC && z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
+          const mud = vn(X / 22, Y / 16) * 0.65 + vn(X / 5, Y / 5) * 0.35;                      // earth and dust trodden over the cobbles, thickest at the edge
+          if (!winter && mud > 0.5 - z * 0.2) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5 + r * 0.3), Math.min(TXC ? 0.4 : 0.8, (mud - 0.5 + z * 0.2) * (TXC ? 1.4 : 2.6)));
           if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
           col = c2;
-        } else col = lerp(col, ramp(D, 0.5), 0.4 * (1.06 - z) / 0.06);
+        } else col = lerp(col, TXD && !winter ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5), Math.max(0, Math.min(0.6, 0.4 * (1.06 - z) / 0.06)));
       }
       // rivers (they widen into a mouth as they reach the sea)
       const f = sea ? seaF(sea, V(X, Y)) : -1e9;
@@ -447,7 +511,7 @@ class Ground {
             if (we0 < -2) { wl.push(i); wal.push(al); wac.push(ac); wdp.push(Math.min(1, depth * 1.6) * (f > 0 ? Math.max(0, 1 - f / 110) : 1)); wsp.push(Math.max(7, 17 - rr / 3)); }   // open water: it moves (see waterLayer)
             col = lerp(SHALLOW, DEEP, Math.sqrt(depth));
             if (winter) col = lerp(col, [54, 74, 92], 0.5);
-            col = lerp(col, [124, 146, 144], 0.2 * vn(X / 70, Y / 70));                       // the sky in it
+            col = lerp(col, [150, 172, 164], 0.12 + 0.2 * vn(X / 70, Y / 70));                       // the sky in it
             const st = vn(al / 34, ac / 3) * 0.7 + vn(al / 90, ac / 8) * 0.3, rp = vn(al / 6, ac / 2);
             if (st > 0.66) col = lerp(col, STREAK, (st - 0.66) * 1.1);
             if (we0 > -2.2) col = lerp(col, [70, 64, 50], 0.45);                               // the waterline
@@ -502,9 +566,9 @@ class Ground {
         const sp = F.sp[k], al = F.al[k], ac = F.ac[k], dp = F.dep[k];
         const a1 = fvn((al - t * sp) / 15, ac / 0.9), a2 = fvn((al - t * sp * 0.75) / 34, ac / 3.4 + 7), a3 = fvn((al - t * sp * 1.2) / 6, ac / 1.6 + 3);
         let r = 0, gg = 0, b = 0, a = 0;
-        if (a2 > 0.6) { r = 150; gg = 176; b = 176; a = (a2 - 0.6) * 0.6; }                     // broad slicks of sky
-        else if (a2 < 0.32) { r = 20; gg = 38; b = 46; a = (0.32 - a2) * 0.6; }                  // the troughs
-        if (a1 > 0.8 && a2 > 0.45) { r = 210; gg = 222; b = 216; a = Math.min(0.4, (a1 - 0.8) * 2.4); }   // glints, stretched along the current
+        if (a2 > 0.6) { r = 142; gg = 164; b = 152; a = (a2 - 0.6) * 0.5; }                     // broad slicks of sky
+        else if (a2 < 0.32) { r = 22; gg = 40; b = 30; a = (0.32 - a2) * 0.5; }                  // the troughs
+        if (a1 > 0.84 && a2 > 0.5 && a3 > 0.5) { r = 200; gg = 214; b = 200; a = Math.min(0.22, (a1 - 0.84) * 1.6); }   // a few soft glints
         else if (a3 > 0.88 && a2 > 0.55) { r = 200; gg = 214; b = 210; a = (a3 - 0.88) * 2; }   // a few sparkles
         a *= dp; if (a < 0.01) continue;
         const o = ((y - y0) * w + (x - x0)) * 4; px[o] = r; px[o + 1] = gg; px[o + 2] = b; px[o + 3] = Math.min(255, a * 255 * (F.winter ? 0.7 : 1));
@@ -1442,6 +1506,16 @@ function addYards(world, rng, waters) {
     const sd0 = hashInt(Math.round(h.o.x) * 17 + Math.round(h.o.y) * 3);
     if (h.o.id === "row") { if (sd0 % 3 === 0) bushAt(h, sd0, 1); continue; }
     bushAt(h, sd0, 1 + (sd0 % 3));
+    if (sd0 % 5 < 3) for (let t = 0; t < 6; t++) {   // a tree or two in the yard behind, as round any village house
+      const side = (sd0 + t) % 4, off = 16 + ((sd0 >> t) % 3) * 6, sz = 14;
+      let u = h.cu, v = h.cv;
+      if (side === 0) u -= h.U / 2 + off; else if (side === 1) v -= h.V / 2 + off; else if (side === 2) { u -= h.U / 2 + off * 0.7; v -= h.V / 2 + off * 0.7; } else { u += h.U / 2 + off; v -= h.V / 2 + off * 0.5; }
+      const r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
+      if (!clear(...r)) continue;
+      const p = XY(u, v);
+      world.objects.push({ type: "forest", lone: true, n: (sd0 >> 3) % 12, flip: (sd0 & 1) === 1, x: p.x, y: p.y + 1 });
+      take(r); break;
+    }
     const o = h.o, small = o.id === "hut" || o.id.startsWith("cottage") || o.id === "longhouse", civic = o.id === "church" || o.id === "town_hall";
     const sd = hashInt(Math.round(o.x) * 31 + Math.round(o.y));
     // the yard: tried on each side of the house in turn, back sides first
@@ -1466,9 +1540,9 @@ function addYards(world, rng, waters) {
       }
     }
     // a couple of props against the walls
-    const kinds = civic ? ["crates", "cart", "barrels"] : o.id === "tavern" ? ["barrels", "barrels", "crates", "cart"] : small ? ["woodpile", "barrels", "haystack", "woodpile", "crates"] : ["barrels", "woodpile", "crates", "cart"];
-    let want = civic ? 2 : o.id === "tavern" ? 4 : 2 + (sd % 2);
-    for (let t = 0; t < 10 && want > 0; t++) {
+    const kinds = civic ? ["crates", "cart", "barrels"] : o.id === "tavern" ? ["barrels", "barrels", "crates", "cart"] : small ? ["woodpile", "barrels", "haystack", "woodpile", "crates", "haystack"] : ["barrels", "woodpile", "crates", "cart", "haystack", "barrels"];
+    let want = civic ? 3 : o.id === "tavern" ? 5 : 4 + (sd % 3);
+    for (let t = 0; t < 24 && want > 0; t++) {
       const kind = kinds[(sd + t) % kinds.length], sz = kind === "cart" ? 9 : kind === "haystack" ? 7 : kind === "woodpile" ? 8 : 4.5;
       const side = (sd + t * 3) % 4, f = ((sd >> (t + 2)) % 7) / 6 - 0.5;
       let u = h.cu, v = h.cv;
@@ -1481,6 +1555,55 @@ function addYards(world, rng, waters) {
       const p = XY(u, v);
       world.objects.push({ type: "prop", kind, seed: (sd + t) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: kind === "woodpile" || kind === "cart" ? (side % 2 === 0 ? "v" : "u") : "" });
       take(r); want--;
+    }
+  }
+  // the open ground between the houses and out to the fields: lone trees, bushes and the odd haystack, so the grass is never empty
+  for (const h of houses) {
+    localTo(h);
+    const sd = hashInt(Math.round(h.o.x) * 7 + Math.round(h.o.y) * 13 + 5);
+    let want = h.o.id === "row" ? 1 : 3 + (sd % 3);
+    for (let t = 0; t < 18 && want > 0; t++) {
+      const a = ((sd >> (t % 16)) % 360) * Math.PI / 180 + t * 2.4, d = 34 + ((sd + t * 37) % 80);
+      const u = h.cu + Math.cos(a) * d, v = h.cv + Math.sin(a) * d, k = (sd + t) % 7, sz = k < 3 ? 14 : 8;
+      const r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
+      if (!clear(...r)) continue;
+      const p = XY(u, v);
+      if (k < 3) world.objects.push({ type: "forest", lone: true, n: (sd + t) % 12, flip: ((sd >> t) & 1) === 1, x: p.x, y: p.y + 1 });
+      else if (k === 6) world.objects.push({ type: "prop", kind: "haystack", seed: t % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" });
+      else world.objects.push({ type: "bush", n: (sd + t * 7) % 12, flip: ((sd >> t) & 1) === 1, x: p.x, y: p.y + 1 });
+      take(r); want--;
+    }
+  }
+  // the market square: a well in the middle and a ring of stalls round it
+  for (const [c, rx, ry] of world.ground.plazas) {
+    const sd = hashInt(Math.round(c.x) * 5 + Math.round(c.y));
+    world.objects.push({ type: "prop", kind: "well", seed: 0, x: c.x, y: c.y + 2, px: c.x, py: c.y, rot: "" });
+    const n = Math.max(3, Math.min(9, Math.round(rx / 24)));
+    for (let k = 0; k < n; k++) {
+      if (hashInt(sd + k) % 5 === 0) continue;
+      const a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2, p = V(c.x + Math.cos(a) * rx * 0.55, c.y + Math.sin(a) * ry * 0.55);
+      world.objects.push({ type: "prop", kind: "stall", seed: (sd + k) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: Math.abs(Math.cos(a)) > 0.7 ? "v" : "" });
+    }
+  }
+  // hedgerows: a broken line of bushes along the back (north) edges of each field
+  const hh = (a, b) => hashInt(Math.imul(a, 7919) + b) / 4294967296;
+  for (const f of world.ground.fields) {
+    const c = f.reduce((a, q) => V(a.x + q.x / f.length, a.y + q.y / f.length), V(0, 0)), sd = hashInt(Math.round(c.x) * 3 + Math.round(c.y) * 11);
+    L.paths = allPaths.filter(([pw, b]) => b[0] < c.x + 400 && b[2] > c.x - 400 && b[1] < c.y + 300 && b[3] > c.y - 300).map(([pw]) => pw);
+    L.fields = []; L.waters = allWaters.map(([wt]) => wt); L.walls = walls; L.houses = houses.filter((h2) => Math.abs(h2.o.x - c.x) < 500 && Math.abs(h2.o.y - c.y) < 400); L.taken = taken.slice();
+    for (let k = 0; k < f.length; k++) {
+      const a = f[k], b = f[(k + 1) % f.length], mid = V((a.x + b.x) / 2, (a.y + b.y) / 2);
+      if (mid.y > c.y) continue;   // back edges only, so the crops stay in view
+      const len = Math.hypot(b.x - a.x, b.y - a.y), n = Math.floor(len / 13);
+      for (let j = 1; j < n; j++) {
+        if (hh(sd + k * 31, j) < 0.3) continue;   // gaps in the hedge
+        const t = j / n, out = V(mid.x - c.x, mid.y - c.y), ol = Math.hypot(out.x, out.y) || 1;
+        const p = V(a.x + (b.x - a.x) * t + out.x / ol * 7, a.y + (b.y - a.y) * t + out.y / ol * 4), uv = UVOF(p);
+        const r = [uv.u - 4, uv.u + 4, uv.v - 4, uv.v + 4];
+        if (!clear(...r)) continue;
+        world.objects.push(hh(sd + j, k) < 0.12 ? { type: "forest", lone: true, n: (sd + j) % 12, flip: (j & 1) === 1, x: p.x, y: p.y + 1 } : { type: "bush", n: (sd + j * 7 + k) % 12, flip: ((sd >> j) & 1) === 1, x: p.x, y: p.y + 1 });
+        take(r);
+      }
     }
   }
 }
@@ -1520,7 +1643,7 @@ function addLamps(world, rng, waters) {
   }
   for (const [pts, w, paved] of world.ground.paths) {
     if (w < 12) continue;
-    const step = paved ? (w >= 20 ? 64 : 80) : 110;
+    const step = paved ? (w >= 20 ? 120 : 150) : 110;
     let acc = rng.range(0, step), side = rng() < 0.5 ? -1 : 1;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1], L = dist(a, b); if (!L) continue;
@@ -1606,6 +1729,7 @@ function forestFill(world, rng, blocked, org) {
       for (let col = Math.floor((org.x - 60) / step) - 1; col * step < org.x + world.w + 60; col++) {
         const r = rngOf(hashInt((row + 100000) * 92821 + (col + 100000) * 68917)), odd = ((row % 2) + 2) % 2;
         const p = V(col * step + odd * step / 2 - org.x + r.range(-26, 26), row * dy - org.y + r.range(-20, 20));
+        if (fvn((p.x + org.x) / 380 + 11, (p.y + org.y) / 260) < 0.3 || r() < 0.12) continue;   // glades and thinner woods, so the grass shows between the trees
         if (onWall(p) || blocked(p, r)) continue;
         world.objects.push({ type: "forest", n: r.int(meta.forest.length), x: Math.round(p.x), y: Math.round(p.y), flip: r() < 0.5 });
       }
@@ -1614,6 +1738,7 @@ function forestFill(world, rng, blocked, org) {
   for (let y = -40, row = 0; y < world.h + 60; y += step * 0.62, row++)
     for (let x = -60 + (row % 2 ? step / 2 : 0); x < world.w + 60; x += step) {
       const p = V(x + rng.range(-26, 26), y + rng.range(-20, 20));
+      if (fvn(p.x / 380 + 11, p.y / 260) < 0.3 || rng() < 0.12) continue;
       if (onWall(p) || blocked(p, rng)) continue;
       world.objects.push({ type: "forest", n: rng.int(meta.forest.length), x: Math.round(p.x), y: Math.round(p.y), flip: rng() < 0.5 });
     }
@@ -1687,7 +1812,7 @@ function townOpts(v, plan) {
   const city = plan.some((b) => b.kind === "town_hall") || plan.length >= 26;
   // how built-up the centre is: nothing below 100M tokens, packed terraces and blocks by about 1.5B
   const density = v.outskirts ? 0 : Math.max(0, Math.min(1, (Math.log10(Math.max(1, +v.tokens || 0)) - 8) / 1.2));
-  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10, stone: city || plan.length >= 22, paved: city, city, density };
+  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10, stone: city || plan.length >= 22, paved: city && plan.length >= 40, city, density };
 }
 
 // how high a bridge deck lifts a walker standing at (x, y)
@@ -2598,6 +2723,7 @@ async function rebuild(opts = {}) {
     else if (mode === "overview") { cam.x = world.w / 2; cam.y = world.h / 2; cam.zoom = cam.target = 0.25; }
     else { cam.x = world.center.x; cam.y = world.center.y - 30; cam.zoom = cam.target = world.buildings <= 4 ? 2 : 1; }
     if (params.has("zoom")) cam.zoom = cam.target = parseFloat(params.get("zoom"));
+    if (params.has("cx")) { cam.x = parseFloat(params.get("cx")); cam.y = parseFloat(params.get("cy")); }   // fixed camera for screenshots
   }
   clampCam(); syncVillagers(); refreshUI();
   building = false; loader(false);
@@ -2863,7 +2989,7 @@ class Tiles {
 
 // the sprite for an object in a season (built on first use, then cached)
 function spriteFor(o, ss) {
-  return o.type === "forest" ? A3.grove(o.n % 10, ss)
+  return o.type === "forest" ? (o.lone ? A3.tree(o.n % 12, ss) : A3.grove(o.n % 10, ss))
     : o.type === "bush" ? A3.bush(o.n % 12, ss)
     : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0))
     : o.type === "wall" ? A3.wall(o.pa, o.pb, o.kind, ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0)
@@ -2926,14 +3052,14 @@ function draw(dt, dpr, vs) {
     if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.56, rh = o.m.w * 0.22; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.18 - rh, rw * 2, rh * 2); }
     else if (o.type === "tower" || o.type === "mill" || o.type === "gatehouse") ctx.drawImage(ao, o.x - 18, o.y - 10, 36, 16);
   }
-  ctx.globalAlpha = 0.32 + 0.4 * day;
+  ctx.globalAlpha = 0.34 + 0.36 * day;
   for (const o of list) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
     const sd = fx && sp.flipShadow ? sp.flipShadow : sp;   // a flipped tree's shadow still falls away from the sun
     ctx.drawImage(sd.shadow, x + sd.sox, y + sd.soy, sd.sw, sd.sh);
   }
-  ctx.fillStyle = "#1c2430";
+  ctx.fillStyle = "#1f2b1c";
   for (const o of list) if (o.type === "lamp") { ctx.beginPath(); ctx.moveTo(o.x - 0.6, o.y); ctx.lineTo(o.x + 12, o.y + 1.6); ctx.lineTo(o.x + 12.4, o.y + 0.8); ctx.lineTo(o.x + 0.6, o.y - 0.6); ctx.fill(); ctx.fillRect(o.x + 10.5, o.y + 0.2, 3, 2); }
   ctx.globalAlpha = 1;
   // 2. the objects, back to front
@@ -2955,7 +3081,7 @@ function draw(dt, dpr, vs) {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
         A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
-        if (sp.shadow) { ctx.globalAlpha = 0.32 + 0.4 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
+        if (sp.shadow) { ctx.globalAlpha = 0.34 + 0.36 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
         ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
       } else if (sheet.complete) {
         const pose = t.wait > 0 ? 0 : 4 + (Math.floor(t.anim * 5) % 2), bob = t.wait > 0 ? 0 : (Math.floor(t.anim * 6) % 2 ? 0 : -1);
@@ -2984,14 +3110,14 @@ function draw(dt, dpr, vs) {
   ctx.fillStyle = day >= 1 ? "rgb(250,244,230)" : `rgb(${amb})`; ctx.fillRect(0, 0, cv.width, cv.height);
   if (day > 0.05 && day < 1) { ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = `rgba(255,170,90,${0.35 * (1 - Math.abs(day - 0.5) * 2)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (day > 0.5) { ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(200,205,190,${0.06 + 0.06 * (cam.zoom < 0.5 ? 1 : 0)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
-  // a photographic grade: a touch less colour, warm highlights, and a soft vignette
-  if (day > 0.5) {   // a gentle S-curve for contrast, and a warm key
-    ctx.globalCompositeOperation = "overlay"; ctx.globalAlpha = 0.22; ctx.drawImage(cv, 0, 0); ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = "rgba(255,226,170,0.16)"; ctx.fillRect(0, 0, cv.width, cv.height);
+  // a sunny grade: fuller colour and a little more punch by day (a CSS filter on the canvas costs nothing to draw)
+  { const f = day > 0.5 ? "sepia(0.12) saturate(0.9) contrast(1.15) brightness(1.04)" : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
+  if (day > 0.5) {   // a warm key
+    ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = "rgba(255,230,170,0.12)"; ctx.fillRect(0, 0, cv.width, cv.height);
   }
   ctx.globalCompositeOperation = "source-over";
   { const vg = ctx.createRadialGradient(cv.width / 2, cv.height / 2, Math.min(cv.width, cv.height) * 0.55, cv.width / 2, cv.height / 2, Math.hypot(cv.width, cv.height) * 0.56);
-    vg.addColorStop(0, "rgba(16,14,8,0)"); vg.addColorStop(1, "rgba(16,14,8,0.2)"); ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height); }
+    vg.addColorStop(0, "rgba(16,14,8,0)"); vg.addColorStop(1, "rgba(16,14,8,0)"); ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height); }
   const k = 1 - day;
   if (k > 0.05) {
     ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.min(1, k * 1.3);
@@ -3043,6 +3169,7 @@ async function poll() {
 }
 (async function boot() {
   meta = await (await fetch("assets/art.json")).json();
+  await A3.loadTextures("assets/gen/").catch(() => false);   // the painted textures and trees; without them the drawn ones are used
   await poll();
   const hk = decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");
   if (hk && findVillage(hk)) enterVillage(hk); else if (!world) rebuild();

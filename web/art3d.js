@@ -13,7 +13,7 @@ const A3 = (() => {
   const nrm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const SUN = nrm([-1.25, 0.75, 1.2]);           // toward the sun: fairly low, from the west-north-west, for long shadows
+  const SUN = nrm([-1.25, 0.75, 1.75]);          // toward the sun: a summer forenoon from the west-north-west, shadows a little longer than the things that cast them
   const proj = (p) => [p[0] - p[1], (p[0] + p[1]) / 2 - p[2]];
   const ground = (p) => [p[0] - SUN[0] * p[2] / SUN[2], p[1] - SUN[1] * p[2] / SUN[2], 0], groundSun = ground;
   const hash = (a, b) => { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -29,9 +29,40 @@ const A3 = (() => {
   const C = {
     plaster: [214, 203, 176], white: [224, 218, 200], ochre: [204, 180, 136], timber: [74, 56, 40], dtimber: [54, 42, 32],
     stone: [142, 134, 120], dstone: [112, 106, 96], sand: [168, 150, 118], planks: [126, 96, 66], logs: [112, 84, 56],
-    thatch: [172, 146, 98], moss: [124, 126, 82], tile: [150, 82, 60], dtile: [106, 66, 54], slate: [104, 108, 116],
+    thatch: [172, 146, 98], moss: [124, 126, 82], tile: [150, 84, 62], dtile: [122, 68, 52], slate: [104, 108, 116],
     shingle: [112, 98, 82], glass: [38, 42, 50], frame: [62, 46, 32], door: [96, 66, 40], snow: [236, 240, 246],
   };
+
+  // ---------------------------------------------------------------- painted textures and tree sprites (generated art in assets/gen)
+  // Each texture is scaled once to the size it is sampled at (about 3 pixels per world unit for walls and roofs,
+  // 1 per unit for the ground), so sampling is a plain lookup. Without them the procedural materials below are used.
+  const TEX = { ready: false, t: {}, img: {} };
+  const TEX_SPEC = { grass: 256, dirt: 256, cobble: 110, wheat: 96, vegetables: 64, sunflowers: 72,
+    roof_tile: 168, slate: 150, thatch: 120, plaster: 180, stone: 144, planks: 120 };
+  const TREE_IMG = { broad: ["kv-tree-broadleaf-1-4", "kv-tree-broadleaf-2-4", "kv-tree-broadleaf-3-4", "kv-tree-broadleaf-4-4"], birch: ["kv-tree-birch-1-2", "kv-tree-birch-2-2"],
+    spruce: ["kv-tree-spruce-1-3", "kv-tree-spruce-2-3", "kv-tree-spruce-3-3"], bush: ["kv-bush-1-3", "kv-bush-2-3", "kv-bush-3-3"] };
+  const loadImg = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+  async function loadTextures(base = "assets/gen/") {
+    await Promise.all(Object.entries(TEX_SPEC).map(async ([k, n]) => {
+      const im = await loadImg(base + k + ".png"); if (!im) return;
+      const c = document.createElement("canvas"); c.width = n; c.height = n;
+      const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, n, n);
+      const d = g.getImageData(0, 0, n, n).data; let r = 0, gg = 0, b = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+      const m = d.length / 4; TEX.t[k] = { w: n, h: n, d, mean: [r / m, gg / m, b / m] };
+    }));
+    await Promise.all(Object.entries(TREE_IMG).map(async ([k, fs]) => { TEX.img[k] = (await Promise.all(fs.map((f) => loadImg(base + "trees/" + f + ".png")))).filter(Boolean); }));
+    TEX.ready = Object.keys(TEX.t).length === Object.keys(TEX_SPEC).length;
+    cache.clear();
+    return TEX.ready;
+  }
+  const texAt = (k, x, y) => {
+    const T = TEX.t[k]; let ix = Math.floor(x) % T.w, iy = Math.floor(y) % T.h; if (ix < 0) ix += T.w; if (iy < 0) iy += T.h;
+    const o = (iy * T.w + ix) * 4; return [T.d[o], T.d[o + 1], T.d[o + 2]];
+  };
+  // the texture's detail, recoloured so that its average is base
+  const texTint = (k, x, y, base) => { const T = TEX.t[k], c = texAt(k, x, y); return base ? [c[0] * base[0] / T.mean[0], c[1] * base[1] / T.mean[1], c[2] * base[2] / T.mean[2]] : c; };
+  const hasTex = (k) => TEX.ready && !!TEX.t[k];
 
   // ---------------------------------------------------------------- materials: albedo at a point on a face
   // s runs along the face from its left end on screen, t is height (walls) or distance up the slope (roofs)
@@ -39,12 +70,12 @@ const A3 = (() => {
     const k = m.k;
     if (m.plinth && f.wall && t - f.zb < m.plinth) return stone(s, t, seed, m.pc || C.stone);
     if (k === "plaster" || k === "timber") {
-      let c = mul(m.c || C.plaster, 0.9 + 0.1 * vn(s / 6, t / 6) + 0.06 * vn(s / 1.7, t / 1.7));
+      let c = hasTex("plaster") ? texTint("plaster", s * 3 + seed * 37, -t * 3, m.c || C.plaster) : mul(m.c || C.plaster, 0.9 + 0.1 * vn(s / 6, t / 6) + 0.06 * vn(s / 1.7, t / 1.7));
       const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
       if (fz < 10) c = mix(c, [86, 74, 56], 0.5 * Math.pow(1 - fz / 10, 1.4) * (0.6 + 0.4 * vn(s / 2, t)));   // splash and grime at the foot
       const rs = vn(s / 1.6, t / 22);                                                       // rain streaks down from the eaves
       if (rs > 0.6) c = mul(c, 1 - (rs - 0.6) * 0.45 * (tz < 12 ? 1 : 0.6));
-      if (k === "plaster") {
+      if (k === "plaster" && !hasTex("plaster")) {
         const lp = vn(s / 5 + 3.1, t / 4 + seed * 0.37);                                   // render fallen away, showing stone
         if (lp > 0.79) { const st = stone(s, t, seed, [138, 112, 90]); c = lp > 0.81 ? st : mix(c, [120, 108, 90], 0.6); }
       }
@@ -63,6 +94,7 @@ const A3 = (() => {
       return c;
     }
     if (k === "stone") return stone(s, t, seed, m.c || C.stone);
+    if (k === "planks" && hasTex("planks")) return texTint("planks", s * 3 + seed * 13, -t * 3, m.c || C.planks);
     if (k === "planks") {
       const b = Math.floor(s / 3.6), e = s - b * 3.6, c = mul(m.c || C.planks, 0.86 + 0.24 * hash(b, seed) + 0.08 * vn(s, t / 7));
       return e < 0.55 ? mul(c, 0.62) : c;
@@ -73,7 +105,7 @@ const A3 = (() => {
     }
     if (k === "thatch") {
       const base = m.c || C.thatch, st = vn(s * 1.6, t / 5) * 0.55 + vn(s * 5, t / 2) * 0.25, layer = (t % 5.5) < 0.8 ? 0.78 : 1;
-      let c = mul(base, (0.74 + 0.42 * st) * layer);
+      let c = hasTex("thatch") ? mul(texTint("thatch", s * 3 + seed * 7, -t * 3, base), 0.9 + 0.1 * layer) : mul(base, (0.74 + 0.42 * st) * layer);
       c = mix(c, [118, 104, 80], Math.max(0, vn(s / 10, t / 8) - 0.45) * 0.9);                  // grey weathered patches
       if (m.moss) c = mix(c, [96, 108, 64], Math.max(0, vn(s / 9, t / 9) - 0.45) * 1.4);
       if (t < 2.4) c = mul(c, 0.7);                                                         // the cut edge at the eave
@@ -84,10 +116,15 @@ const A3 = (() => {
       const r = Math.floor(t / rh), e = (t - r * rh) / rh, sx = s + (r % 2) * tw / 2, ti = Math.floor(sx / tw), ex = sx - ti * tw;
       const base = m.c || C[k], hv = hash(ti * 7 + r, seed);
       // three tones of tile, a few odd ones (replaced, burnt, faded), and broad weathering across the roof
-      let c = hv < 0.12 ? mul(base, 0.68) : hv > 0.9 ? mix(base, [176, 150, 120], 0.35) : mul(base, 0.84 + 0.3 * hash(ti * 3 + r * 5, seed + 1));
-      c = mul(c, 0.86 + 0.22 * vn(s / 14, t / 10));
-      c = mul(c, e < 0.2 ? 0.58 : 0.84 + 0.26 * e);                                          // each course overlaps the one below
-      if (ex < 0.5) c = mul(c, 0.72);
+      const tk = k === "slate" ? "slate" : k === "tile" ? "roof_tile" : null;
+      let c;
+      if (tk && hasTex(tk)) c = mul(texTint(tk, s * 3 + seed * 41, -t * 3, base), 0.9 + 0.2 * vn(s / 14, t / 10));
+      else {
+        c = hv < 0.12 ? mul(base, 0.68) : hv > 0.9 ? mix(base, [176, 150, 120], 0.35) : mul(base, 0.84 + 0.3 * hash(ti * 3 + r * 5, seed + 1));
+        c = mul(c, 0.86 + 0.22 * vn(s / 14, t / 10));
+        c = mul(c, e < 0.2 ? 0.58 : 0.84 + 0.26 * e);                                          // each course overlaps the one below
+        if (ex < 0.5) c = mul(c, 0.72);
+      }
       const tt = f.t1 != null ? f.t1 - t : 99;
       if (tt < 1.6) c = mul(mix(base, [120, 110, 100], 0.3), 0.92);                           // ridge cap
       const streak = vn(s / 2.2, t / 26);                                                   // rain streaks and soot down the slope
@@ -101,6 +138,7 @@ const A3 = (() => {
     return [255, 0, 255];
   }
   function stone(s, t, seed, base) {
+    if (hasTex("stone")) return texTint("stone", s * 3 + seed * 29, -t * 3, base);
     const rh = 4.2, r = Math.floor(t / rh), e = t - r * rh, off = (r % 2) * 3.7, L = 6.5 + 2.5 * hash(r, 11);
     const b = Math.floor((s + off) / L), ex = (s + off) - b * L, h = hash(b * 31 + r, seed);
     let c = mul(base, 0.8 + 0.32 * h + 0.07 * vn(s / 2, t / 2));
@@ -292,9 +330,12 @@ const A3 = (() => {
     const shp = faces.filter((f) => !f.noshadow).map((f) => f.pts.map((p) => { const q = proj(ground(p)); sx0 = Math.min(sx0, q[0]); sx1 = Math.max(sx1, q[0]); sy0 = Math.min(sy0, q[1]); sy1 = Math.max(sy1, q[1]); return q; }));
     sx0 = Math.floor(sx0) - 6; sy0 = Math.floor(sy0) - 6; sx1 = Math.ceil(sx1) + 6; sy1 = Math.ceil(sy1) + 6;
     const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
-    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 0.8}px)`; sgx.fillStyle = "#1c2430";
+    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 0.8}px)`; sgx.fillStyle = "#1f2b1c";
     sgx.beginPath();
-    for (const q of shp) { q.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sgx.lineTo(X, Y); else sgx.moveTo(X, Y); }); sgx.closePath(); }
+    for (const q0 of shp) {   // every outline wound the same way, so faces seen from behind add to the shadow instead of cutting holes in it
+      let ar = 0; for (let i = 0; i < q0.length; i++) { const a = q0[i], b = q0[(i + 1) % q0.length]; ar += a[0] * b[1] - b[0] * a[1]; }
+      const q = ar < 0 ? q0.slice().reverse() : q0;
+      q.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sgx.lineTo(X, Y); else sgx.moveTo(X, Y); }); sgx.closePath(); }
     if (shp.length) sgx.fill("nonzero");
     const an = model.anchor || [0, 0];
     const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
@@ -632,7 +673,7 @@ const A3 = (() => {
     { k: "stone", c: [150, 100, 80] },
     { k: "timber", c: [210, 196, 170], tc: [92, 60, 44] },
   ];
-  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [164, 96, 66] }];
+  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [156, 96, 72] }];
   // a unit's look follows from its width, depth and design number, so a town reuses a small set of sprites
   function rowSpec(u) {
     const v = u.v | 0, k = v * 7 + u.w * 3 + u.d;
@@ -658,18 +699,18 @@ const A3 = (() => {
   }
   // ---------------------------------------------------------------- trees, in clumps
   const LEAF = {
-    summer: [[72, 98, 48], [92, 112, 54], [64, 90, 52], [104, 118, 60]],
+    summer: [[74, 104, 44], [90, 120, 50], [64, 94, 44], [106, 130, 58], [118, 138, 66]],
     spring: [[104, 132, 62], [120, 142, 70], [92, 124, 60], [132, 146, 76]],
     autumn: [[172, 104, 44], [190, 146, 58], [140, 82, 40], [112, 112, 52], [196, 124, 48]],
     winter: [[96, 86, 76], [104, 94, 82]],
   };
-  const PINE = { summer: [44, 70, 48], spring: [52, 80, 52], autumn: [46, 70, 48], winter: [40, 62, 50] };
+  const PINE = { summer: [46, 78, 44], spring: [52, 80, 52], autumn: [46, 70, 48], winter: [40, 62, 50] };
   const LS = nrm([-0.78, -0.42, 0.55]);   // the sun, in screen terms (left, a little up, toward us)
-  function grove(n, season, bush) {
-    const rng = (k) => hash(n * 101 + k + (bush ? 5000 : 0), 77), trees = [], count = bush ? 1 + Math.floor(rng(1) * 3) : 5 + Math.floor(rng(1) * 4);
+  function grove(n, season, bush, lone) {   // lone: one or two trees standing by a house
+    const rng = (k) => hash(n * 101 + k + (bush ? 5000 : 0) + (lone ? 9000 : 0), 77), trees = [], count = bush ? 1 + Math.floor(rng(1) * 3) : lone ? 1 + Math.floor(rng(1) * 1.6) : 5 + Math.floor(rng(1) * 4);
     for (let i = 0; i < count; i++) {
-      const a = rng(10 + i) * Math.PI * 2, d = i === 0 ? 0 : bush ? 3 + rng(20 + i) * 5 : 12 + rng(20 + i) * 36;
-      const pine = !bush && rng(30 + i) < (season === "winter" ? 0.45 : 0.3);
+      const a = rng(10 + i) * Math.PI * 2, d = i === 0 ? 0 : bush ? 3 + rng(20 + i) * 5 : lone ? 10 + rng(20 + i) * 8 : 12 + rng(20 + i) * 36;
+      const pine = !bush && rng(30 + i) < (season === "winter" ? 0.45 : 0.38);
       trees.push({ u: Math.cos(a) * d, v: Math.sin(a) * d, h: bush ? 9 + rng(40 + i) * 7 : 28 + rng(40 + i) * 38, pine, k: i, bush });
     }
     trees.sort((a, b) => (a.u + a.v) - (b.u + b.v));
@@ -679,7 +720,7 @@ const A3 = (() => {
     for (const t of trees) {
       const base = proj([t.u, t.v, 0]), dep = t.u + t.v;
       if (t.pine) {
-        const w = t.h * 0.42; blobs.push({ kind: "pine", x: base[0], y: base[1], h: t.h * 1.15, w, depth: dep, col: PINE[season] });
+        const w = t.h * 0.34; blobs.push({ kind: "pine", x: base[0], y: base[1], h: t.h * 1.15, w, depth: dep, col: PINE[season] });
         x0 = Math.min(x0, base[0] - w); x1 = Math.max(x1, base[0] + w); y0 = Math.min(y0, base[1] - t.h * 1.15); y1 = Math.max(y1, base[1] + 2);
         shadows.push({ pine: true, u: t.u, v: t.v, h: t.h * 1.15, w });
       } else {
@@ -695,7 +736,23 @@ const A3 = (() => {
         y1 = Math.max(y1, base[1] + 2);
       }
     }
+    // painted trees: each one a generated sprite standing on its root, nearest drawn last
+    const useImg = TEX.ready && season !== "winter" && TEX.img.broad.length > 0 && TEX.img.spruce.length > 0;
+    const placed = [];
+    if (useImg) for (const t of trees) {
+      const base = proj([t.u, t.v, 0]), set = t.pine ? TEX.img.spruce : t.bush ? TEX.img.bush : (rng(120 + t.k) < 0.28 && TEX.img.birch.length ? TEX.img.birch : TEX.img.broad);
+      const im = set[Math.floor(rng(130 + t.k) * set.length)], H = t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3, Wd = H * im.width / im.height;
+      placed.push({ im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H });
+      x0 = Math.min(x0, base[0] - Wd / 2); x1 = Math.max(x1, base[0] + Wd / 2); y0 = Math.min(y0, base[1] - H); y1 = Math.max(y1, base[1] + 2);
+    }
     x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2; x1 = Math.ceil(x1) + 2; y1 = Math.ceil(y1) + 2;
+    let c, w, h;
+    if (useImg) {
+      w = x1 - x0; h = y1 - y0; c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
+      const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+      g.filter = season === "autumn" ? "hue-rotate(-32deg) saturate(1.25) brightness(0.98)" : season === "spring" ? "saturate(0.95) brightness(0.92) hue-rotate(6deg)" : "saturate(0.8) brightness(0.84) hue-rotate(8deg)";
+      for (const p of placed) g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
+    } else {
     const S = OUT * SS, W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3), ab = new Uint8Array(W * H);
     const put = (px, py, depth, col) => { const i = py * W + px; if (depth <= zb[i]) return; zb[i] = depth; cb[i * 3] = col[0]; cb[i * 3 + 1] = col[1]; cb[i * 3 + 2] = col[2]; ab[i] = 1; };
     const winter = season === "winter";
@@ -704,7 +761,7 @@ const A3 = (() => {
         const tw = 1.6;
         for (let py = Math.floor((b.y - b.h - y0) * S); py < (b.y - y0) * S; py++) for (let px = Math.floor((b.x - tw - x0) * S); px < (b.x + tw - x0) * S; px++) {
           const fx = ((px / S + x0) - (b.x - tw)) / (2 * tw);
-          put(px, py, b.depth + (1 - Math.abs(fx - 0.5) * 2) * 2, mul([92, 72, 54], 0.62 + 0.5 * (1 - fx)));
+          put(px, py, b.depth + (1 - Math.abs(fx - 0.5) * 2) * 2, mul([76, 68, 56], 0.6 + 0.45 * (1 - fx)));
         }
         continue;
       }
@@ -730,12 +787,12 @@ const A3 = (() => {
       // a leafy blob: shaded as a lumpy sphere, its leaves in small clumps
       for (let py = Math.floor((b.y - b.r - y0) * S); py < (b.y + b.r - y0) * S; py++) for (let px = Math.floor((b.x - b.r - x0) * S); px < (b.x + b.r - x0) * S; px++) {
         const X = px / S + x0, Y = py / S + y0, dx = (X - b.x) / b.r, dy = (Y - b.y) / b.r, d2 = dx * dx + dy * dy;
-        const lump = 0.8 + 0.16 * vn(X / 3.2 + b.r, Y / 3.2) + 0.12 * vn(X / 1.3, Y / 1.3);
+        const lump = 0.78 + 0.18 * vn(X / 3.2 + b.r, Y / 3.2) + 0.1 * vn(X / 1.3, Y / 1.3) + 0.1 * (vn(X / 0.6, Y / 0.6) - 0.5);   // a ragged, leafy outline
         if (d2 > lump * lump) continue;
         if (b.bare && vn(X / 1.4, Y / 1.4) < 0.52) continue;                                       // bare winter crowns: twigs and gaps
         const nz = Math.sqrt(Math.max(0, 1 - d2));
         // leaf clusters: a jittered cell pattern, each cell a small lit dome; gaps between them fall into deep shade
-        const cs = 3.4 + 2.4 * ((b.r * 7.3) % 1), gx = X / cs + b.r, gy = Y / cs, ix = Math.floor(gx), iy = Math.floor(gy);
+        const cs = Math.max(4, b.r * (0.42 + 0.14 * ((b.r * 7.3) % 1))), gx = X / cs + b.r, gy = Y / cs, ix = Math.floor(gx), iy = Math.floor(gy);
         let d1 = 9, ox = 0, oy = 0, hc = 0;
         for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
           const cx = ix + k, cy = iy + j, fx = cx + 0.1 + 0.8 * hash(cx, cy + 41), fy = cy + 0.1 + 0.8 * hash(cy - 17, cx), dd = ((gx - fx) ** 2 + (gy - fy) ** 2) / (0.7 + 0.6 * hash(cx + 5, cy + 9));
@@ -745,17 +802,20 @@ const A3 = (() => {
         const n2 = nrm([dx * 0.8 + (ox / cr) * 0.45, dy * 0.8 + (oy / cr) * 0.45, nz * 0.7 + cz * 0.4]);
         let lk = 0.24 + 1.06 * Math.max(0, dot(n2, LS));
         lk *= 0.78 + 0.22 * vn(X / 9 + b.r, Y / 9);                                              // broad light and dark masses in the crown
-        if (cd > 0.95) lk *= 0.62 + 0.2 * nz;                                                     // gaps between the clusters
+        if (cd > 0.9) lk *= 0.78 + 0.12 * nz;                                                     // soft hollows between the clumps
+        const lf = vn(X / 0.85 + b.r, Y / 0.85), lf2 = vn(X / 2.1, Y / 1.6 + b.r);                 // single leaves and little sprays of them
+        lk *= 0.8 + 0.34 * lf;
+        if (lf2 < 0.26) lk *= 0.62;                                                               // dark holes into the crown
         lk *= 0.72 + 0.28 * Math.max(0, 1 - Math.max(0, dy) * 1.1);                              // the underside in its own shade
         const bc = mix(b.col, hc < 0.5 ? mul(b.col, 0.82) : [b.col[0] * 1.12, b.col[1] * 1.08, b.col[2] * 0.86], Math.abs(hc - 0.5) * 0.7);   // each cluster its own tint
-        let col = lk > 1 ? mix(bc, [182, 188, 104], Math.min(0.5, (lk - 1) * 1.3)) : mul(bc, lk);
-        if (lk > 1) col = mul(col, 1 + (lk - 1) * 0.35);
+        let col = lk > 1 ? mix(bc, [168, 176, 100], Math.min(0.35, (lk - 1) * 1.0)) : mul(bc, lk);
+        if (lk > 1) col = mul(col, 1 + (lk - 1) * 0.2);
         if (b.blossom && vn(X * 1.3, Y * 1.3) > 0.68) col = mul([236, 210, 214], 0.75 + 0.3 * lk);
         if (b.bare && dy < -0.25 && vn(X, Y) > 0.5) col = mul(C.snow, 0.92);
         put(px, py, b.depth + nz * b.r, col);
       }
     }
-    const w = x1 - x0, h = y1 - y0, c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
+    w = x1 - x0; h = y1 - y0; c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
     const g = c.getContext("2d"), im = g.createImageData(c.width, c.height), pxs = im.data;
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
       let r = 0, gg = 0, bb = 0, k = 0;
@@ -764,6 +824,7 @@ const A3 = (() => {
       const o = (y * c.width + x) * 4; pxs[o] = r / k; pxs[o + 1] = gg / k; pxs[o + 2] = bb / k; pxs[o + 3] = Math.round(255 * k / (SS * SS));
     }
     g.putImageData(im, 0, 0);
+    }
     // shadows on the ground. A mirrored grove (drawn flipped) needs its own shadow, not a mirrored one: mirroring
     // the picture swaps u and v, so the shadow is cast again from the swapped positions and still falls away from the sun.
     const shade = (swap) => {
@@ -784,7 +845,7 @@ const A3 = (() => {
       const bx0 = swap ? -x1 : x0, bx1 = swap ? -x0 : x1;
       sx0 = Math.floor(Math.min(sx0, bx0)) - 6; sy0 = Math.floor(Math.min(sy0, y0)) - 6; sx1 = Math.ceil(Math.max(sx1, bx1)) + 6; sy1 = Math.ceil(Math.max(sy1, y1)) + 6;
       const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
-      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.3}px)`; sg.fillStyle = "#1c2430"; sg.beginPath();
+      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.3}px)`; sg.fillStyle = "#1f2b1c"; sg.beginPath();
       for (const s of sh) {
         if (s.tri) { s.tri.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sg.lineTo(X, Y); else sg.moveTo(X, Y); }); sg.closePath(); }
         else { sg.moveTo((s.x + s.rx - sx0) * OUT, (s.y - sy0) * OUT); sg.ellipse((s.x - sx0) * OUT, (s.y - sy0) * OUT, s.rx * OUT, s.ry * OUT, -0.12, 0, Math.PI * 2); }
@@ -944,6 +1005,20 @@ const A3 = (() => {
       for (const sd of [-1, 1]) m.prism(0, sd * 3.8, 3, 3, 0.5, 0.5, 10, { k: "flat", c: [70, 54, 40] });
       for (const sd of [-1, 1]) { const c = [0, sd * 3.9, 2.8], pts = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; pts.push([Math.cos(a) * 2.8, sd * 3.9, 2.8 + Math.sin(a) * 2.8]); } m.face(pts, { k: "flat", c: [92, 70, 48] }, [0, 0, 2.8]); }
       m.box(6, 12, -0.4, 0.4, 3, 3.8, { k: "planks", c: [110, 84, 56] }, {});
+    } else if (kind === "well") {        // a round stone well under a little shingled roof
+      m.prism(0, 0, 5.2, 5.2, 0, 4.6, 12, { k: "stone", c: [150, 142, 128] });
+      m.prism(0, 0, 4.0, 4.0, 4.6, 4.7, 12, { k: "flat", c: [34, 44, 42] });
+      for (const sd of [-1, 1]) m.box(-0.6, 0.6, sd * 4.6 - 0.6, sd * 4.6 + 0.6, 4.6, 12, { k: "planks", c: [104, 80, 56] }, {});
+      m.box(-0.4, 0.4, -4.6, 4.6, 9.4, 10.2, { k: "planks", c: [96, 74, 52] }, {});
+      m.prism(0, 0, 0.1, 0.1, 12, 12, 4, { k: "flat", c: [90, 70, 50] });
+      m.cone(0, 0, 6.4, 12, 4.5, 4, { k: "shingle", c: [104, 82, 62] });
+    } else if (kind === "stall") {       // a market stall: a trestle counter of goods under a striped awning
+      const K = 1.45, cloth = [[168, 64, 52], [196, 170, 108], [70, 98, 132], [120, 140, 70]][seed % 4];
+      for (const [u, v] of [[-7, -4], [7, -4], [-7, 4], [7, 4]]) m.box((u - 0.5) * K, (u + 0.5) * K, (v - 0.5) * K, (v + 0.5) * K, 0, (v < 0 ? 11 : 9) * K, { k: "planks", c: [104, 80, 56] }, {});
+      m.box(-7 * K, 7 * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
+      for (let i = 0; i < 5; i++) m.box((-6 + i * 2.6) * K, (-4.4 + i * 2.6) * K, -2.4 * K, 2.4 * K, 4.6 * K, (5.8 + hash(seed * 7 + i, 3) * 1.4) * K, { k: "flat", c: [[176, 84, 54], [196, 166, 70], [104, 126, 60], [150, 112, 70], [180, 150, 96]][(i + seed) % 5] }, {});
+      for (let i = 0; i < 6; i++) { const u0 = (-8 + i * 16 / 6) * K, u1 = u0 + 16 / 6 * K, c = i % 2 ? [226, 214, 186] : cloth;
+        m.face([[u0, -5 * K, 11.4 * K], [u1, -5 * K, 11.4 * K], [u1, 5 * K, 9.2 * K], [u0, 5 * K, 9.2 * K]], { k: "flat", c }, [(u0 + u1) / 2, 0, 0]); }
     }
     m.anchor = [0, 0];
     return m;
@@ -1098,6 +1173,8 @@ const A3 = (() => {
     rowMeta: (u) => { const sp = rowSpec(u); const w = sp.w, d = sp.d, top = sp.h + (sp.roof === "v" ? sp.w * 0.72 : sp.d * 0.42) + 2; return { w: Math.round(w + d), h: Math.round((w + d) / 2 + top), ax: Math.round((w + d) / 2), ay: Math.round((w + d) / 2 + top), U: w, V: d }; },
     grove: (n, season) => get(`g${n}|${season}`, () => grove(n, season)),
     bush: (n, season) => get(`b${n}|${season}`, () => grove(n, season, true)),
+    tree: (n, season) => get(`lt${n}|${season}`, () => grove(n, season, false, true)),
+    loadTextures, texAt: (k, x, y) => texAt(k, x, y), texTint: (k, x, y, b) => texTint(k, x, y, b), hasTex: (k) => hasTex(k), texMean: (k) => TEX.t[k] && TEX.t[k].mean,
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
