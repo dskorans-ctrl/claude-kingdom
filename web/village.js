@@ -2785,14 +2785,24 @@ function buildOverview(list) {
     const outw = (st, p) => { const d = GP(V(p.x - st.center.x, p.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return SP(V(GP(p).x + d.x / l * 110, GP(p).y + d.y / l * 110)); };
     // a gate that already has a road out of it: the new road forks off that road a little way out, instead of
     // leaving the gate beside it and braiding across it
-    const fork = (st, g) => {
+    const fork = (st, g, tgt) => {
       for (const r of roads) {
         const rp = Math.hypot(r[0].x - g.x, r[0].y - g.y) < 1 ? r : Math.hypot(r[r.length - 1].x - g.x, r[r.length - 1].y - g.y) < 1 ? r.slice().reverse() : null;
         if (!rp) continue;
-        let run = 0, k = 1;
-        for (; k < rp.length - 1 && run < 200; k++) run += dist(rp[k - 1], rp[k]);
-        const at = rp[k], d = GP(V(at.x - st.center.x, at.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1;
-        return [at, SP(V(GP(at).x + d.x / l * 90, GP(at).y + d.y / l * 90))];
+        // it leaves where the road comes nearest to where it is going (so it never runs alongside it), heading on
+        // with the road a little and bending away: a Y, not a T
+        const T = GP(tgt), runs = [0]; for (let j = 1; j < rp.length; j++) runs.push(runs[j - 1] + dist(rp[j - 1], rp[j]));
+        const total = runs[rp.length - 1];
+        let k = -1, kd = Infinity;
+        for (let j = 1; j < rp.length - 1; j++) { if (runs[j] < 160 || runs[j] > total * 0.6) continue; const q = GP(rp[j]), d = Math.hypot(q.x - T.x, q.y - T.y); if (d < kd) { kd = d; k = j; } }
+        if (k < 0) return [g, outw(st, g)];
+        const at = rp[k], A = GP(at), tg = GP(rp[k + 1]), bk = GP(rp[k - 1]);
+        let tx = tg.x - bk.x, ty = tg.y - bk.y; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+        let ox = T.x - A.x, oy = T.y - A.y; const ol = Math.hypot(ox, oy) || 1; ox /= ol; oy /= ol;
+        if (tx * ox + ty * oy < -0.2) return [g, outw(st, g)];   // heading back the way the road came: leave from the gate instead
+        let dx = tx * 0.8 + ox, dy = ty * 0.8 + oy; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+        const mid = SP(V(A.x + tx * 32 + dx * 10, A.y + ty * 32 + dy * 10));
+        return [at, SP(V(A.x + tx * 40 + dx * 75, A.y + ty * 40 + dy * 75)), mid];
       }
       return [g, outw(st, g)];
     };
@@ -2803,10 +2813,11 @@ function buildOverview(list) {
     let best = null;
     for (let gi = 0; gi < Math.min(3, gates.length) && !(best && best.c === 0); gi++) {
       if (gi > 0 && gates[gi][0] > gates[0][0] * 1.35 + 150) break;   // not a long way round to another gate
-      const [pa, qa] = fork(S[a], S[a].exits[gates[gi][1]]), [pb, qb] = fork(S[b], S[b].exits[gates[gi][2]]);
+      const ga = S[a].exits[gates[gi][1]], gb = S[b].exits[gates[gi][2]];
+      const [pa, qa, ma] = fork(S[a], ga, gb), [pb, qb, mb] = fork(S[b], gb, ga);
       for (let t = 0; t < 5 && !(best && best.c === 0); t++) {
         const r = rngOf(hashStr([list[a].key, list[b].key].sort().join(">")) + gi * 31 + t * 977);   // the same road between the same two towns, whatever else is built
-        const pts = bankRoad([pa].concat(wanderBetween(qa, qb, r)).concat([pb]), rw), c = crossings(pts);
+        const pts = bankRoad([pa].concat(ma ? [ma] : [], wanderBetween(qa, qb, r), mb ? [mb] : [], [pb]), rw), c = crossings(pts);
         if (!best || c < best.c) best = { pts, c };
       }
     }
