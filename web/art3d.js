@@ -32,6 +32,8 @@ const A3 = (() => {
     thatch: [172, 146, 98], moss: [124, 126, 82], tile: [148, 70, 54], dtile: [118, 58, 46], slate: [108, 104, 100],
     shingle: [112, 98, 82], glass: [38, 42, 50], frame: [62, 46, 32], door: [96, 66, 40], snow: [236, 240, 246],
   };
+  // limewashed render in the soft colours of a country village: white, cream, a faded blue, a dusty pink
+  const RENDER = [[232, 228, 216], [230, 216, 180], [178, 194, 206], [214, 178, 160], [224, 222, 210]];
 
   // ---------------------------------------------------------------- painted textures and tree sprites (generated art in assets/gen)
   // Each texture is scaled once to the size it is sampled at (about 3 pixels per world unit for walls and roofs,
@@ -75,7 +77,7 @@ const A3 = (() => {
   const WEATHERED = new Set(["plaster", "timber", "brick", "siding", "stone", "planks", "logs"]);
   function matColor(m, s, t, f, seed) {
     let c = matColor0(m, s, t, f, seed);
-    const k = m.k, old = hash(seed, 77) < 0.5 ? 1 : 0.45;
+    const k = m.k, old = (hash(seed, 77) < 0.5 ? 1 : 0.45) * (m.fresh ? 0.4 : 1);
     if (f.wall && WEATHERED.has(k)) {
       const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
       const dp = vn(s / 6.5 + seed * 0.31, t / 8.5);                                          // damp: broad dark blotches, greener low down
@@ -108,8 +110,9 @@ const A3 = (() => {
     if (m.plinth && f.wall && t - f.zb < m.plinth) return stone(s, t, seed, m.pc || C.stone);
     if (k === "plaster" || k === "timber") {
       let c = hasTex("plaster") ? texTint(aged(seed, "plaster"), s * 3 + seed * 37, -t * 3, mul(m.c || C.plaster, 0.92 + 0.12 * hash(seed, 95))) : mul(m.c || C.plaster, 0.9 + 0.1 * vn(s / 6, t / 6) + 0.06 * vn(s / 1.7, t / 1.7));
+      if (m.fresh) c = mix(c, mul(m.c, 0.96 + 0.06 * vn(s / 5, t / 5)), 0.6);   // limewash kept up: the colour reads, the texture only shows through
       const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
-      if (fz < 10) c = mix(c, [86, 74, 56], 0.5 * Math.pow(1 - fz / 10, 1.4) * (0.6 + 0.4 * vn(s / 2, t)));   // splash and grime at the foot
+      if (fz < 10) c = mix(c, [86, 74, 56], (m.fresh ? 0.3 : 0.5) * Math.pow(1 - fz / 10, 1.4) * (0.6 + 0.4 * vn(s / 2, t)));   // splash and grime at the foot
       const rs = vn(s / 1.6, t / 22);                                                       // rain streaks down from the eaves
       if (rs > 0.6) c = mul(c, 1 - (rs - 0.6) * 0.45 * (tz < 12 ? 1 : 0.6));
       if (k === "plaster" && !hasTex("plaster")) {
@@ -365,7 +368,7 @@ const A3 = (() => {
           if (P[2] < dh) { drift = true; col = mul(C.snow, 0.93 + 0.07 * vn(s * 1.5, P[2] * 2) - 0.12 * Math.max(0, 1 - (dh - P[2]) / 1.5)); }
         }
         // warm sunlight, cool sky in the shade, darker at the foot of walls and under the eaves
-        let lk = f.roof ? 0.24 + 1.06 * ndl + 0.1 * sky : 0.26 + 0.94 * ndl + 0.12 * sky;   // a bright sun and a deeper shade
+        let lk = f.roof ? 0.24 + 1.06 * ndl + 0.1 * sky : 0.34 + 1.4 * ndl + 0.12 * sky;   // a bright sun and a deeper shade; the sunny wall glares, as limewash does
         if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) { const ed = f.top - P[2]; lk *= ed < 1.6 ? 0.52 : 1 - 0.26 * Math.max(0, 1 - (ed - 1.6) / 4); } }   // the roof's overhang casts a hard band, then a soft fade
         if (drift) lk = Math.max(lk, 0.72 + 0.3 * ndl);
         if (snowy) lk = Math.max(lk, 0.62 + 0.45 * ndl);                                          // snow keeps the sky light on the shaded slope
@@ -473,18 +476,19 @@ const A3 = (() => {
     } else if (id.startsWith("cottage")) {
       U = 42; V = 28; const H = 18;
       const wv = r(10);   // the same plan in brick, painted boards or render, so a street is never all one wall
-      const walls = id === "cottage_red" ? (wv < 0.45 ? { k: "brick", plinth: 2.5, pc: C.dstone } : { k: "stone" }) : id === "cottage_moss" ? (wv < 0.5 ? { k: "siding", c: [[118, 134, 150], [150, 140, 112], [126, 140, 118]][Math.floor(r(11) * 3)], plinth: 3 } : { k: "planks", plinth: 3 }) : wv < 0.3 ? { k: "siding", c: [[118, 134, 150], [168, 156, 120]][Math.floor(r(11) * 2)], plinth: 3.5 } : wv < 0.5 ? { k: "brick", plinth: 3.5, pc: C.dstone } : { k: "plaster", c: mix(C.plaster, C.white, r(3)), plinth: 3.5 };
+      const rend = { k: "plaster", c: RENDER[Math.floor(r(11) * RENDER.length)], plinth: 3.5, pc: C.dstone, fresh: true };
+      const walls = id === "cottage_red" ? (wv < 0.6 ? rend : wv < 0.85 ? { k: "brick", plinth: 2.5, pc: C.dstone } : { k: "stone" }) : id === "cottage_moss" ? (wv < 0.5 ? { k: "siding", c: [[118, 134, 150], [150, 140, 112], [126, 140, 118]][Math.floor(r(11) * 3)], plinth: 3 } : { k: "planks", plinth: 3 }) : wv < 0.2 ? { k: "siding", c: [[118, 134, 150], [168, 156, 120]][Math.floor(r(11) * 2)], plinth: 3.5 } : wv < 0.32 ? { k: "brick", plinth: 3.5, pc: C.dstone } : rend;
       const roof = id === "cottage_red" ? { k: "tile", c: mix(C.tile, [160, 100, 70], r(4) * 0.5) } : id === "cottage_moss" ? { k: "thatch", c: mix(C.thatch, C.moss, 0.35), moss: true } : { k: "thatch" };
       const ds = P(4, U - 12, 5), sh = r(16) < 0.7 ? SHUT[Math.floor(r(17) * SHUT.length)] : null;
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(ds, 0), win(ds > U / 2 ? 5 : U - 10, 7, 4.2, 6, sh), win(ds > U / 2 ? ds - 9 : ds + 9, 7, 4.2, 6, sh)], u: [win(V / 2 - 2, 7, 4.2, 6, sh)] } });
       const rise = roof.k === "thatch" ? 19 : 15;
-      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c, fresh: walls.fresh });
       m.chimney(P(-U / 2 + 6, U / 2 - 6, 6), 0, H + rise + 4);
       if (r(8) < 0.55) leanTo(m, U / 2, V, r(9));
       if (r(12) < 0.5) {
         const ww = 13 + r(13) * 5, wu1 = r(14) < 0.5 ? U / 2 - 3 : -U / 2 + 3 + ww, wu0 = wu1 - ww, wd = 12 + r(15) * 5, wh = H - 3;
         m.box(wu0, wu1, -V / 2 - wd, -V / 2 + 2, 0, wh, walls, { top: null, dec: { u: [win(wd / 2 - 2, 6)] } });
-        m.gable(wu0, wu1, -V / 2 - wd, -V / 2 + 2, wh, ww * (roof.k === "thatch" ? 0.62 : 0.5), "v", roof, roof.k === "thatch" ? 3 : 2, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c });
+        m.gable(wu0, wu1, -V / 2 - wd, -V / 2 + 2, wh, ww * (roof.k === "thatch" ? 0.62 : 0.5), "v", roof, roof.k === "thatch" ? 3 : 2, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c, fresh: walls.fresh });
       }
     } else if (id.startsWith("townhouse")) {
       U = 32; V = 30; const H = 33 + Math.round(r(20) * 7), fl = 17, dark = id === "townhouse_dark";
@@ -492,7 +496,7 @@ const A3 = (() => {
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: {
         v: [door(5, 0, 6, 11), win(17, 5), win(24, 5), win(5, fl + 4), win(14, fl + 4), win(23, fl + 4)],
         u: [win(5, 5), win(18, 5), win(5, fl + 4), win(18, fl + 4)] } });
-      const roof = dark ? { k: "tile", c: C.dtile } : { k: "slate" };
+      const roof = dark ? { k: "tile", c: C.dtile } : r(24) < 0.65 ? { k: "tile", c: mix(C.tile, [168, 96, 66], r(25) * 0.6) } : { k: "slate" };   // mostly red tile, as a country town is
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 17 + r(21) * 6, "v", roof, 3, walls, [win(U / 2 - 3, H + 4, 4, 5)]);
       m.chimney(-U / 2 + 6, P(-6, 6, 7), H + 24);
       if (r(22) < 0.4) leanTo(m, U / 2, V, r(23));
@@ -790,14 +794,14 @@ const A3 = (() => {
   const ROW_WALLS = [
     { k: "timber", c: C.white, tc: C.timber },
     { k: "timber", c: C.ochre, tc: C.dtimber },
-    { k: "plaster", c: [196, 176, 146] },
+    { k: "plaster", c: [228, 214, 180], fresh: true },
     { k: "stone", c: [150, 140, 122] },
-    { k: "plaster", c: [172, 184, 194] },
+    { k: "plaster", c: [180, 196, 208], fresh: true },
     { k: "brick" },
     { k: "timber", c: [210, 196, 170], tc: [92, 60, 44] },
   ];
-  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [156, 96, 72] },
-    { k: "tile", c: [168, 118, 74] }, { k: "tile", c: [120, 92, 72] }, { k: "slate", c: [104, 100, 96] }, { k: "shingle", c: [110, 92, 72] }];   // ochre, moss-darkened and brown tiles, weathered slate and old shingle
+  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "tile", c: [164, 78, 56] }, { k: "tile", c: [156, 96, 72] },
+    { k: "tile", c: [168, 118, 74] }, { k: "tile", c: [140, 66, 50] }, { k: "shingle", c: [110, 92, 72] }, { k: "tile", c: [176, 90, 62] }];   // ochre, moss-darkened and brown tiles, weathered slate and old shingle
   // a unit's look follows from its width, depth and design number, so a town reuses a small set of sprites
   function rowSpec(u) {
     const v = u.v | 0, k = v * 7 + u.w * 3 + u.d;
@@ -873,7 +877,7 @@ const A3 = (() => {
     if (useImg) for (const t of trees) {
       const base = proj([t.u, t.v, 0]), set = t.pine ? TEX.img.spruce : t.bush ? TEX.img.bush : (rng(120 + t.k) < 0.28 && TEX.img.birch.length ? TEX.img.birch : TEX.img.broad);
       const im = set[Math.floor(rng(130 + t.k) * set.length)], H = t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3, Wd = H * im.width / im.height;
-      placed.push({ im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H });
+      placed.push({ im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H, pine: t.pine, bush: t.bush, vb: rng(140 + t.k), vh: rng(150 + t.k) });
       x0 = Math.min(x0, base[0] - Wd / 2); x1 = Math.max(x1, base[0] + Wd / 2); y0 = Math.min(y0, base[1] - H); y1 = Math.max(y1, base[1] + 2);
     }
     x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2; x1 = Math.ceil(x1) + 2; y1 = Math.ceil(y1) + 2;
@@ -881,8 +885,12 @@ const A3 = (() => {
     if (useImg) {
       w = x1 - x0; h = y1 - y0; c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
       const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
-      g.filter = season === "autumn" ? "hue-rotate(-32deg) saturate(1.25) brightness(0.98)" : season === "spring" ? "saturate(0.95) brightness(0.92) hue-rotate(6deg)" : "saturate(0.8) brightness(0.84) hue-rotate(8deg)";
-      for (const p of placed) g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
+      // each plant its own shade: a bush may be a pale hazel or a dark box, a broadleaf yellower or bluer, so no two read as one stamp
+      for (const p of placed) {
+        const vb = p.pine ? 0 : (p.vb - 0.5) * (p.bush ? 0.2 : 0.12), vh = p.pine ? 0 : (p.vh - 0.5) * (p.bush ? 26 : 16);
+        g.filter = season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
+        g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
+      }
     } else {
     const S = OUT * SS, W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3), ab = new Uint8Array(W * H);
     const put = (px, py, depth, col) => { const i = py * W + px; if (depth <= zb[i]) return; zb[i] = depth; cb[i * 3] = col[0]; cb[i * 3 + 1] = col[1]; cb[i * 3 + 2] = col[2]; ab[i] = 1; };

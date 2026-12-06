@@ -18,7 +18,7 @@ const OUTLYING = ["hut", "tent", "cabin", "shack", "bothy", "tent", "hut", "cabi
 
 // ------------------------------------------------------------ utilities
 function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
-const plazaStyle = (c) => hashInt(Math.round(c.x) * 7 + Math.round(c.y) * 13) % 4;   // 0 cobbles, 1 flagstones, 2 village green, 3 earthen market
+const plazaStyle = (c) => [0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3][hashInt(Math.round(c.x) * 7 + Math.round(c.y) * 13) % 20];   // 0 cobbles, 1 flagstones, 2 village green, 3 earthen market: a country village is mostly greens and beaten earth
 function hashInt(n) { n = Math.imul((n ^ 61) ^ (n >>> 16), 9) >>> 0; n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d) >>> 0; return (n ^ (n >>> 15)) >>> 0; }
 function rngOf(seed) {
   let a = seed >>> 0;
@@ -362,7 +362,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex24" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex25" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -660,7 +660,7 @@ class Ground {
           if (TXC && !winter) { const t0 = ramp(STN, 0.5); c2 = lerp(cobAt(X, Y, t0), t0, 0.3); }
           if (!TXC && z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
           const mud = vn(X / 22, Y / 16) * 0.65 + vn(X / 5, Y / 5) * 0.35;                      // earth and dust trodden over the cobbles, thickest at the edge
-          if (!winter && mud > 0.62 - z * 0.4) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5 + r * 0.3), Math.min(TXC ? 0.4 + 0.45 * Math.max(0, zr - 0.7) / 0.3 : 0.8, (mud - 0.62 + z * 0.4) * (TXC ? 1.6 : 2.6)));   // the setts sink into the earth towards the rim
+          if (!winter && mud > 0.56 - z * 0.4) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5 + r * 0.3), Math.min(TXC ? 0.55 + 0.35 * Math.max(0, zr - 0.7) / 0.3 : 0.8, (mud - 0.62 + z * 0.4) * (TXC ? 1.6 : 2.6)));   // the setts sink into the earth towards the rim
           if (!winter && TXC && zr > 0.75 && h(x * 3 + 7, y * 5 + 1) > 0.9) c2 = lerp(c2, G[2], 0.6);   // weeds between the stones
           if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
           col = c2;
