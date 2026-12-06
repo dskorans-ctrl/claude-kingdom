@@ -65,6 +65,8 @@ function greenShade(g, list, day, spr, k = 1) {
   for (const o of list) if (o.type === "forest") g.drawImage(ao, o.x - 7, o.y - 3.2, 14, 6.4);
   else if (o.type === "bush") g.drawImage(ao, o.x - 8, o.y - 3.6, 16, 7.2);
   else if (o.type === "prop" && o.yard) { const rw = Math.max(5, (o.w + o.d) * 0.45); g.drawImage(ao, o.cx.x - rw, o.cx.y - rw * 0.42, rw * 2, rw * 0.84); }
+  g.globalAlpha = (0.3 + 0.14 * day) * k;   // a house sits in its own soft shade: earth darkened where the walls meet it
+  for (const o of list) if (o.type === "building" || o.type === "mill") { const sp = spr(o); if (!sp) continue; const rw = sp.w * 0.5, rh = rw * 0.4; g.drawImage(ao, o.x - rw, o.y - rh * 1.25, rw * 2, rh * 2); }
 }
 function aoSprite() {
   if (aoCanvas) return aoCanvas;
@@ -1809,8 +1811,17 @@ function addYards(world, rng, waters) {
     }
     const kind = q < 8 ? "rocks" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
     if (!clear(...r)) continue;
-    if (kind === "bush") world.objects.push({ type: "bush", n: sd % 12, flip: (sd & 1) === 1, x: px0, y: py0 + 1 });
-    else world.objects.push({ type: "prop", kind, seed: sd % 4, x: px0, y: py0 + 2, px: px0, py: py0, rot: (sd >> 3) & 1 ? "v" : kind === "fence" ? "u" : "" });
+    if (kind === "bush") {   // shrubs grow in thickets, not as lone balls: a clump of two to four, the odd one a small tree
+      const nb = 2 + ((sd >>> 5) % 3);
+      for (let j = 0; j < nb; j++) {
+        const ang = j * 2.4 + (sd % 9), rad = j ? 7 + ((sd >>> (j + 6)) % 6) : 0, u = c.u + Math.cos(ang) * rad, v = c.v + Math.sin(ang) * rad, rj = [u - 4, u + 4, v - 4, v + 4];
+        if (j && !clear(...rj)) continue;
+        const p = XY(u, v);
+        if (j === nb - 1 && j > 1 && (sd >>> 11) % 3 === 0) world.objects.push({ type: "forest", lone: true, n: (sd + j) % 12, flip: false, x: p.x, y: p.y + 1 });
+        else world.objects.push({ type: "bush", n: (sd + j * 5) % 12, flip: ((sd >>> j) & 1) === 1, x: p.x, y: p.y + 1 });
+        if (j) take(rj);
+      }
+    } else world.objects.push({ type: "prop", kind, seed: sd % 4, x: px0, y: py0 + 2, px: px0, py: py0, rot: (sd >> 3) & 1 ? "v" : kind === "fence" ? "u" : "" });
     take(r);
   }
   // rushes in clumps along the river banks, wherever no road or bridge comes down to the water
