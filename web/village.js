@@ -2346,13 +2346,23 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
     else world.glows.push({ x: p.x, y: p.y - 18, s: 0.6 });
     // a lane from its gate to the nearest road
     const gate = mk.id === "dock" ? V(p.x - (face === "v" ? -1 : 1) * 24, p.y - 20) : V(p.x, p.y + 6);
-    let q = null, qd = Infinity;
-    for (const r of roadPts) { const d = dist(r, gate); if (d < qd && d > 30) { qd = d; q = r; } }
-    if (q && qd < 1400) {
-      const n = Math.max(2, Math.ceil(qd / 60)), lane = [];
-      const bend = (hashInt(hashStr(v.key) + mk.stage) % 2 ? 1 : -1) * Math.min(60, qd * 0.12);
-      for (let k = 0; k <= n; k++) { const t = k / n, w = Math.sin(t * Math.PI) * bend; lane.push(V(Math.round(gate.x + (q.x - gate.x) * t - (q.y - gate.y) / qd * w), Math.round(gate.y + (q.y - gate.y) * t + (q.x - gate.x) / qd * w))); }
+    // to the nearest road outside the walls, by a lane that never passes through a town (and so never through its wall)
+    const walled = (pt) => Sx.some((s2) => pointInPoly(pt, s2.poly));
+    const cands = roadPts.map((r) => [dist(r, gate), r]).filter(([d, r]) => d > 30 && d < 1400 && !walled(r)).sort((x, y) => x[0] - y[0]);
+    const bend = (hashInt(hashStr(v.key) + mk.stage) % 2 ? 1 : -1);
+    for (let ci = 0; ci < Math.min(80, cands.length); ci += ci < 10 ? 1 : 4) {
+      const [qd, q] = cands[ci], n = Math.max(2, Math.ceil(qd / 60)), lane = [];
+      let ok = true;
+      for (const sg of [bend, -bend, 0]) {
+        lane.length = 0; ok = true;
+        const bw = sg * Math.min(60, qd * 0.12);
+        for (let k = 0; k <= n; k++) { const t = k / n, w = Math.sin(t * Math.PI) * bw; lane.push(V(Math.round(gate.x + (q.x - gate.x) * t - (q.y - gate.y) / qd * w), Math.round(gate.y + (q.y - gate.y) * t + (q.x - gate.x) / qd * w))); }
+        for (let k = 0; k < lane.length - 1 && ok; k++) for (let f = 0; f < 1; f += 0.25) if (walled(V(lane[k].x + (lane[k + 1].x - lane[k].x) * f, lane[k].y + (lane[k + 1].y - lane[k].y) * f))) { ok = false; break; }
+        if (ok) break;
+      }
+      if (!ok) continue;
       world.ground.addPath(lane, SW - 4); roadPts.push(...lane);
+      break;
     }
   }
 }
