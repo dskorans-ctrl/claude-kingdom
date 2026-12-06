@@ -532,7 +532,7 @@ const UVOF = (p) => ({ u: p.y + p.x / 2, v: p.y - p.x / 2 });
 const SW = 22;          // street width
 const ROW = 190;        // distance between parallel streets (in v)
 const WALL_MIN = 12;    // buildings needed before a town gets walls
-const OUTER_FULL = 0.15, OUTER_SPILL = 4;   // outer wall once the walled centre is full (built over this share of it: streets, square and lanes take the rest, so 0.17 is packed) and this many houses stand outside
+const OUTER_FULL = 0.15, OUTER_SPILL = 12;   // outer wall once the walled centre is full (built over this share of it: streets, square and lanes take the rest, so 0.17 is packed) and the suburbs have spread over the nearby farmland (this many houses outside; the biggest towns have about 13)
 const WALL_H = 24;
 const STONE = ["#3f3d3a", "#55524c", "#6a665e", "#7f7a70", "#959084"];
 const ROOF = ["#4a2520", "#68342a", "#844435", "#9c5541"];
@@ -2477,7 +2477,9 @@ function screenToWorld(sx, sy) { const vs = viewSize(); return V((sx - vs.x / 2)
 function worldSignature() {
   const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (SIM ? season() : "");
   if (mode === "overview") return settlementList().map((v) => `${v.key}:${overviewCount(v)}:${v.name}:${lm(v)}`).join(";");
-  const v = findVillage(villageKey); return v ? planBuildings(v).map((b) => b.id + (b.stage || "")).join(",") + lm(v) : "";
+  const v = findVillage(villageKey); if (!v) return "";
+  const plan = planBuildings(v);   // the centre's terraces grow with the tokens (and with them, in the end, the outer wall)
+  return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(townOpts(v, plan).density * 40);
 }
 // ---- loading: a new scene is built completely (world, ground, every sprite) behind a progress bar,
 // and only then shown. Live updates rebuild the same way in the background and swap in when ready.
