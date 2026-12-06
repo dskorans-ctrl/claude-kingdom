@@ -271,7 +271,10 @@ function hash64(str) { let a = 2166136261 >>> 0, b = 5381; for (let i = 0; i < s
 // and the meadow gets soft relief lit by the same north-west sun as the buildings.
 class Ground {
   constructor(w, h, seed, cell = CELL) { this.cell = cell; this.w = w; this.h = h; this.cw = Math.ceil(w / cell); this.ch = Math.ceil(h / cell); this.seed = (seed % 1000) * 0.137; this.paths = []; this.plazas = []; this.fields = []; this.water = []; this.rock = []; this.wear = []; this.canvas = null; this.season = ""; }
-  addPath(pts, width, paved, wide = 1) { this.paths.push([pts, width, !!paved, wide]); }   // wide: how much broader than its lane an earth track is painted
+  addPath(pts, width, paved, wide = 1) {   // earth tracks are rounded off (two passes of corner cutting), so a bend never shows as a kink
+    if (!paved && pts.length > 2) for (let it = 0; it < 2; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push(V(a.x * 0.75 + b.x * 0.25, a.y * 0.75 + b.y * 0.25), V(a.x * 0.25 + b.x * 0.75, a.y * 0.25 + b.y * 0.75)); } q.push(pts[pts.length - 1]); pts = q; }
+    this.paths.push([pts, width, !!paved, wide]);
+  }   // wide: how much broader than its lane an earth track is painted
   addPlaza(c, rx, ry) { this.plazas.push([c, rx, ry]); }
   addField(poly) { this.fields.push(poly); }
   addWater(pts, width) { this.water.push([pts, width]); }
@@ -364,7 +367,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex26" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex27" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -612,7 +615,8 @@ class Ground {
             if (TXD && !winter) c2 = lerp(dirtAt(X, Y, mulc(lerp(c2, D[1], 0.2), 0.96)), SANDY, 0.3 + 0.2 * vn(X / 20, Y / 16));   // pale, sandy packed earth
             if (rr >= 5) {   // two wheel ruts, grass on the hump between them
               const rut = Math.abs(dn - 0.42 - (vn(X / 30, Y / 30) - 0.5) * 0.14), rw = 0.13 + 0.07 * vn(X / 9, Y / 7);   // two wheel tracks
-              if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.6), 0.85 * k * k * (3 - 2 * k) * (0.6 + 0.4 * vn(X / 6, Y / 5))); if (rut < rw * 0.35 && vn(X / 14 + 3, Y / 10) > 0.7) c2 = lerp(c2, [92, 90, 78], 0.5); }   // deep wheel tracks, a puddle's sheen where they hold water   // soft, worn wheel tracks
+              const rutOn = smooth(0.3, 0.55, vn(X / 26 + 4, Y / 19));   // the wheel tracks come and go: pressed deep in soft ground, lost on the hard
+              if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.66), 0.7 * rutOn * k * k * (3 - 2 * k) * (0.6 + 0.4 * vn(X / 6, Y / 5))); if (rut < rw * 0.35 && vn(X / 14 + 3, Y / 10) > 0.7) c2 = lerp(c2, [92, 90, 78], 0.5); }   // deep wheel tracks, a puddle's sheen where they hold water   // soft, worn wheel tracks
               else if (dn < 0.14 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.45);   // grass on the hump between the ruts
             }
             if (!winter && dn > 0.8 && vn(X / 2.5, Y / 2.5) > 0.6) c2 = lerp(c2, G[2], 0.5);   // grass creeping in at the edges
