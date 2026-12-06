@@ -14,6 +14,7 @@ const PALETTES = {
 };
 const COTTAGES = ["cottage_thatch", "cottage_red", "cottage_moss"];
 const TOWNHOUSES = ["townhouse_blue", "townhouse_dark", "longhouse"];
+const OUTLYING = ["hut", "tent", "cabin", "shack", "bothy", "tent", "hut", "cabin"];   // what one-off chats and the outskirts put up
 
 // ------------------------------------------------------------ utilities
 function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
@@ -142,13 +143,15 @@ function planBuildings(v) {
   const perSession = tokens / Math.max(1, sessions);
   let nHouses = Math.min(28, Math.max(1, sessions));
   if (outskirts) nHouses = Math.min(9, Math.max(1, Math.ceil(sessions / 8)));
+  const tiny = !outskirts && sessions <= 2 && tokens < 4e6;   // a one-off chat or two: a hut, a cabin, a camp, a shack or a bothy
   for (let i = 0; i < nHouses; i++) {
     const r = hashInt(seed + i * 7919);
-    let id = "hut";
-    if (!outskirts) {
+    let id = OUTLYING[(r >>> 3) % OUTLYING.length];
+    if (!outskirts && !tiny) {
       const tier = perSession / 1.5e6 - i * 0.15;
       if (tier >= 4 || (i < 3 && perSession > 8e6)) id = TOWNHOUSES[r % 3];
       else if (tier >= 0.6 || i < 2) id = COTTAGES[r % 3];
+      else id = ["hut", "hut", "cabin", "shack"][(r >>> 5) % 4];
     }
     out.push({ id, kind: "house" });
   }
@@ -1388,7 +1391,7 @@ function addFarms(world, rng, st, roads, want, water, mills, back = 2) {
       if (f2) { world.ground.addField(f2.quad); placed.push({ box: f2.box }); world.blockers.push(f2.box); }
     }
     // farmhouse by the corner nearest the road, with a track to the road
-    const corner = quad.slice().sort((a, b) => dist(a, p) - dist(b, p))[0], id = rng() < 0.6 ? "hut" : COTTAGES[rng.int(3)];
+    const corner = quad.slice().sort((a, b) => dist(a, p) - dist(b, p))[0], fq = rng(), id = fq < 0.6 ? ["hut", "cabin", "hut", "bothy", "cabin"][Math.floor(fq / 0.6 * 5)] : COTTAGES[rng.int(3)];
     const m = spriteMeta({ id }), hpos = V(Math.round(corner.x + (corner.x < fc.x ? -m.w * 0.55 : m.w * 0.55)), Math.round(corner.y + 4));
     const hb = { x: hpos.x - m.w * 0.45, y: hpos.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 };
     const offRoad = !roads.some((r) => r.some((p2) => p2.x > hb.x - 20 && p2.x < hb.x + hb.w + 20 && p2.y > hb.y - 18 && p2.y < hb.y + hb.h + 18));
@@ -1443,6 +1446,7 @@ function emitTown(world, town, cx, cy, key) {
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
     world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 6, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key });
+    if (b.id === "tent") world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
     top = Math.min(top, pos.y - m.ay);
     if (!(b.id === "church" && b.stage < 4)) {
       const spots = m.w < 70 ? 1 : m.w < 120 ? 2 : 3;
@@ -1600,7 +1604,7 @@ function addYards(world, rng, waters) {
       world.objects.push({ type: "forest", lone: true, n: (sd0 >> 3) % 12, flip: (sd0 & 1) === 1, x: p.x, y: p.y + 1 });
       take(r); break;
     }
-    const o = h.o, small = o.id === "hut" || o.id.startsWith("cottage") || o.id === "longhouse", civic = o.id === "church" || o.id === "town_hall";
+    const o = h.o, small = o.id === "hut" || o.id === "cabin" || o.id === "shack" || o.id === "bothy" || o.id.startsWith("cottage") || o.id === "longhouse", civic = o.id === "church" || o.id === "town_hall";
     const sd = hashInt(Math.round(o.x) * 31 + Math.round(o.y));
     // the yard: tried on each side of the house in turn, back sides first
     if (!civic && (small || sd % 3 === 0)) {
@@ -1624,7 +1628,7 @@ function addYards(world, rng, waters) {
       }
     }
     // a couple of props against the walls
-    const kinds = civic ? ["crates", "cartload", "barrels", "bench", "sacks", "goods", "pots"] : o.id === "tavern" ? ["barrels", "bench", "goods", "crates", "cart", "sacks", "trough", "pots"] : small ? ["woodpile", "barrels", "laundry", "haystack", "pots", "sacks", "logpile", "debris", "crates", "handcart", "baskets", "trough", "fence", "bench"] : ["barrels", "woodpile", "goods", "crates", "laundry", "cartload", "pots", "sacks", "handcart", "bench", "haystack", "debris", "trough", "baskets"];
+    const kinds = civic ? ["crates", "cartload", "barrels", "bench", "sacks", "goods", "pots"] : o.id === "tavern" ? ["barrels", "bench", "goods", "crates", "cart", "sacks", "trough", "pots"] : small ? ["woodpile", "hens", "barrels", "laundry", "haystack", "pots", "sacks", "logpile", "debris", "crates", "hens", "handcart", "baskets", "trough", "fence", "bench"] : ["barrels", "woodpile", "goods", "crates", "laundry", "cartload", "pots", "sacks", "handcart", "bench", "haystack", "debris", "trough", "baskets"];
     propsAround(h, kinds, civic ? 5 : o.id === "tavern" ? 8 : 6 + (sd % 3), sd);
   }
   // the open ground between the houses and out to the fields: lone trees, bushes and the odd haystack, so the grass is never empty
@@ -1718,8 +1722,8 @@ function addYards(world, rng, waters) {
       for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + 0.4; put("bench", V(c.x + Math.cos(a) * 15, c.y + Math.sin(a) * 9), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
     } else {
       put(centre, c, 0);
-      if (centre === "well") put("trough", V(c.x + 12, c.y + 5), 1, "v");
-      if (centre !== "maypole") for (let k = 0; k < 2; k++) { const a = (k ? 0.9 : 3.9) + (sd % 5) * 0.1; put("bench", V(c.x + Math.cos(a) * 19, c.y + Math.sin(a) * 11), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
+      if (centre === "well") put("trough", V(c.x + 17, c.y + 7), 1, "v");
+      if (centre !== "maypole") for (let k = 0; k < 2; k++) { const a = (k ? 0.9 : 3.9) + (sd % 5) * 0.1; put("bench", V(c.x + Math.cos(a) * 27, c.y + Math.sin(a) * 15), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
     }
     if ((sd >>> 9) % 3 === 0) put("stocks", V(c.x + rx * 0.4 * ((sd & 2) ? 1 : -1), c.y - ry * 0.45), 0, "");
     const goods = (p, a, k) => {   // the stall's own clutter: baskets of goods, crates and sacks round its legs
@@ -1729,19 +1733,29 @@ function addYards(world, rng, waters) {
         put(kind, V(p.x + Math.cos(aa) * d * (j === 1 ? 1 : 0.9), p.y + Math.sin(aa) * d * 0.55 + (j - 1) * 4), (sd + k + j) % 4);
       }
     };
-    const stall = (p, a, k, rot) => { put("stall", p, (sd + k) % 4, rot); goods(p, a, k); };
+    const folkAt = (p, n, k, face) => {   // a little knot of people: buying at a stall, talking by the well
+      for (let j = 0; j < n; j++) {
+        const hj = hashInt(sd * 13 + k * 7 + j), ang = j / n * Math.PI * 2 + k, d = n > 1 ? 5 + (hj % 3) : 0;
+        world.objects.push({ type: "folk", x: p.x + Math.cos(ang) * d * 1.3, y: p.y + Math.sin(ang) * d * 0.6, row: hj % 18, pose: (hj >>> 5) % 9 === 0 ? 2 : 0, seed: hj % 97, flip: face == null ? Math.cos(ang) > 0 : face });
+      }
+    };
+    const stall = (p, a, k, rot) => {
+      put("stall", p, (sd + k) % 4, rot); goods(p, a, k);
+      if (hashInt(sd + k * 23) % 3) folkAt(V(p.x - Math.cos(a) * 16, p.y - Math.sin(a) * 9 + 3), 1 + hashInt(sd + k * 29) % 3, k, Math.cos(a) < 0);   // customers on the open side
+    };
     const n = Math.max(3, Math.min(9, Math.round(rx / 24)));
     if (lay === 0 || lay === 3) for (let k = 0; k < n; k++) {   // a ring (on a green, out on the earth round the grass)
       if (hashInt(sd + k) % 5 === 0) continue;
-      const rr = lay === 3 ? 0.74 : 0.55, a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2;
+      const rr = (lay === 3 ? 0.74 : 0.55) + ((hashInt(sd + k * 41) % 9) - 4) / 60, a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2;
       stall(V(c.x + Math.cos(a) * rx * rr, c.y + Math.sin(a) * ry * rr), a, k, Math.abs(Math.cos(a)) > 0.7 ? "v" : "");
     } else if (lay === 1) {   // two facing rows across the square, a lane between them
       const m = Math.max(2, Math.round(rx / 30));
       for (const row of [-1, 1]) for (let k = 0; k < m; k++) {
         if (hashInt(sd + k * 5 + row) % 6 === 0) continue;
-        const t = m === 1 ? 0 : k / (m - 1) - 0.5, p = V(c.x + t * rx * 1.15 + row * 6, c.y + row * ry * 0.42);
+        const hj = hashInt(sd + k * 31 + row * 5), t = m === 1 ? 0 : k / (m - 1) - 0.5;
+        const p = V(c.x + t * rx * 1.15 + row * 6 + ((hj % 9) - 4) * 1.6, c.y + row * ry * (0.42 - 0.16 * t * t * 4) + (((hj >>> 4) % 7) - 3) * 1.4);   // the rows bow round the middle and no two stalls line up
         if (Math.hypot(p.x - c.x, (p.y - c.y) * 1.6) < 26) continue;
-        stall(p, row < 0 ? -Math.PI / 2 : Math.PI / 2, k + (row + 1) * 7, "");
+        stall(p, row < 0 ? -Math.PI / 2 : Math.PI / 2, k + (row + 1) * 7, (hj >>> 8) % 4 === 0 ? "v" : "");
       }
     } else {   // the stalls crowded along the back of the square; carts and goods waiting along the front
       for (let k = 0; k < n; k++) {
@@ -1751,6 +1765,12 @@ function addYards(world, rng, waters) {
       }
       for (let k = 0; k < 4; k++) { const a = Math.PI * (0.2 + 0.6 * k / 3), kind = ["cartload", "goods", "cart", "barrels"][(sd + k) % 4]; put(kind, V(c.x + Math.cos(a) * rx * 0.5, c.y + Math.sin(a) * ry * 0.5), (sd + k) % 4, TURN.has(kind) ? "v" : ""); }
     }
+    folkAt(V(c.x + 26, c.y + 13), 2 + sd % 2, 50); folkAt(V(c.x - 28, c.y - 8), 2, 51);   // gossip by the centrepiece
+    for (let k = 0; k < 2 + (sd >>> 12) % 3; k++) {   // people crossing the square, alone or in pairs
+      const a = (sd >>> (k * 3)) % 628 / 100, rr = 0.3 + ((sd >>> (k + 4)) % 30) / 100;
+      folkAt(V(c.x + Math.cos(a) * rx * rr, c.y + Math.sin(a) * ry * rr), 1 + k % 2, 60 + k);
+    }
+    for (let k = 0; k < 1 + (sd >>> 15) % 2; k++) { const a = (sd >>> (k * 5 + 2)) % 628 / 100; put("hens", V(c.x + Math.cos(a) * rx * 0.88, c.y + Math.sin(a) * ry * 0.88), k); }
     for (let k = 0; k < Math.round(rx / 10); k++) {   // carts, benches and stacked goods round the rim of the square
       const h1 = hashInt(sd * 3 + k * 17); if (h1 % 3 === 0) continue;
       const a = (k + (h1 % 100) / 140) / Math.round(rx / 10) * Math.PI * 2, kind = ["cartload", "bench", "goods", "barrels", "handcart", "crates", "bench"][(h1 >>> 4) % 7];
@@ -1779,7 +1799,7 @@ function addYards(world, rng, waters) {
     }
   }
   // the ground where people work is worn bare: a scuffed patch of earth under the woodpile, the cart, the stacked goods
-  const WORN = { woodpile: 1.1, logpile: 1.2, cart: 1.2, cartload: 1.2, handcart: 1, goods: 1, barrels: 0.9, crates: 0.9, sacks: 0.8, debris: 1, trough: 1, laundry: 0.8, stocks: 0.8, haystack: 0.9, bench: 0.7, baskets: 0.8, pots: 0.7, stump: 0.6, well: 1.3 };
+  const WORN = { woodpile: 1.1, logpile: 1.2, cart: 1.2, cartload: 1.2, handcart: 1, goods: 1, barrels: 0.9, crates: 0.9, sacks: 0.8, debris: 1, trough: 1, laundry: 0.8, stocks: 0.8, hens: 0.9, haystack: 0.9, bench: 0.7, baskets: 0.8, pots: 0.7, stump: 0.6, well: 1.3 };
   for (const o of world.objects) {
     if (o.type !== "prop" || o.yard || !WORN[o.kind] || o.px == null) continue;
     const sd = hashInt(Math.round(o.px) * 3 + Math.round(o.py) * 5), k = WORN[o.kind] * (0.8 + (sd % 5) / 10);
@@ -3329,6 +3349,11 @@ function draw(dt, dpr, vs) {
         if (t.flip) { ctx.save(); ctx.translate(x, y + bob); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
         else ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, x - 17, y + bob - 32, 34, 34);
       }
+    } else if (o.type === "folk" && sheet.complete) {   // market-goers standing about: they turn now and then to talk to someone else
+      const x = Math.round(o.x), y = Math.round(o.y), fl = o.flip !== (Math.floor(tnow / (5 + o.seed % 7) + o.seed) % 4 === 0);
+      figShadow(ctx, x, y, day);
+      if (fl) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, o.pose * 34, o.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
+      else ctx.drawImage(sheet, o.pose * 34, o.row * 34, 34, 34, x - 17, y - 32, 34, 34);
     } else if (o.type === "villager" && sheet.complete) {
       const v = o.vg, x = Math.round(v.x), y = Math.round(v.y + v.bob - bridgeLift(v.x, v.y));
       figShadow(ctx, x, Math.round(v.y - bridgeLift(v.x, v.y)), day);
