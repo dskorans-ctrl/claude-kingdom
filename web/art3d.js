@@ -29,7 +29,7 @@ const A3 = (() => {
   const C = {
     plaster: [214, 203, 176], white: [224, 218, 200], ochre: [204, 180, 136], timber: [74, 56, 40], dtimber: [54, 42, 32],
     stone: [142, 134, 120], dstone: [112, 106, 96], sand: [168, 150, 118], planks: [126, 96, 66], logs: [112, 84, 56],
-    thatch: [172, 146, 98], moss: [124, 126, 82], tile: [150, 84, 62], dtile: [122, 68, 52], slate: [104, 108, 116],
+    thatch: [172, 146, 98], moss: [124, 126, 82], tile: [148, 70, 54], dtile: [118, 58, 46], slate: [108, 104, 100],
     shingle: [112, 98, 82], glass: [38, 42, 50], frame: [62, 46, 32], door: [96, 66, 40], snow: [236, 240, 246],
   };
 
@@ -38,7 +38,8 @@ const A3 = (() => {
   // 1 per unit for the ground), so sampling is a plain lookup. Without them the procedural materials below are used.
   const TEX = { ready: false, t: {}, img: {} };
   const TEX_SPEC = { grass: 256, dirt: 256, cobble: 110, wheat: 96, vegetables: 64, sunflowers: 72,
-    roof_tile: 168, slate: 150, thatch: 120, plaster: 180, stone: 144, planks: 120 };
+    roof_tile: 168, slate: 150, thatch: 120, plaster: 180, stone: 144, planks: 120,
+    roof_tile_old: 168, plaster_old: 180, thatch_old: 120, brick: 132, siding: 150 };
   const TREE_IMG = { broad: ["kv-tree-broadleaf-1-4", "kv-tree-broadleaf-2-4", "kv-tree-broadleaf-3-4", "kv-tree-broadleaf-4-4"], birch: ["kv-tree-birch-1-2", "kv-tree-birch-2-2"],
     spruce: ["kv-tree-spruce-1-3", "kv-tree-spruce-2-3", "kv-tree-spruce-3-3"], bush: ["kv-bush-1-3", "kv-bush-2-3", "kv-bush-3-3"] };
   const loadImg = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
@@ -66,11 +67,14 @@ const A3 = (() => {
 
   // ---------------------------------------------------------------- materials: albedo at a point on a face
   // s runs along the face from its left end on screen, t is height (walls) or distance up the slope (roofs)
+  // each building is new, middling or old: old ones take the weathered textures, and every roof has its own tint
+  const aged = (seed, k) => hash(seed, 77) < 0.5 && hasTex(k + "_old") ? k + "_old" : k;
+  const tintOf = (seed, base, to = [128, 104, 84], lo = 0) => { const a = hash(seed, 91), b = hash(seed, 93); return mul(mix(base, to, lo + b * 0.35), 0.84 + 0.26 * a); };
   function matColor(m, s, t, f, seed) {
     const k = m.k;
     if (m.plinth && f.wall && t - f.zb < m.plinth) return stone(s, t, seed, m.pc || C.stone);
     if (k === "plaster" || k === "timber") {
-      let c = hasTex("plaster") ? texTint("plaster", s * 3 + seed * 37, -t * 3, m.c || C.plaster) : mul(m.c || C.plaster, 0.9 + 0.1 * vn(s / 6, t / 6) + 0.06 * vn(s / 1.7, t / 1.7));
+      let c = hasTex("plaster") ? texTint(aged(seed, "plaster"), s * 3 + seed * 37, -t * 3, mul(m.c || C.plaster, 0.92 + 0.12 * hash(seed, 95))) : mul(m.c || C.plaster, 0.9 + 0.1 * vn(s / 6, t / 6) + 0.06 * vn(s / 1.7, t / 1.7));
       const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
       if (fz < 10) c = mix(c, [86, 74, 56], 0.5 * Math.pow(1 - fz / 10, 1.4) * (0.6 + 0.4 * vn(s / 2, t)));   // splash and grime at the foot
       const rs = vn(s / 1.6, t / 22);                                                       // rain streaks down from the eaves
@@ -93,6 +97,15 @@ const A3 = (() => {
       }
       return c;
     }
+    if ((k === "brick" || k === "siding") && hasTex(k)) {   // red brick or painted board walls, grimy at the foot
+      let c = texAt(k, s * 3 + seed * 17, -t * 3);
+      if (m.c) c = mix(c, m.c, 0.35);
+      const fz = t - f.zb;
+      if (fz < 8) c = mix(c, [86, 74, 56], 0.45 * Math.pow(1 - fz / 8, 1.4) * (0.6 + 0.4 * vn(s / 2, t)));
+      return c;
+    }
+    if (k === "brick") return stone(s, t, seed, [150, 82, 64]);
+    if (k === "siding") return mul([118, 132, 140], 0.9 + 0.1 * vn(s, t / 6));
     if (k === "stone") return stone(s, t, seed, m.c || C.stone);
     if (k === "planks" && hasTex("planks")) return texTint("planks", s * 3 + seed * 13, -t * 3, m.c || C.planks);
     if (k === "planks") {
@@ -105,9 +118,9 @@ const A3 = (() => {
     }
     if (k === "thatch") {
       const base = m.c || C.thatch, st = vn(s * 1.6, t / 5) * 0.55 + vn(s * 5, t / 2) * 0.25, layer = (t % 5.5) < 0.8 ? 0.78 : 1;
-      let c = hasTex("thatch") ? mul(texTint("thatch", s * 3 + seed * 7, -t * 3, base), 0.9 + 0.1 * layer) : mul(base, (0.74 + 0.42 * st) * layer);
+      let c = hasTex("thatch") ? mul(texTint(aged(seed, "thatch"), s * 3 + seed * 7, -t * 3, tintOf(seed, base)), 0.9 + 0.1 * layer) : mul(base, (0.74 + 0.42 * st) * layer);
       c = mix(c, [118, 104, 80], Math.max(0, vn(s / 10, t / 8) - 0.45) * 0.9);                  // grey weathered patches
-      if (m.moss) c = mix(c, [96, 108, 64], Math.max(0, vn(s / 9, t / 9) - 0.45) * 1.4);
+      if (m.moss) c = mix(c, [96, 108, 64], Math.min(0.55, Math.max(0, vn(s / 9, t / 9) - 0.55) * 1.6));
       if (t < 2.4) c = mul(c, 0.7);                                                         // the cut edge at the eave
       return c;
     }
@@ -118,13 +131,14 @@ const A3 = (() => {
       // three tones of tile, a few odd ones (replaced, burnt, faded), and broad weathering across the roof
       const tk = k === "slate" ? "slate" : k === "tile" ? "roof_tile" : null;
       let c;
-      if (tk && hasTex(tk)) c = mul(texTint(tk, s * 3 + seed * 41, -t * 3, base), 0.9 + 0.2 * vn(s / 14, t / 10));
+      if (tk && hasTex(tk)) c = mul(texTint(tk === "roof_tile" ? aged(seed, tk) : tk, s * 3 + seed * 41, -t * 3, k === "tile" ? tintOf(seed, base, [116, 50, 40], 0.3) : tintOf(seed, base)), 0.88 + 0.24 * vn(s / 14, t / 10));
       else {
         c = hv < 0.12 ? mul(base, 0.68) : hv > 0.9 ? mix(base, [176, 150, 120], 0.35) : mul(base, 0.84 + 0.3 * hash(ti * 3 + r * 5, seed + 1));
         c = mul(c, 0.86 + 0.22 * vn(s / 14, t / 10));
         c = mul(c, e < 0.2 ? 0.58 : 0.84 + 0.26 * e);                                          // each course overlaps the one below
         if (ex < 0.5) c = mul(c, 0.72);
       }
+      if (k === "tile" && hash(seed, 77) < 0.5) { const bh = vn(s / 3.2 + seed, t / 2.6) * 0.75 + vn(s, t) * 0.25; if (bh > 0.78 && t > 3) c = bh > 0.81 ? mul([60, 44, 34], 0.8 + 0.4 * hash(Math.floor(s / 1.3), Math.floor(t / 1.3))) : mul(c, 0.6); }
       const tt = f.t1 != null ? f.t1 - t : 99;
       if (tt < 1.6) c = mul(mix(base, [120, 110, 100], 0.3), 0.92);                           // ridge cap
       const streak = vn(s / 2.2, t / 26);                                                   // rain streaks and soot down the slope
@@ -150,6 +164,10 @@ const A3 = (() => {
   function decal(f, s, t) {
     for (const d of f.dec || []) {
       const x = s - d.s, y = t - d.t;
+      if (d.sh && y >= 0 && y <= d.h && ((x < 0 && x > -d.w * 0.48) || (x > d.w && x < d.w * 1.48))) {   // painted shutters folded back beside the window
+        const ex = x < 0 ? -x : x - d.w, c = mul(d.sh, 0.86 + 0.22 * vn(s * 3, t / 2));
+        return ex < 0.35 || y < 0.35 || y > d.h - 0.35 || Math.abs(y - d.h / 2) < 0.3 ? mul(c, 0.7) : c;
+      }
       if (x < 0 || x > d.w || y < 0 || y > d.h + (d.arch ? d.w / 2 : 0)) continue;
       let inside = y <= d.h;
       if (d.arch && !inside) { const cx = d.w / 2, dy = y - d.h; inside = (x - cx) ** 2 + dy * dy <= cx * cx; }
@@ -176,7 +194,7 @@ const A3 = (() => {
         return e2 < 0.45 ? mul(c, 0.68) : c;
       }
       if (d.k === "win") {
-        const fr = f.mat && (f.mat.k === "plaster" || f.mat.k === "stone") ? [204, 196, 176] : C.frame;
+        const fr = f.mat && (f.mat.k === "plaster" || f.mat.k === "stone" || f.mat.k === "brick" || f.mat.k === "siding") ? [214, 208, 192] : C.frame;
         if (edge) return fr;
         if (Math.abs(x - d.w / 2) < 0.4 || Math.abs(y - d.h * 0.55) < 0.4) return fr;
         if (y > d.h - 1.6) return mul(C.glass, 0.6);                                           // the recess under the head
@@ -308,7 +326,7 @@ const A3 = (() => {
         }
         // warm sunlight, cool sky in the shade, darker at the foot of walls and under the eaves
         let lk = f.roof ? 0.28 + 1.0 * ndl + 0.08 * sky : 0.32 + 0.86 * ndl + 0.1 * sky;
-        if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) lk *= 1 - 0.22 * Math.max(0, 1 - (f.top - P[2]) / 4.5); }
+        if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) { const ed = f.top - P[2]; lk *= ed < 1.6 ? 0.52 : 1 - 0.26 * Math.max(0, 1 - (ed - 1.6) / 4); } }   // the roof's overhang casts a hard band, then a soft fade
         if (drift) lk = Math.max(lk, 0.72 + 0.3 * ndl);
         if (snowy) lk = Math.max(lk, 0.62 + 0.45 * ndl);                                          // snow keeps the sky light on the shaded slope
         const warm = ndl * 0.62 / lk;
@@ -344,11 +362,21 @@ const A3 = (() => {
 
   // ---------------------------------------------------------------- the buildings
   // Each is centred on its footprint; its anchor is the front corner of the footprint on screen (the street side).
-  const win = (s, t, w = 4.2, h = 6) => ({ k: "win", s, t, w, h });
+  const win = (s, t, w = 4.2, h = 6, sh) => ({ k: "win", s, t, w, h, sh });
+  const SHUT = [[70, 96, 70], [64, 86, 112], [112, 70, 52], [96, 84, 64]];
   const door = (s, t, w = 5.5, h = 10, c) => ({ k: "door", s, t, w, h, c });
   const awin = (s, t, w = 4, h = 8) => ({ k: "win", s, t, w, h, arch: true });
   const adoor = (s, t, w = 7, h = 11) => ({ k: "door", s, t, w, h, arch: true });
 
+  // a lean-to shed against a gable end at u = ue: plank walls, a single slope of shingle or tile running down and away
+  function leanTo(m, ue, V, q) {
+    const d = 8 + q * 4, w = V * (0.5 + q * 0.3), v0 = -V / 2 + 2, v1 = v0 + w, hi = 11, lo = 7;
+    m.box(ue, ue + d, v0, v1, 0, lo, { k: "planks", c: [112, 86, 60] }, { top: null, dec: { u: [door(2, 0, 4.5, 6.5, [92, 70, 48])] } });
+    m.face([[ue, v0, lo], [ue + d, v0, lo], [ue, v0, hi]], { k: "planks", c: [112, 86, 60] }, [ue + d / 2, v0 + 5, lo]);
+    m.face([[ue, v1, hi], [ue + d, v1, lo], [ue, v1, lo]], { k: "planks", c: [112, 86, 60] }, [ue + d / 2, v1 - 5, lo]);
+    const roof = q < 0.5 ? { k: "shingle", c: [104, 84, 66] } : { k: "tile", c: [132, 78, 58] };
+    m.face([[ue - 0.5, v0 - 1, hi + 0.6], [ue + d + 1.2, v0 - 1, lo - 0.4], [ue + d + 1.2, v1 + 1, lo - 0.4], [ue - 0.5, v1 + 1, hi + 0.6]], roof, [ue + d / 2, (v0 + v1) / 2, 0]);
+  }
   function house(id, variant) {
     const r = (k) => hash(variant * 13 + k, id.length * 7), m = new Model(variant * 977 + id.length);
     const P = (lo, hi, k) => lo + (hi - lo) * r(k);
@@ -359,13 +387,20 @@ const A3 = (() => {
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 11, "u", { k: "thatch", c: mix(C.thatch, [150, 130, 90], r(2)) }, 3, { k: "planks" });
     } else if (id.startsWith("cottage")) {
       U = 42; V = 28; const H = 18;
-      const walls = id === "cottage_red" ? { k: "stone" } : id === "cottage_moss" ? { k: "planks", plinth: 3 } : { k: "plaster", c: mix(C.plaster, C.white, r(3)), plinth: 3.5 };
-      const roof = id === "cottage_red" ? { k: "tile", c: mix(C.tile, [160, 100, 70], r(4) * 0.5) } : id === "cottage_moss" ? { k: "thatch", c: C.moss, moss: true } : { k: "thatch" };
-      const ds = P(4, U - 12, 5);
-      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(ds, 0), win(ds > U / 2 ? 5 : U - 10, 7), win(ds > U / 2 ? ds - 9 : ds + 9, 7)], u: [win(V / 2 - 2, 7)] } });
+      const wv = r(10);   // the same plan in brick, painted boards or render, so a street is never all one wall
+      const walls = id === "cottage_red" ? (wv < 0.45 ? { k: "brick", plinth: 2.5, pc: C.dstone } : { k: "stone" }) : id === "cottage_moss" ? (wv < 0.5 ? { k: "siding", c: [[118, 134, 150], [150, 140, 112], [126, 140, 118]][Math.floor(r(11) * 3)], plinth: 3 } : { k: "planks", plinth: 3 }) : wv < 0.3 ? { k: "siding", c: [[118, 134, 150], [168, 156, 120]][Math.floor(r(11) * 2)], plinth: 3.5 } : wv < 0.5 ? { k: "brick", plinth: 3.5, pc: C.dstone } : { k: "plaster", c: mix(C.plaster, C.white, r(3)), plinth: 3.5 };
+      const roof = id === "cottage_red" ? { k: "tile", c: mix(C.tile, [160, 100, 70], r(4) * 0.5) } : id === "cottage_moss" ? { k: "thatch", c: mix(C.thatch, C.moss, 0.35), moss: true } : { k: "thatch" };
+      const ds = P(4, U - 12, 5), sh = r(16) < 0.7 ? SHUT[Math.floor(r(17) * SHUT.length)] : null;
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(ds, 0), win(ds > U / 2 ? 5 : U - 10, 7, 4.2, 6, sh), win(ds > U / 2 ? ds - 9 : ds + 9, 7, 4.2, 6, sh)], u: [win(V / 2 - 2, 7, 4.2, 6, sh)] } });
       const rise = roof.k === "thatch" ? 19 : 15;
-      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c });
       m.chimney(P(-U / 2 + 6, U / 2 - 6, 6), 0, H + rise + 4);
+      if (r(8) < 0.55) leanTo(m, U / 2, V, r(9));
+      if (r(12) < 0.5) {
+        const ww = 13 + r(13) * 5, wu1 = r(14) < 0.5 ? U / 2 - 3 : -U / 2 + 3 + ww, wu0 = wu1 - ww, wd = 12 + r(15) * 5, wh = H - 3;
+        m.box(wu0, wu1, -V / 2 - wd, -V / 2 + 2, 0, wh, walls, { top: null, dec: { u: [win(wd / 2 - 2, 6)] } });
+        m.gable(wu0, wu1, -V / 2 - wd, -V / 2 + 2, wh, ww * (roof.k === "thatch" ? 0.62 : 0.5), "v", roof, roof.k === "thatch" ? 3 : 2, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c });
+      }
     } else if (id.startsWith("townhouse")) {
       U = 32; V = 30; const H = 36, fl = 17, dark = id === "townhouse_dark";
       const walls = { k: "timber", c: dark ? C.ochre : C.white, tc: dark ? C.dtimber : C.timber, floors: [fl], post: 10, brace: r(1) > 0.4, plinth: 4, pc: C.dstone };
@@ -381,6 +416,7 @@ const A3 = (() => {
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(26, 0), win(6, 7), win(15, 7), win(38, 7), win(48, 7)], u: [win(V / 2 - 2, 7)] } });
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 16, "u", { k: "tile", c: mix(C.tile, C.dtile, r(2)) }, 3, { k: "plaster" });
       m.chimney(-U / 2 + 12, 0, H + 20); m.chimney(U / 2 - 14, 0, H + 20);
+      if (r(8) < 0.6) leanTo(m, U / 2, V, r(9));
     } else if (id === "tavern") {
       U = 54; V = 38; const H = 34, fl = 14;
       const walls = { k: "timber", c: C.ochre, floors: [fl], post: 11, brace: true, plinth: fl, pc: C.stone };
@@ -422,8 +458,9 @@ const A3 = (() => {
       m.pyramid(U / 2 - 12, U / 2 - 5, -3.5, 3.5, H + 22, 10, { k: "shingle" }, 1.5);
     } else {
       const big = stage >= 4;
-      U = big ? 80 : stage === 3 ? 62 : 58; V = big ? 32 : 28; const H = big ? 34 : 28, st = { k: "stone", c: big ? [154, 146, 130] : C.stone };
-      const roof = stage === 2 ? { k: "tile", c: C.dtile } : { k: "slate" };
+      U = big ? 80 : stage === 3 ? 62 : 58; V = big ? 32 : 28; const H = big ? 34 : 28, white = variant % 2 === 0;   // half the churches are whitewashed under red tile, the rest bare stone under slate
+      const st = white ? { k: "plaster", c: [228, 222, 206], plinth: 4, pc: C.stone } : { k: "stone", c: big ? [154, 146, 130] : C.stone };
+      const roof = stage === 2 || white ? { k: "tile", c: C.dtile } : { k: "slate" };
       const n = Math.floor((U - 16) / 11);
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, st, { top: null, dec: { v: Array.from({ length: n }, (_, i) => awin(8 + i * 11, 8, 4, big ? 12 : 9)), u: stage === 2 ? [adoor(V / 2 - 4, 0, 8, 12), awin(V / 2 - 2, 18, 4, 6)] : [] } });
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, big ? 22 : 18, "u", roof, 3, st);
@@ -436,7 +473,7 @@ const A3 = (() => {
         const tw = big ? 22 : 18, th = big ? 84 : 64, tu0 = U / 2, tu1 = U / 2 + tw;
         m.box(tu0, tu1, -tw / 2, tw / 2, 0, th, st, { top: null, dec: {
           u: [adoor(tw / 2 - 4, 0, 8, 13), awin(tw / 2 - 2, th - 16, 4, 9)], v: [awin(tw / 2 - 2, 26, 3.5, 7), awin(tw / 2 - 2, th - 16, 4, 9)] } });
-        if (big) m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 58, { k: "slate" }, 1.5);
+        if (big) m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 58, white ? { k: "shingle", c: [92, 74, 60] } : { k: "slate" }, 1.5);
         else m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 22, roof, 2);
         U = U + tw * 2;   // keep the anchor under the whole church
       }
@@ -669,8 +706,8 @@ const A3 = (() => {
     { k: "timber", c: C.ochre, tc: C.dtimber },
     { k: "plaster", c: [196, 176, 146] },
     { k: "stone", c: [150, 140, 122] },
-    { k: "plaster", c: [186, 190, 168] },
-    { k: "stone", c: [150, 100, 80] },
+    { k: "plaster", c: [172, 184, 194] },
+    { k: "brick" },
     { k: "timber", c: [210, 196, 170], tc: [92, 60, 44] },
   ];
   const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [156, 96, 72] }];
@@ -692,7 +729,14 @@ const A3 = (() => {
     m.box(-w / 2, w / 2, -d / 2, d / 2, 0, h, walls, { top: null, dec: { v: front, u: side } });
     const roof = ROW_ROOFS[(sp.seed >> 2) % ROW_ROOFS.length];
     if (sp.roof === "v") m.gable(-w / 2, w / 2, -d / 2, d / 2, h, w * 0.72, "v", roof, 1.2, walls, [win(w / 2 - 1.6, h + 2.5, 3.2, 4)]);
-    else m.gable(-w / 2, w / 2, -d / 2, d / 2, h, d * 0.42, "u", roof, 1.2, walls);
+    else {
+      m.gable(-w / 2, w / 2, -d / 2, d / 2, h, d * 0.42, "u", roof, 1.2, walls);
+      if (w >= 11 && sp.seed % 5 < 3) {   // a dormer on the street slope
+        const dw = Math.min(6.5, w * 0.42), du = ((sp.seed % 3) - 1) * (w / 2 - dw / 2 - 1.5) * 0.6, k = (d * 0.42) / (d / 2), v1 = d / 2 - 3.2, z0 = h + (d / 2 - v1) * k, z1 = z0 + 5.4;
+        m.box(du - dw / 2, du + dw / 2, 0, v1, h, z1, walls, { top: null, dec: { v: [win(dw / 2 - 1.7, z0 + 0.6, 3.4, 3.8)] } });
+        m.gable(du - dw / 2, du + dw / 2, 0, v1, z1, dw * 0.45, "v", roof, 0.8, walls);
+      }
+    }
     if (sp.chim) m.chimney(sp.roof === "v" ? -w / 2 + 3 : 0, sp.roof === "v" ? 0 : -d / 4, h + (sp.roof === "v" ? w * 0.72 : d * 0.42) * 0.7 + 4, 6, 3.5);
     m.anchor = [0, (w + d) / 4]; m.U = w; m.V = d;
     return m;
