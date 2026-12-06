@@ -2979,82 +2979,137 @@ function clampCam() {
 }
 function screenToWorld(sx, sy) { const vs = viewSize(); return V((sx - vs.x / 2) / cam.zoom + cam.x, (sy - vs.y / 2) / cam.zoom + cam.y); }
 
-function worldSignature() {
+function worldSignature(m = mode, k = villageKey) {
   const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (SIM ? season() : "");
-  if (mode === "overview") return settlementList().map((v) => `${v.key}:${overviewCount(v)}:${v.name}:${lm(v)}`).join(";");
-  const v = findVillage(villageKey); if (!v) return "";
+  if (m === "overview") return settlementList().map((v) => `${v.key}:${overviewCount(v)}:${v.name}:${lm(v)}`).join(";");
+  const v = findVillage(k); if (!v) return "";
   const plan = planBuildings(v);   // the centre's terraces grow with the tokens (and with them, in the end, the outer wall)
   return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(townOpts(v, plan).density * 40);
 }
-// ---- loading: a new scene is built completely (world, ground, every sprite) behind a progress bar,
-// and only then shown. Live updates rebuild the same way in the background and swap in when ready.
+// ---- loading: a scene (world, ground, every sprite) is built in slices, giving the page back between them, and kept.
+// Only the very first scene is built behind the progress bar; after that the map and the towns are built in the
+// background (a town as soon as you zoom towards it) and swapped in with a cross-fade, so zooming never stops to load.
 const loaderEl = document.getElementById("loader"), loaderBar = document.getElementById("lbar"), loaderText = document.getElementById("ltext");
-let buildToken = 0, building = false;
+let buildToken = 0, building = false, navToken = 0;
 const pause = () => new Promise((r) => setTimeout(r, 0));
 function loader(show, p, text) {
   loaderEl.style.display = show ? "flex" : "none";
   if (show) { loaderBar.style.width = `${Math.round(p * 100)}%`; if (text) loaderText.textContent = text; }
 }
-async function rebuild(opts = {}) {
-  const token = ++buildToken; building = true;
-  const keepCam = world !== null && sig !== "" && ((mode === "overview" && world.kind === "overview") || (mode === "village" && world.key === villageKey));
-  const shown = !keepCam || !!opts.overlay;   // a new scene: cover the screen until it is ready
-  const ss = season(), title = mode === "overview" ? "the kingdom" : (findVillage(villageKey) || {}).name || "the village";
-  if (shown) { loader(true, 0.03, `Surveying ${title}`); await pause(); await pause(); }
-  if (token !== buildToken) return;
-  sig = worldSignature();
-  const mark = (k) => { (window.loadTimes = window.loadTimes || {})[k] = Math.round(performance.now()); };   // for checking load speed
+const sceneKey = (m, k) => (m === "overview" ? "__overview__" : k);
+const sceneCache = new Map(), inflight = new Map();   // built scenes, most recent last; scenes being built
+// build one scene in slices; progress(p, text) if someone is watching
+async function buildScene(m, k, progress) {
+  const ss = season(), sg = worldSignature(m, k);
+  const mark = (x) => { (window.loadTimes = window.loadTimes || {})[x] = Math.round(performance.now()); };   // for checking load speed
   mark("start");
   let W;
-  if (mode === "overview") W = buildOverview(settlementList());
-  else { const v = findVillage(villageKey); if (!v) { building = false; showOverview(); return; } W = buildVillage(v); }
+  if (m === "overview") W = buildOverview(settlementList());
+  else { const v = findVillage(k); if (!v) return null; W = buildVillage(v); }
   W.objects.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
+  W.sig = sg; W.mode = m; W.vkey = k;
   mark("layout");
-  if (token !== buildToken) return;
-  if (shown) { loader(true, 0.22, "Painting the ground"); await pause(); }
+  if (progress) { progress(0.22, "Painting the ground"); await pause(); } else await pause();
   // the ground: from the store if it was painted before; else a quick coarse coat now, and the real one in the background
-  let fullGround = null;
-  if (!(await W.ground.restore(ss))) { fullGround = W.ground; W.ground = fullGround.lowCopy(3); W.ground.render(ss); }
+  if (!(await W.ground.restore(ss))) { W.fullGround = W.ground; W.ground = W.fullGround.lowCopy(3); W.ground.render(ss); }
   for (const t of W.terrain || []) t.render(ss);
   mark("ground");
-  if (token !== buildToken) return;
   const jobs = W.objects.filter((o) => o.type !== "villager" && o.type !== "lamp" && o.type !== "campfire");
-  A3.detail(mode === "overview" ? "lo" : "hi");   // the wide map only needs quick sprites; sharp ones are made as you zoom in
-  let t0 = performance.now();
+  const det = m === "overview" ? "lo" : "hi";   // the wide map only needs quick sprites; sharp ones are made as you zoom in
+  let t0 = performance.now(), was = A3.detail(det);
   for (let i = 0; i < jobs.length; i++) {
     A3.frameStart(1e9); spriteFor(jobs[i], ss);
-    if (performance.now() - t0 > 40) {
-      if (shown) loader(true, 0.4 + 0.6 * i / jobs.length, i < jobs.length * 0.5 ? "Raising the houses" : "Planting the woods");
-      await pause(); t0 = performance.now();
-      if (token !== buildToken) return;
+    if (performance.now() - t0 > (progress ? 40 : 10)) {   // in the background, short slices so the scene on show stays smooth
+      A3.detail(was);
+      if (progress) progress(0.4 + 0.6 * i / jobs.length, i < jobs.length * 0.5 ? "Raising the houses" : "Planting the woods");
+      await pause(); t0 = performance.now(); was = A3.detail(det);
     }
   }
+  A3.detail(was);
   mark("sprites");
+  return W;
+}
+// a scene, from the cache if it is still current, else built (once, however many ask for it)
+function sceneFor(m, k, progress) {
+  const key = sceneKey(m, k), W = sceneCache.get(key);
+  if (W && W.sig === worldSignature(m, k) && W.season === season()) { sceneCache.delete(key); sceneCache.set(key, W); return Promise.resolve(W); }
+  if (inflight.has(key)) return inflight.get(key);
+  const pr = buildScene(m, k, progress).then((W2) => {
+    inflight.delete(key);
+    if (W2) { W2.season = season(); sceneCache.set(key, W2); for (const old of [...sceneCache.keys()]) { if (sceneCache.size <= 4) break; if (sceneCache.get(old) !== world) sceneCache.delete(old); } }
+    return W2;
+  });
+  inflight.set(key, pr);
+  return pr;
+}
+// what is on screen now, kept for a moment to fade out over the new scene
+let fade = null;
+function snapshot() {
+  if (!cv.width) return;
+  const c = document.createElement("canvas"); c.width = cv.width; c.height = cv.height; c.getContext("2d").drawImage(cv, 0, 0);
+  fade = { c, t: performance.now() };
+}
+// show a scene: the camera carried over so the same spot stays under the cursor (or as it was left)
+function swapTo(W, m, k, how = {}) {
+  const from = world, fromMode = mode;
+  if (how.fade && from) snapshot();
+  if (from && !how.keepCam) {
+    if (fromMode === "overview" && m === "village") {   // in from the map: the town's centre maps onto its centre
+      const st = from.settlements.find((s2) => s2.key === k);
+      if (st) { const dx = W.center.x - st.center.x, dy = W.center.y - st.center.y; cam.x += dx; cam.y += dy; cam.awx += dx; cam.awy += dy; }
+      else { cam.x = W.center.x; cam.y = W.center.y - 30; }
+    } else if (fromMode === "village" && m === "overview") {
+      const st = W.settlements.find((s2) => s2.key === villageKey);
+      if (st) { const dx = st.center.x - from.center.x, dy = st.center.y - from.center.y; cam.x += dx; cam.y += dy; cam.awx += dx; cam.awy += dy; }
+    }
+  }
+  mode = m; villageKey = k || "";
+  const h0 = m === "village" ? "#v=" + encodeURIComponent(k) : "";
+  if ((location.hash || "") !== h0) history.replaceState(null, "", location.pathname + location.search + h0);
+  world = W; sig = W.sig;
+  A3.detail(m === "overview" ? "lo" : "hi");
   villagers.clear();
-  world = W;
-  if (!keepCam) {
-    const mem = camMemory[mode === "overview" ? "__overview__" : villageKey];
-    const base = mem && mem.rel ? (mode === "overview" ? (world.settlements.find((st) => st.key === mem.key) || {}).center : world.center) : null;
-    if (base) {   // zoomed straight in from the map (or out from a village): the same spot stays under the cursor
-      cam.x = base.x + mem.rel.x; cam.y = base.y + mem.rel.y; cam.zoom = mem.zoom; cam.target = mem.target;
-      cam.ax = mem.sx; cam.ay = mem.sy; cam.awx = base.x + mem.at.x; cam.awy = base.y + mem.at.y;
-      delete camMemory[mode === "overview" ? "__overview__" : villageKey];
-    } else if (mem) Object.assign(cam, mem);
-    else if (mode === "overview") { cam.x = world.w / 2; cam.y = world.h / 2; cam.zoom = cam.target = 0.25; }
-    else { cam.x = world.center.x; cam.y = world.center.y - 30; cam.zoom = cam.target = world.buildings <= 4 ? 2 : 1; }
+  if (!from) {   // the first scene: where the address or the screenshot parameters say, else the whole map / the town
+    if (m === "overview") { cam.x = W.w / 2; cam.y = W.h / 2; cam.zoom = cam.target = 0.25; }
+    else { cam.x = W.center.x; cam.y = W.center.y - 30; cam.zoom = cam.target = W.buildings <= 4 ? 2 : 1; }
     if (params.has("zoom")) cam.zoom = cam.target = parseFloat(params.get("zoom"));
     if (params.has("cx")) { cam.x = parseFloat(params.get("cx")); cam.y = parseFloat(params.get("cy")); }   // fixed camera for screenshots
-  }
+  } else if (how.place) how.place(W);
   clampCam(); syncVillagers(); refreshUI();
-  building = false; loader(false);
-  if (fullGround) finishGround(W, fullGround, token);
+  if (W.fullGround && W.ground !== W.fullGround) finishGround(W);
 }
-async function finishGround(W, g, token) {
+// go to a scene; the one on show stays (and can still be zoomed and panned) until the new one is ready
+async function goTo(m, k, how = {}) {
+  const token = ++navToken, first = !world;
+  const title = m === "overview" ? "the kingdom" : (findVillage(k) || {}).name || "the village";
+  if (first) { loader(true, 0.03, `Surveying ${title}`); await pause(); await pause(); }
+  building = first;
+  const W = await sceneFor(m, k, first ? (p, t) => loader(true, p, t) : null);
+  if (token !== navToken) return;
+  building = false; loader(false);
+  if (!W) { if (m !== "overview") goTo("overview", ""); return; }
+  swapTo(W, m, k, { fade: !first, place: how.place });
+}
+// the scene on show has changed (new data, or the season): build it again in the background and swap it in in place
+async function rebuild(opts = {}) {
+  const token = ++buildToken, m = mode, k = villageKey;
+  if (!world) return goTo(m, k);
+  if (opts.overlay) { loader(true, 0.03, "Changing the season"); await pause(); }
+  sceneCache.delete(sceneKey(m, k));
+  building = true;
+  const W = await sceneFor(m, k, opts.overlay ? (p, t) => loader(true, p, t) : null);
+  building = false; loader(false);
+  if (token !== buildToken || !W || mode !== m || villageKey !== k) return;
+  swapTo(W, m, k, { keepCam: true, fade: !!opts.overlay });
+}
+async function finishGround(W) {
+  const g = W.fullGround; if (!g || W.painting) return;
+  W.painting = true;
   for (;;) {
     const ss = W.ground.season || season();
-    if (!(await g.renderAsync(ss, () => token === buildToken && world === W))) return;
+    if (!(await g.renderAsync(ss, () => world === W))) { W.painting = false; return; }   // paused while the scene is off screen; picked up again when it returns
     if (W.ground.season !== g.season) continue;   // the season changed meanwhile: paint again
-    W.ground = g; g.save(); return;
+    W.ground = g; W.fullGround = null; W.painting = false; g.save(); return;
   }
 }
 function syncVillagers() {
@@ -3079,18 +3134,22 @@ function syncVillagers() {
     villagers.set(st.key, w.concat(c));
   }
 }
-function showOverview(keepMem) {
-  if (mode === "village" && villageKey && !keepMem) camMemory[villageKey] = { x: cam.x, y: cam.y, zoom: cam.target, target: cam.target };
-  mode = "overview"; villageKey = ""; world = null; sig = "";
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-  rebuild();
-}
-function enterVillage(key, keepMem) {
+function showOverview() { goTo("overview", ""); }
+function enterVillage(key) {
   if (!findVillage(key)) return;
-  if (mode === "overview" && world && !keepMem) camMemory.__overview__ = { x: cam.x, y: cam.y, zoom: cam.target, target: cam.target };
-  mode = "village"; villageKey = key; world = null; sig = "";
-  history.replaceState(null, "", location.pathname + location.search + "#v=" + encodeURIComponent(key));
-  rebuild();
+  goTo("village", key);
+  const st = world && world.kind === "overview" && world.settlements.find((s2) => s2.key === key);
+  if (st) { const vs = viewSize(); cam.target = Math.max(cam.target, 1); cam.ax = vs.x / 2; cam.ay = vs.y / 2; cam.awx = st.center.x; cam.awy = st.center.y - 30; }
+}
+// while you look closely at a town on the map, build it in the background, so that zooming in finds it ready
+let prefetchAt = 0;
+function prefetch() {
+  const now = performance.now(); if (now - prefetchAt < 500 || !world || mode !== "overview" || cam.target < 1) return;
+  prefetchAt = now;
+  const vs = viewSize(), c = screenToWorld(vs.x / 2, vs.y / 2);
+  let best = null, bd = Infinity;
+  for (const st of world.settlements) { const b = grow(st.bbox, 400), d = dist(c, st.center); if (c.x > b.x && c.x < b.x + b.w && c.y > b.y && c.y < b.y + b.h && d < bd) { bd = d; best = st; } }
+  if (best && findVillage(best.key)) sceneFor("village", best.key);
 }
 
 // ------------------------------------------------------------ UI
@@ -3169,19 +3228,14 @@ function stepZoom(dir, sx, sy) {
   let i = STEPS.indexOf(cam.target); if (i < 0) i = 3;
   i = Math.min(STEPS.length - 1, Math.max(0, i + dir)); if (STEPS[i] === cam.target) return;
   const wpt = screenToWorld(sx, sy);
+  cam.target = STEPS[i]; cam.ax = sx; cam.ay = sy; cam.awx = wpt.x; cam.awy = wpt.y;
+  if (world && !building && ((mode === "overview" && STEPS[i] < DETAIL_ZOOM) || (mode === "village" && STEPS[i] >= MAP_ZOOM))) navToken++;   // changed your mind: stay
   if (world && !building && mode === "overview" && dir > 0 && STEPS[i] >= DETAIL_ZOOM) {
     let best = null, bd = Infinity;
     for (const st of world.settlements) { const b = grow(st.bbox, 160), d = dist(wpt, st.center); if (wpt.x > b.x && wpt.x < b.x + b.w && wpt.y > b.y && wpt.y < b.y + b.h && d < bd) { bd = d; best = st; } }
-    if (best && findVillage(best.key)) {
-      camMemory[best.key] = { rel: V(cam.x - best.center.x, cam.y - best.center.y), at: V(wpt.x - best.center.x, wpt.y - best.center.y), zoom: cam.zoom, target: STEPS[i], sx, sy };
-      enterVillage(best.key, true); return;
-    }
+    if (best && findVillage(best.key)) goTo("village", best.key);
   }
-  if (world && !building && mode === "village" && dir < 0 && STEPS[i] < MAP_ZOOM) {
-    const c = world.center;
-    camMemory.__overview__ = { key: villageKey, rel: V(cam.x - c.x, cam.y - c.y), at: V(wpt.x - c.x, wpt.y - c.y), zoom: cam.zoom, target: STEPS[i], sx, sy };
-    showOverview(true); return;
-  } cam.target = STEPS[i]; cam.ax = sx; cam.ay = sy; cam.awx = wpt.x; cam.awy = wpt.y;
+  if (world && !building && mode === "village" && dir < 0 && STEPS[i] < MAP_ZOOM) goTo("overview", "");
 }
 const keys = new Set();
 addEventListener("keydown", (e) => {
@@ -3214,6 +3268,12 @@ function frame(now) {
     }
     if (world.ground.season !== season()) { world.ground.render(season()); world.ground.save(); for (const t of world.terrain || []) t.render(season()); }
     draw(dt, dpr, vs);
+    if (fade) {   // the last scene fading out over the new one
+      const a = 1 - (performance.now() - fade.t) / 420;
+      if (a <= 0 || fade.c.width !== cv.width || fade.c.height !== cv.height) fade = null;
+      else { const g = cv.getContext("2d"); g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = a * a * (3 - 2 * a); g.drawImage(fade.c, 0, 0); g.restore(); }
+    }
+    prefetch();
   }
   requestAnimationFrame(frame);
 }
