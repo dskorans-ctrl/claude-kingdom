@@ -70,7 +70,32 @@ const A3 = (() => {
   // each building is new, middling or old: old ones take the weathered textures, and every roof has its own tint
   const aged = (seed, k) => hash(seed, 77) < 0.5 && hasTex(k + "_old") ? k + "_old" : k;
   const tintOf = (seed, base, to = [128, 104, 84], lo = 0) => { const a = hash(seed, 91), b = hash(seed, 93); return mul(mix(base, to, lo + b * 0.35), 0.84 + 0.26 * a); };
+  // weather on top of every material: damp blotches and rain streaks, mud splashed up the foot and moss in it,
+  // patched and lichened roofs. Old buildings (half of them) carry twice as much.
+  const WEATHERED = new Set(["plaster", "timber", "brick", "siding", "stone", "planks", "logs"]);
   function matColor(m, s, t, f, seed) {
+    let c = matColor0(m, s, t, f, seed);
+    const k = m.k, old = hash(seed, 77) < 0.5 ? 1 : 0.45;
+    if (f.wall && WEATHERED.has(k)) {
+      const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
+      const dp = vn(s / 6.5 + seed * 0.31, t / 8.5);                                          // damp: broad dark blotches, greener low down
+      if (dp > 0.6) c = mix(mul(c, 1 - (dp - 0.6) * 0.75 * old), [70, 78, 52], Math.min(0.25, (dp - 0.6) * 0.8 * old) * (fz < 9 ? 1 : 0.3));
+      const st = vn(s / 1.3 + seed, t / 16);                                                  // streaks run down from the eaves and the sills
+      if (st > 0.64 && tz < 16) c = mul(c, 1 - (st - 0.64) * 0.7 * old * (1 - Math.max(0, tz - 4) / 14));
+      if (k !== "plaster" && k !== "timber" && fz < 6) c = mix(c, [84, 72, 54], 0.38 * Math.pow(1 - fz / 6, 1.3) * (0.6 + 0.4 * vn(s / 2, t)));
+      if (fz < 3.2 && vn(s / 2.6 + 7, t / 1.6) > 0.58) c = mix(c, [84, 100, 56], 0.42 * old * (1 - fz / 3.2));   // moss and weeds in the splash zone
+      const fd = vn(s / 11 + 3, t / 13 + seed * 0.2);                                         // sun-faded patches
+      if (fd > 0.68) c = mix(c, [196, 186, 164], (fd - 0.68) * 0.6 * old);
+    } else if (f.roof && (k === "tile" || k === "slate" || k === "shingle" || k === "thatch")) {
+      const pi = Math.floor(s / 6.5), pj = Math.floor(t / 5.5), ph = hash(pi * 31 + pj, seed + 3);
+      if (ph < 0.05 * old * 2) c = k === "thatch" ? mix(c, [196, 172, 112], 0.45) : mul(c, ph < 0.04 * old ? 0.78 : 1.16);   // a patch mended with newer stuff
+      if (k !== "thatch" && hash(Math.floor(s * 2.2), Math.floor(t * 2.2) + seed) > 0.992 - 0.01 * old) c = mix(c, [188, 182, 140], 0.6);   // lichen
+      const sag = vn(s / 18 + seed, t / 30);
+      if (sag > 0.66) c = mul(c, 1 - (sag - 0.66) * 0.55 * old);                              // a sag where the old roof has settled
+    }
+    return c;
+  }
+  function matColor0(m, s, t, f, seed) {
     const k = m.k;
     if (m.plinth && f.wall && t - f.zb < m.plinth) return stone(s, t, seed, m.pc || C.stone);
     if (k === "plaster" || k === "timber") {
@@ -1050,7 +1075,7 @@ const A3 = (() => {
     m.anchor = [0, (w + d) / 4];
     return m;
   }
-  const PROP_FULL = new Set(["stall", "well", "reeds", "laundry", "fence", "cart"]);   // props already drawn at full size
+  const PROP_FULL = new Set(["stall", "well", "reeds", "laundry", "fence", "cart", "fountain", "cross", "statue"]);   // props already drawn at full size
   function propModel(kind, seed) {
     const m = new Model(950 + seed), r = (k) => hash(seed * 13 + k, 9);
     if (kind === "woodpile") {           // split logs stacked under a little lean-to
@@ -1126,6 +1151,31 @@ const A3 = (() => {
       for (const sd of [-1, 1]) m.box(-4, 4, sd * 2.4 - 0.3, sd * 2.4 + 0.3, 3, 4.4, { k: "planks", c: [116, 88, 58] }, {});
       for (const sd of [-1, 1]) { const pts = []; for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; pts.push([1 + Math.cos(a) * 2.2, sd * 2.9, 2.2 + Math.sin(a) * 2.2]); } m.face(pts, { k: "flat", c: [74, 58, 42] }, [1, sd * 9, 2.2]); }
       for (const sd of [-1, 1]) m.box(-9, -4, sd * 1.6 - 0.3, sd * 1.6 + 0.3, 1.2, 1.8, { k: "planks", c: [104, 80, 54] }, {});
+    } else if (kind === "fountain") {    // an eight-sided stone basin, a column in the middle and a little bowl spilling over
+      m.prism(0, 0, 8.5, 8.2, 0, 2.6, 8, { k: "stone", c: [168, 160, 144] });
+      m.prism(0, 0, 7.4, 7.4, 2.6, 2.65, 8, { k: "flat", c: [84, 122, 130] });
+      m.prism(0, 0, 1.4, 1.1, 2.6, 8.5, 8, { k: "stone", c: [176, 168, 150] });
+      m.prism(0, 0, 1.2, 3.2, 8.5, 9.6, 8, { k: "stone", c: [170, 162, 146] }); m.prism(0, 0, 2.8, 2.8, 9.6, 9.65, 8, { k: "flat", c: [110, 150, 156] });
+      m.prism(0, 0, 0.5, 0.3, 9.6, 11.4, 6, { k: "stone", c: [180, 172, 154] });
+    } else if (kind === "cross") {       // a market cross on its steps
+      m.prism(0, 0, 5.6, 5.6, 0, 1.3, 8, { k: "stone", c: [156, 148, 132] }); m.prism(0, 0, 3.8, 3.8, 1.3, 2.6, 8, { k: "stone", c: [164, 156, 140] });
+      m.box(-0.8, 0.8, -0.8, 0.8, 2.6, 16, { k: "stone", c: [170, 162, 146] }, {});
+      m.box(-3, 3, -0.7, 0.7, 12.4, 13.8, { k: "stone", c: [170, 162, 146] }, {});
+    } else if (kind === "statue") {      // a figure on a plinth: some old lord, gone green
+      m.box(-3.6, 3.6, -3.6, 3.6, 0, 1.2, { k: "stone", c: [150, 142, 128] }, {});
+      m.box(-2.8, 2.8, -2.8, 2.8, 1.2, 6.5, { k: "stone", c: [168, 160, 144] }, {});
+      const br = [92, 122, 106];
+      m.prism(0, 0, 1.9, 1.3, 6.5, 11.5, 8, { k: "flat", c: br }); m.prism(0, 0, 1.0, 0.9, 11.5, 13.4, 8, { k: "flat", c: mul(br, 1.08) });
+      m.box(1.2, 1.9, -0.4, 0.4, 9.5, 14.8, { k: "flat", c: mul(br, 0.9) }, {});
+    } else if (kind === "maypole") {     // a tall pole, a garland at the top and ribbons pegged out round it
+      m.prism(0, 0, 0.6, 0.4, 0, 26, 6, { k: "planks", c: [170, 140, 100] });
+      m.prism(0, 0, 2.4, 2.4, 22, 23.2, 10, { k: "flat", c: [86, 128, 60] });
+      const RB = [[196, 60, 52], [226, 206, 120], [70, 104, 160], [232, 232, 220], [120, 160, 70]];
+      for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, g = [Math.cos(a) * 9, Math.sin(a) * 9, 0.1], g2 = [Math.cos(a + 0.2) * 9, Math.sin(a + 0.2) * 9, 0.1];
+        m.face([[0, 0, 22.4], g, g2], { k: "flat", c: RB[i % RB.length] }, [0, 0, -50], { eave: false, zb: -9, noshadow: i % 2 === 1 }); }
+    } else if (kind === "stocks") {      // the stocks: two posts and a hinged plank with holes
+      for (const u of [-3.4, 3.4]) m.box(u - 0.5, u + 0.5, -0.5, 0.5, 0, 5.2, { k: "planks", c: [104, 80, 56] }, {});
+      m.box(-4, 4, -0.6, 0.6, 3, 4.6, { k: "planks", c: [132, 100, 66] }, {});
     } else if (kind === "bench") {       // a plank bench, a little worn
       m.box(-5, 5, -1.3, 1.3, 2.6, 3.2, { k: "planks", c: [138, 106, 70] }, { top: { k: "flat", c: [156, 122, 82] } });
       for (const u of [-3.8, 3.8]) m.box(u - 0.5, u + 0.5, -1, 1, 0, 2.6, { k: "planks", c: [96, 74, 52] }, {});

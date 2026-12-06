@@ -17,6 +17,7 @@ const TOWNHOUSES = ["townhouse_blue", "townhouse_dark", "longhouse"];
 
 // ------------------------------------------------------------ utilities
 function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+const plazaStyle = (c) => hashInt(Math.round(c.x) * 7 + Math.round(c.y) * 13) % 4;   // 0 cobbles, 1 flagstones, 2 village green, 3 earthen market
 function hashInt(n) { n = Math.imul((n ^ 61) ^ (n >>> 16), 9) >>> 0; n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d) >>> 0; return (n ^ (n >>> 15)) >>> 0; }
 function rngOf(seed) {
   let a = seed >>> 0;
@@ -219,7 +220,7 @@ class Ground {
     const { cw, ch, cell: C } = this, N = cw * ch;
     const pe = new Float32Array(N).fill(1e9), pr = new Float32Array(N), pv = new Uint8Array(N);
     const we = new Float32Array(N).fill(1e9), wr = new Float32Array(N), wa = new Float32Array(N);
-    const fm = new Uint8Array(N), ze = new Float32Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N);
+    const fm = new Uint8Array(N), ze = new Float32Array(N), zs = new Uint8Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N);
     // for every cell near a polyline: distance past its edge (negative inside), the half-width, and the direction
     const field = (E, Rr, pts, r, reach, set) => {
       for (let k = 0; k < pts.length - 1; k++) {
@@ -244,10 +245,11 @@ class Ground {
       field(we, wr, pts, width / 2, 24, (i, dx, dy) => { wa[i] = Math.atan2(dy, dx); });
     }
     for (const [c, rx0, ry0] of this.plazas) {
+      const sty = plazaStyle(c);
       for (let y = Math.max(0, Math.floor((c.y - ry0 * 1.2 - 4) / C)); y <= Math.min(ch - 1, Math.ceil((c.y + ry0 * 1.2 + 4) / C)); y++)
         for (let x = Math.max(0, Math.floor((c.x - rx0 * 1.2 - 6) / C)); x <= Math.min(cw - 1, Math.ceil((c.x + rx0 * 1.2 + 6) / C)); x++) {
           const q = Math.hypot(((x + 0.5) * C - c.x) / rx0, ((y + 0.5) * C - c.y) / ry0), i = y * cw + x;
-          if (q < 1.18 && (!ze[i] || q < ze[i])) ze[i] = Math.max(0.001, q);
+          if (q < 1.18 && (!ze[i] || q < ze[i])) { ze[i] = Math.max(0.001, q); zs[i] = sty; }
         }
     }
     for (const [c, rx0, ry0] of this.rock) {
@@ -268,7 +270,7 @@ class Ground {
       for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(ch - 1, Math.ceil(Math.max(...ys))); y++)
         for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(cw - 1, Math.ceil(Math.max(...xs))); x++) if (inside(x + 0.5, y + 0.5)) fm[y * cw + x] = 1 + (fi % 3);
     });
-    this._m = { pe, pr, pv, we, wr, wa, fm, ze, rm, wm };
+    this._m = { pe, pr, pv, we, wr, wa, fm, ze, zs, rm, wm };
   }
   // what the painted ground depends on: everything added to it, and the code that paints it
   storeKey(seasonName) {
@@ -278,7 +280,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex18" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex21" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -314,7 +316,7 @@ class Ground {
   *steps(seasonName) {
     if (!this._m) this.masks();
     this.season = seasonName;
-    const { cw, ch, seed, cell: C } = this, { pe, pr, pv, we, wr, wa, fm, ze, rm, wm } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
+    const { cw, ch, seed, cell: C } = this, { pe, pr, pv, we, wr, wa, fm, ze, zs, rm, wm } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
     const G = P.grass.map(hexRGB), D = P.dirt.map(hexRGB), F = P.field.map(hexRGB), SPK = P.speck.map(hexRGB);
     const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[108, 98, 84], [138, 126, 106], [168, 154, 128]];
     const sd = Math.round(seed * 7919) | 0;
@@ -377,6 +379,7 @@ class Ground {
         col = mulc(col, 0.9 + 0.18 * vn(X / 1.4, Y / 4.5));                                     // blades
         if (vn(X / 6, Y / 6) > 0.72) col = lerp(col, G[0], winter ? 0.1 : 0.3);                 // lush clumps
       }
+      const grass0 = col;   // the bare lawn, before anything is painted over it (a village green takes it back)
       if (!winter) {
         // pale, dry, worn patches at several scales with ragged edges, like grazed summer pasture
         const dv = vn(X / 26, Y / 18) * 0.45 + vn(X / 8, Y / 6) * 0.35 + vn(X / 2.6, Y / 2.2) * 0.2;
@@ -388,8 +391,11 @@ class Ground {
         else if (!TXG && vn(X / 18, Y / 13) > 0.68) col = lerp(col, YEL, 0.32);                // yellowed grass
         else if (TXG) { const sw = vn(X / 46, Y / 34) * 0.7 + vn(X / 12, Y / 9) * 0.3; if (sw > 0.48) col = lerp(col, lerp(YEL, DRY, 0.45), Math.min(0.6, (sw - 0.48) * 2.2)); else if (sw < 0.3) col = mulc(lerp(col, G[0], 0.25), 0.94); }   // sun-dried swathes over the painted lawn
         if (TXG) {   // broad dry olive drifts and scuffed bare ground, so the meadow is a patchwork rather than one green
-          const mac = vn(X / 260 + 5, Y / 190 + 3); if (mac > 0.56) col = lerp(col, lerp(YEL, DRY, 0.3), Math.min(0.45, (mac - 0.56) * 2.4));
-          const bp = vn(X / 60 + 11, Y / 44) * 0.7 + vn(X / 9, Y / 7) * 0.3; if (bp > 0.71) col = lerp(col, lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.3), Math.min(0.85, (bp - 0.71) * 6));
+          const mac = vn(X / 260 + 5, Y / 190 + 3) * 0.75 + vn(X / 70 + 2, Y / 52) * 0.25;
+          if (mac > 0.5) col = lerp(col, lerp(YEL, DRY, 0.3 + (mac - 0.5) * 0.8), Math.min(0.62, (mac - 0.5) * 2.6));
+          else if (mac < 0.36) col = mulc(lerp(col, [70, 92, 46], Math.min(0.4, (0.36 - mac) * 2.4)), 1 - (0.36 - mac) * 0.35);   // lush, darker hollows
+          const ol = vn(X / 120 + 9, Y / 90 + 4); if (ol > 0.6) col = lerp(col, [128, 128, 72], Math.min(0.3, (ol - 0.6) * 1.6));   // olive drifts
+          const bp = vn(X / 60 + 11, Y / 44) * 0.7 + vn(X / 9, Y / 7) * 0.3; if (bp > 0.68) col = lerp(col, lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.3), Math.min(0.85, (bp - 0.68) * 5));
         }
         if (TXG) {   // fine blade grain over the painted lawn, so it stays crisp up close
           const gr = h(x * 3 + 1, y * 7 + 2);
@@ -494,7 +500,34 @@ class Ground {
       const z = ze[i];
       if (z) {
         const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.3 + (vn(X / 4, Y / 4) - 0.5) * 0.1 : z;   // a ragged, worn rim instead of a drawn circle
-        if (zr < 1) {
+        const sty = winter ? 0 : zs[i];
+        if (zr < 1 && sty === 1) {   // great flagstones, pale and worn, with dark joints and earth in the cracks
+          const gx = X / 9.5, gy = (Y * 2) / 9.5, row = Math.floor(gy), off = (row % 2) * 0.5 + h(row, 41) * 0.3, cx0 = Math.floor(gx + off), fx = gx + off - cx0, fy = gy - row;
+          const fh = h(cx0 * 7 + 3, row * 13 + 1), joint = Math.min(fx, 1 - fx, fy * 1.3, (1 - fy) * 1.3);
+          let c2 = mulc(lerp(ramp(STN, 0.55 + fh * 0.35), [196, 184, 158], 0.25), 0.9 + 0.12 * vn(X / 3, Y / 3) + (fh > 0.9 ? -0.12 : 0));
+          if (joint < 0.06) c2 = lerp(mulc(ramp(STN, 0.2), 0.8), D[0], 0.4);
+          else if (joint < 0.12) c2 = mulc(c2, 0.88);
+          const mud = vn(X / 20, Y / 15) * 0.6 + vn(X / 5, Y / 5) * 0.4;
+          if (mud > 0.66 - z * 0.38) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5), Math.min(0.75, (mud - 0.66 + z * 0.38) * 1.8));
+          if (joint < 0.08 && zr > 0.6 && h(x * 3 + 1, y * 7) > 0.7) c2 = lerp(c2, G[2], 0.55);
+          col = c2;
+        } else if (zr < 1 && sty === 2) {   // a village green: grass in the middle, a ring of beaten earth and stray setts round it
+          const gz = zr + (vn(X / 9, Y / 7) - 0.5) * 0.12;
+          if (gz < 0.5) { const tr = vn(X / 7, Y / 6); col = lerp(grass0, col, pe[i] < 12 ? 0.32 : 0); col = tr > 0.62 ? lerp(col, lerp(YEL, DRY, 0.4), (tr - 0.62) * 1.8) : col; if (gz > 0.42) col = lerp(col, ramp(D, 0.55), (gz - 0.42) * 6); }
+          else {
+            let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.55 + vn(X / 6, Y / 6) * 0.3)), SANDY, 0.2) : ramp(D, 0.5 + r * 0.3);
+            cobble(X, Y, 5.2); if (vn(X / 11 + 4, Y / 8) > 0.6 && cobEdge > 0.12) c2 = TXC ? lerp(cobAt(X, Y, ramp(STN, 0.5)), c2, 0.25) : mulc(ramp(STN, 0.3 + cobId * 0.5), 0.9 + cobLit * 0.4);
+            if (vn(X / 3, Y / 5 + 2) > 0.72) c2 = mulc(c2, 0.86);                                   // hoof and wheel scuffs
+            col = c2;
+          }
+        } else if (zr < 1 && sty === 3) {   // an earthen market ground: packed dirt, straw, a few old setts showing through
+          let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.5 + vn(X / 8, Y / 7) * 0.35)), SANDY, 0.3) : ramp(D, 0.45 + r * 0.35);
+          cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6);
+          if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(TXC ? cobAt(X, Y, ramp(STN, 0.45)) : mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
+          if (h(x * 5 + 2, y * 3 + 9) > 0.93) c2 = lerp(c2, [206, 182, 112], 0.6);                  // straw
+          if (vn(X / 30, Y / 22) > 0.7) c2 = mulc(lerp(c2, MUD, 0.3), 0.9);                         // damp hollows
+          col = c2;
+        } else if (zr < 1) {
           cobble(X, Y, 5.2);
           let c2 = mulc(ramp(STN, 0.22 + cobId * 0.66), 0.9 + cobLit * 0.5);
           if (cobEdge < 0.14) c2 = lerp(STN[0], D[0], 0.5);
@@ -1674,27 +1707,54 @@ function addYards(world, rng, waters) {
       }
     }
   }
-  // the market square: a well in the middle and a ring of stalls round it
+  // the market squares, each its own: a centrepiece (well, fountain, market cross, statue, or on a green an old tree
+  // or a maypole), and stalls in a ring, in two rows, or crowded along one side with the carts on the other
   for (const [c, rx, ry] of world.ground.plazas) {
-    const sd = hashInt(Math.round(c.x) * 5 + Math.round(c.y));
-    world.objects.push({ type: "prop", kind: "well", seed: 0, x: c.x, y: c.y + 2, px: c.x, py: c.y, rot: "" });
-    const n = Math.max(3, Math.min(9, Math.round(rx / 24)));
-    for (let k = 0; k < n; k++) {
-      if (hashInt(sd + k) % 5 === 0) continue;
-      const a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2, p = V(c.x + Math.cos(a) * rx * 0.55, c.y + Math.sin(a) * ry * 0.55);
-      world.objects.push({ type: "prop", kind: "stall", seed: (sd + k) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: Math.abs(Math.cos(a)) > 0.7 ? "v" : "" });
-      for (let j = 0; j < 3; j++) {   // the stall's own clutter: baskets of goods, crates and sacks round its legs
+    const sd = hashInt(Math.round(c.x) * 5 + Math.round(c.y)), sty = plazaStyle(c), lay = sty === 2 ? 3 : (sd >>> 6) % 3;
+    const put = (kind, p, seed, rot = "") => world.objects.push({ type: "prop", kind, seed, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot });
+    const centre = sty === 2 ? ((sd >>> 3) % 2 ? "tree" : "maypole") : ["well", "fountain", "cross", "statue", "well", "fountain"][(sd >>> 3) % 6];
+    if (centre === "tree") {
+      world.objects.push({ type: "forest", lone: true, n: sd % 12, flip: (sd & 1) === 1, x: c.x, y: c.y + 1 });
+      for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + 0.4; put("bench", V(c.x + Math.cos(a) * 15, c.y + Math.sin(a) * 9), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
+    } else {
+      put(centre, c, 0);
+      if (centre === "well") put("trough", V(c.x + 12, c.y + 5), 1, "v");
+      if (centre !== "maypole") for (let k = 0; k < 2; k++) { const a = (k ? 0.9 : 3.9) + (sd % 5) * 0.1; put("bench", V(c.x + Math.cos(a) * 19, c.y + Math.sin(a) * 11), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
+    }
+    if ((sd >>> 9) % 3 === 0) put("stocks", V(c.x + rx * 0.4 * ((sd & 2) ? 1 : -1), c.y - ry * 0.45), 0, "");
+    const goods = (p, a, k) => {   // the stall's own clutter: baskets of goods, crates and sacks round its legs
+      for (let j = 0; j < 3; j++) {
         if (hashInt(sd + k * 11 + j) % 4 === 0) continue;
         const kind = ["baskets", "crates", "sacks", "pots", "barrels", "baskets"][(hashInt(sd + k * 3 + j * 5) >>> 3) % 6], aa = a + (j - 1) * 0.5, d = 17 + j * 2;
-        const q = V(p.x + Math.cos(aa) * d * (j === 1 ? 1 : 0.9), p.y + Math.sin(aa) * d * 0.55 + (j - 1) * 4);
-        world.objects.push({ type: "prop", kind, seed: (sd + k + j) % 4, x: q.x, y: q.y + 2, px: q.x, py: q.y, rot: "" });
+        put(kind, V(p.x + Math.cos(aa) * d * (j === 1 ? 1 : 0.9), p.y + Math.sin(aa) * d * 0.55 + (j - 1) * 4), (sd + k + j) % 4);
       }
+    };
+    const stall = (p, a, k, rot) => { put("stall", p, (sd + k) % 4, rot); goods(p, a, k); };
+    const n = Math.max(3, Math.min(9, Math.round(rx / 24)));
+    if (lay === 0 || lay === 3) for (let k = 0; k < n; k++) {   // a ring (on a green, out on the earth round the grass)
+      if (hashInt(sd + k) % 5 === 0) continue;
+      const rr = lay === 3 ? 0.74 : 0.55, a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2;
+      stall(V(c.x + Math.cos(a) * rx * rr, c.y + Math.sin(a) * ry * rr), a, k, Math.abs(Math.cos(a)) > 0.7 ? "v" : "");
+    } else if (lay === 1) {   // two facing rows across the square, a lane between them
+      const m = Math.max(2, Math.round(rx / 30));
+      for (const row of [-1, 1]) for (let k = 0; k < m; k++) {
+        if (hashInt(sd + k * 5 + row) % 6 === 0) continue;
+        const t = m === 1 ? 0 : k / (m - 1) - 0.5, p = V(c.x + t * rx * 1.15 + row * 6, c.y + row * ry * 0.42);
+        if (Math.hypot(p.x - c.x, (p.y - c.y) * 1.6) < 26) continue;
+        stall(p, row < 0 ? -Math.PI / 2 : Math.PI / 2, k + (row + 1) * 7, "");
+      }
+    } else {   // the stalls crowded along the back of the square; carts and goods waiting along the front
+      for (let k = 0; k < n; k++) {
+        const a = Math.PI * (1.12 + 0.76 * (n === 1 ? 0.5 : k / (n - 1))), p = V(c.x + Math.cos(a) * rx * 0.62, c.y + Math.sin(a) * ry * 0.62);
+        if (hashInt(sd + k) % 6 === 0) continue;
+        stall(p, a, k, Math.abs(Math.cos(a)) > 0.7 ? "v" : "");
+      }
+      for (let k = 0; k < 4; k++) { const a = Math.PI * (0.2 + 0.6 * k / 3), kind = ["cartload", "goods", "cart", "barrels"][(sd + k) % 4]; put(kind, V(c.x + Math.cos(a) * rx * 0.5, c.y + Math.sin(a) * ry * 0.5), (sd + k) % 4, TURN.has(kind) ? "v" : ""); }
     }
     for (let k = 0; k < Math.round(rx / 10); k++) {   // carts, benches and stacked goods round the rim of the square
       const h1 = hashInt(sd * 3 + k * 17); if (h1 % 3 === 0) continue;
       const a = (k + (h1 % 100) / 140) / Math.round(rx / 10) * Math.PI * 2, kind = ["cartload", "bench", "goods", "barrels", "handcart", "crates", "bench"][(h1 >>> 4) % 7];
-      const p = V(c.x + Math.cos(a) * rx * (0.8 + (h1 % 7) / 50), c.y + Math.sin(a) * ry * (0.8 + (h1 % 7) / 50));
-      world.objects.push({ type: "prop", kind, seed: (h1 >>> 8) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: TURN.has(kind) ? (Math.abs(Math.cos(a)) > 0.7 ? "v" : "") : "" });
+      put(kind, V(c.x + Math.cos(a) * rx * (0.82 + (h1 % 7) / 50), c.y + Math.sin(a) * ry * (0.82 + (h1 % 7) / 50)), (h1 >>> 8) % 4, TURN.has(kind) ? (Math.abs(Math.cos(a)) > 0.7 ? "v" : "") : "");
     }
   }
   // hedgerows: a broken line of bushes along the back (north) edges of each field
@@ -1717,6 +1777,23 @@ function addYards(world, rng, waters) {
         take(r);
       }
     }
+  }
+  // the ground where people work is worn bare: a scuffed patch of earth under the woodpile, the cart, the stacked goods
+  const WORN = { woodpile: 1.1, logpile: 1.2, cart: 1.2, cartload: 1.2, handcart: 1, goods: 1, barrels: 0.9, crates: 0.9, sacks: 0.8, debris: 1, trough: 1, laundry: 0.8, stocks: 0.8, haystack: 0.9, bench: 0.7, baskets: 0.8, pots: 0.7, stump: 0.6, well: 1.3 };
+  for (const o of world.objects) {
+    if (o.type !== "prop" || o.yard || !WORN[o.kind] || o.px == null) continue;
+    const sd = hashInt(Math.round(o.px) * 3 + Math.round(o.py) * 5), k = WORN[o.kind] * (0.8 + (sd % 5) / 10);
+    if (o.kind === "haystack" && sd % 3) continue;   // most meadow haystacks stand in the grass
+    world.ground.addWear(V(o.px + ((sd >>> 4) % 5) - 2, o.py + 1), 19 * k, 9.5 * k);
+  }
+  // and the house is joined to its yard by a beaten footpath
+  for (const y of world.objects) {
+    if (!y.yard || !y.cx) continue;
+    let best = null, bd = 1e9;
+    for (const h of houses) { const d = Math.hypot(h.o.x - y.cx.x, h.o.y - y.cx.y); if (d < bd) { bd = d; best = h; } }
+    if (!best || bd > 90) continue;
+    const a = V(best.o.x, best.o.y - 4), b = y.cx, m = V((a.x + b.x) / 2 + (b.y - a.y) * 0.12, (a.y + b.y) / 2 - (b.x - a.x) * 0.06);
+    world.ground.addPath([a, m, b], 6, false, 1);
   }
 }
 
@@ -3099,7 +3176,7 @@ class Tiles {
     g.globalAlpha = 0.16 + 0.08 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.82, rh = o.m.w * 0.36; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
     g.globalAlpha = 0.3 + 0.12 * day;
-    for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" ? 9 : o.kind === "well" ? 8 : 5.5; g.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
+    for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; g.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
     g.globalAlpha = 0.38 + 0.42 * day;
@@ -3212,7 +3289,7 @@ function draw(dt, dpr, vs) {
   ctx.globalAlpha = 0.22 + 0.12 * day;   // a wide, faint pool round each house: where houses stand close, the pools overlap and the alley between them goes dark
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.82, rh = o.m.w * 0.36; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
   ctx.globalAlpha = 0.42 + 0.18 * day;   // every loose prop sits in its own small patch of contact shade
-  for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" ? 9 : o.kind === "well" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
+  for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   ctx.globalAlpha = 0.36 + 0.32 * day;   // cast shadows: clear, but open enough to see the ground through
