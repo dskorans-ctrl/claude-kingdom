@@ -228,7 +228,7 @@ class Ground {
         }
       }
     };
-    for (const [pts, width, paved] of this.paths) field(pe, pr, pts, width / 2, 9, (i) => { pv[i] = paved ? 1 : 0; });
+    for (const [pts, width, paved] of this.paths) field(pe, pr, pts, paved ? width / 2 : width * 0.75, paved ? 9 : 14, (i) => { pv[i] = paved ? 1 : 0; });   // dirt tracks are painted half as wide again as the lane they follow
     for (const [pts0, width] of this.water) {
       let pts = pts0;
       if (this.sea && pts.length > 1) {   // a river that reaches the coast carries on out to sea, so its mouth opens into the bay
@@ -238,10 +238,10 @@ class Ground {
       field(we, wr, pts, width / 2, 16, (i, dx, dy) => { wa[i] = Math.atan2(dy, dx); });
     }
     for (const [c, rx0, ry0] of this.plazas) {
-      for (let y = Math.max(0, Math.floor((c.y - ry0 - 4) / C)); y <= Math.min(ch - 1, Math.ceil((c.y + ry0 + 4) / C)); y++)
-        for (let x = Math.max(0, Math.floor((c.x - rx0 - 6) / C)); x <= Math.min(cw - 1, Math.ceil((c.x + rx0 + 6) / C)); x++) {
+      for (let y = Math.max(0, Math.floor((c.y - ry0 * 1.2 - 4) / C)); y <= Math.min(ch - 1, Math.ceil((c.y + ry0 * 1.2 + 4) / C)); y++)
+        for (let x = Math.max(0, Math.floor((c.x - rx0 * 1.2 - 6) / C)); x <= Math.min(cw - 1, Math.ceil((c.x + rx0 * 1.2 + 6) / C)); x++) {
           const q = Math.hypot(((x + 0.5) * C - c.x) / rx0, ((y + 0.5) * C - c.y) / ry0), i = y * cw + x;
-          if (q < 1.06 && (!ze[i] || q < ze[i])) ze[i] = Math.max(0.001, q);
+          if (q < 1.18 && (!ze[i] || q < ze[i])) ze[i] = Math.max(0.001, q);
         }
     }
     for (const [c, rx0, ry0] of this.rock) {
@@ -272,7 +272,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex6" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex11" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -351,6 +351,7 @@ class Ground {
     const wl = [], wal = [], wac = [], wdp = [], wsp = [];
     const DRY = seasonName === "autumn" ? [150, 128, 84] : seasonName === "spring" ? [138, 140, 88] : [164, 150, 104], YEL = seasonName === "spring" ? [120, 134, 64] : [132, 128, 70];
     // painted textures (assets/gen), when they loaded: the meadow, earth, cobbles and crops take their detail from them
+    const SANDY = seasonName === "autumn" ? [168, 146, 108] : [186, 166, 124];
     const TXG = !winter && A3.hasTex("grass"), TXD = A3.hasTex("dirt"), TXC = A3.hasTex("cobble"), TXF = !winter && A3.hasTex("wheat");
     const GM = TXG ? A3.texMean("grass") : null;
     const grassAt = (X, Y, tint) => {   // two samples of the lawn, drifting from one to the other, so the tile never shows
@@ -379,7 +380,11 @@ class Ground {
           if (t > 0.45 && h(x * 5 + 3, y * 3 + 1) > 0.8) col = mulc(G[2], 0.95);
         }
         else if (!TXG && vn(X / 18, Y / 13) > 0.68) col = lerp(col, YEL, 0.32);                // yellowed grass
-        else if (TXG) { const sw = vn(X / 46, Y / 34) * 0.7 + vn(X / 12, Y / 9) * 0.3; if (sw > 0.52) col = lerp(col, lerp(YEL, DRY, 0.4), Math.min(0.5, (sw - 0.52) * 2.2)); }   // sun-dried swathes over the painted lawn
+        else if (TXG) { const sw = vn(X / 46, Y / 34) * 0.7 + vn(X / 12, Y / 9) * 0.3; if (sw > 0.48) col = lerp(col, lerp(YEL, DRY, 0.45), Math.min(0.6, (sw - 0.48) * 2.2)); else if (sw < 0.3) col = mulc(lerp(col, G[0], 0.25), 0.94); }   // sun-dried swathes over the painted lawn
+        if (TXG) {   // broad dry olive drifts and scuffed bare ground, so the meadow is a patchwork rather than one green
+          const mac = vn(X / 260 + 5, Y / 190 + 3); if (mac > 0.56) col = lerp(col, lerp(YEL, DRY, 0.3), Math.min(0.45, (mac - 0.56) * 2.4));
+          const bp = vn(X / 60 + 11, Y / 44) * 0.7 + vn(X / 9, Y / 7) * 0.3; if (bp > 0.71) col = lerp(col, lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.3), Math.min(0.85, (bp - 0.71) * 6));
+        }
         if (TXG) {   // fine blade grain over the painted lawn, so it stays crisp up close
           const gr = h(x * 3 + 1, y * 7 + 2);
           col = mulc(col, gr < 0.22 ? 0.84 : gr > 0.86 ? 1.1 : 0.96 + gr * 0.06);
@@ -395,7 +400,7 @@ class Ground {
       if (!TXG && flowers && r > 0.975 && vn(X / 22, Y / 22) > 0.7) col = lerp(col, SPK[Math.floor(h(y, x) * SPK.length)], 0.75);   // wildflowers in a few patches
       if (rm[i]) { const t = rm[i] / 255; col = lerp(col, ramp(STN, vn(X / 10, Y / 10)), Math.min(1, t * 1.4) * (0.6 + 0.4 * vn(X / 6, Y / 6))); }
       if (wm[i]) {   // trodden earth round the houses, frayed into the grass
-        const t = wm[i] / 255, ed = t * 1.6 - 0.25 + (vn(X / 5, Y / 5) - 0.5) * 0.9;
+        const t = wm[i] / 255, ed = t * 2 - 0.2 + (vn(X / 5, Y / 5) - 0.5) * 0.9 + (vn(X / 17, Y / 13) - 0.5) * 0.5;
         if (winter) {   // snow piles up against the house: a bright, lumpy drift, lit on its north-west face
           const lump = vn(X / 9, Y / 6), dr = t * 2.4 - 0.25 + (lump - 0.5) * 0.9, slope = vn((X - 3) / 9, (Y - 2) / 6) - lump;   // + facing the sun, - in the lee
           if (dr > 0) {
@@ -403,7 +408,7 @@ class Ground {
             col = lerp(col, dc, Math.min(1, dr * 1.6));
             if (dr < 0.12) col = mulc(col, 0.9);                                                 // the soft rim where the drift meets the snowfield
           }
-        } else if (ed > 0) { const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? dirtAt(X, Y, e0) : e0, Math.min(0.85, ed * 1.4)); }
+        } else if (ed > 0) { const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? lerp(dirtAt(X, Y, e0), SANDY, 0.15) : e0, Math.min(0.9, ed * 1.4)); }
       }
       if (fm[i]) {
         const crop = F[(fm[i] - 1) % 3], fr = ((X * 0.5 + Y) / 3.4) % 2, furrow = fr < 0.7;
@@ -441,8 +446,8 @@ class Ground {
       }
       // roads
       const e = pe[i];
-      if (e < 9) {
-        const rr = pr[i], fray = (vn(X / 3.5, Y / 3.5) - 0.5) * 3.2 + (pv[i] ? (vn(X / 1.6, Y / 1.6) - 0.5) * 2.4 - 0.6 : 0);
+      if (e < 13) {
+        const rr = pr[i], fray = (vn(X / 3.5, Y / 3.5) - 0.5) * 3.2 + (pv[i] ? (vn(X / 1.6, Y / 1.6) - 0.5) * 2.4 - 0.6 : (vn(X / 48 + 9, Y / 40) - 0.5) * 4.4 + (vn(X / 9, Y / 7) - 0.5) * 2.2 + 0.8);   // dirt tracks wander in width and fray raggedly
         if (e < fray) {
           const dn = Math.min(1, Math.max(0, (e + rr) / rr));
           if (pv[i]) {
@@ -459,24 +464,23 @@ class Ground {
             col = c2;
           } else {
             let c2 = lerp(ramp(D, 0.5 + vn(X / 10, Y / 10) * 0.42 + (TXD ? 0 : r * 0.08)), winter ? D[4] : DRY, 0.28);
-            if (TXD && !winter) c2 = dirtAt(X, Y, mulc(lerp(c2, D[1], 0.35), 0.92));   // a darker, browner track that reads against the grass
-            if (rr >= 7) {   // two wheel ruts, grass on the hump between them
-              const rut = Math.abs(Math.abs(dn - 0.5 - (vn(X / 30, Y / 30) - 0.5) * 0.12) - 0.26), rw = 0.07 + 0.05 * vn(X / 7, Y / 7);   // two wheel tracks
-              if (rut < rw) c2 = lerp(c2, mulc(D[0], 0.85), 0.7 * (1 - rut / rw) * (0.6 + 0.4 * vn(X / 5, Y / 5)));
-              else if (Math.abs(dn - 0.5) < 0.12 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.5);   // grass on the hump
-              else if (dn < 0.2 && !winter && vn(X / 3, Y / 3) > 0.42) c2 = lerp(c2, G[2], 0.55);
+            if (TXD && !winter) c2 = lerp(dirtAt(X, Y, mulc(lerp(c2, D[1], 0.2), 0.96)), SANDY, 0.3 + 0.2 * vn(X / 20, Y / 16));   // pale, sandy packed earth
+            if (rr >= 5) {   // two wheel ruts, grass on the hump between them
+              const rut = Math.abs(dn - 0.42 - (vn(X / 30, Y / 30) - 0.5) * 0.14), rw = 0.13 + 0.07 * vn(X / 9, Y / 7);   // two wheel tracks
+              if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.74), 0.7 * k * k * (3 - 2 * k) * (0.55 + 0.45 * vn(X / 6, Y / 5))); }   // soft, worn wheel tracks
+              else if (dn < 0.14 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.45);   // grass on the hump between the ruts
             }
-            if (dn > 0.8) c2 = mulc(c2, 0.93);
+            if (!winter && dn > 0.8 && vn(X / 2.5, Y / 2.5) > 0.6) c2 = lerp(c2, G[2], 0.5);   // grass creeping in at the edges
             if (r > 0.982) c2 = lerp(c2, D[4], 0.6);                                           // pebbles
             if (winter) c2 = lerp(c2, G[2], dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6);
-            col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 1 : 1.5) + (TXD ? 0.45 : 0.3)));
+            col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 2.6 : 1.5) + (TXD ? 0.15 : 0.3)));
           }
-        } else if (e < 7 && !pv[i]) col = lerp(col, ramp(D, 0.55), 0.38 * (1 - e / 7) * vn(X / 4, Y / 4));   // trampled verge
+        } else if (e < 12 && !pv[i]) { const sp = vn(X / 4, Y / 4) * 0.6 + vn(X / 13, Y / 11) * 0.4; col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.35) : ramp(D, 0.55), Math.max(0, (sp - 0.35) * 1.3) * 0.7 * (1 - e / 12)); }   // dust and sand kicked onto the verge
       }
       // the market square
       const z = ze[i];
       if (z) {
-        const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.16 + (vn(X / 4, Y / 4) - 0.5) * 0.05 : z;   // a ragged, worn rim instead of a drawn circle
+        const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.3 + (vn(X / 4, Y / 4) - 0.5) * 0.1 : z;   // a ragged, worn rim instead of a drawn circle
         if (zr < 1) {
           cobble(X, Y, 5.2);
           let c2 = mulc(ramp(STN, 0.22 + cobId * 0.66), 0.9 + cobLit * 0.5);
@@ -484,10 +488,11 @@ class Ground {
           if (TXC && !winter) { const t0 = ramp(STN, 0.5); c2 = lerp(cobAt(X, Y, t0), t0, 0.3); }
           if (!TXC && z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
           const mud = vn(X / 22, Y / 16) * 0.65 + vn(X / 5, Y / 5) * 0.35;                      // earth and dust trodden over the cobbles, thickest at the edge
-          if (!winter && mud > 0.5 - z * 0.2) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5 + r * 0.3), Math.min(TXC ? 0.4 : 0.8, (mud - 0.5 + z * 0.2) * (TXC ? 1.4 : 2.6)));
+          if (!winter && mud > 0.62 - z * 0.4) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5 + r * 0.3), Math.min(TXC ? 0.4 + 0.45 * Math.max(0, zr - 0.7) / 0.3 : 0.8, (mud - 0.62 + z * 0.4) * (TXC ? 1.6 : 2.6)));   // the setts sink into the earth towards the rim
+          if (!winter && TXC && zr > 0.75 && h(x * 3 + 7, y * 5 + 1) > 0.9) c2 = lerp(c2, G[2], 0.6);   // weeds between the stones
           if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
           col = c2;
-        } else col = lerp(col, TXD && !winter ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5), Math.max(0, Math.min(0.6, 0.4 * (1.06 - z) / 0.06)));
+        } else { const sp = vn(X / 6, Y / 5) * 0.6 + vn(X / 2.5, Y / 2.5) * 0.4, w0 = (1.18 - z) / 0.18; col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.55)), SANDY, 0.25) : ramp(D, 0.5), Math.max(0, Math.min(0.85, w0 * 1.1 - (1 - sp) * 0.6))); }   // trodden earth spilling from the square
       }
       // rivers (they widen into a mouth as they reach the sea)
       const f = sea ? seaF(sea, V(X, Y)) : -1e9;
