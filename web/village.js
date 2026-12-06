@@ -306,7 +306,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex22" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex24" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -442,6 +442,22 @@ class Ground {
         else if (tu > 0.68 && vn((X - 1.2) / 2.6, (Y - 1.2) / 1.8) > 0.74) col = lerp(col, YEL, 0.35);               // its lit, sun-bleached rim
         if (flowers && vn(X / 46 + 3, Y / 34) > 0.6 && h(x * 5 + 1, y * 3 + 7) > 0.972) col = lerp(col, SPK[Math.floor(h(y + 3, x) * SPK.length)], 0.85);
         else if (h(x * 7 + 2, y * 11 + 5) > 0.997) col = lerp(col, ramp(STN, 0.7), 0.8);
+      }
+      if (!winter && !fm[i] && we[i] > 5 && !(pe[i] < 0) && !(ze[i] && ze[i] < 1)) {   // scatter: crisp grass tufts, pebbles and weeds, thickest by paths and houses, lit from the north-west
+        const near = pe[i] < 24 || wm[i] > 0 ? 1 : 0, bare = wm[i] > 90 || pe[i] < 2;
+        const gx = X / 6.5, gy = Y / 4.6, ix = Math.floor(gx), iy = Math.floor(gy), hc = h(ix * 13 + 5, iy * 7 + 3);
+        const cx = (ix + 0.2 + 0.6 * h(ix + 31, iy)) * 6.5, cy = (iy + 0.25 + 0.5 * h(iy + 17, ix)) * 4.6, dx = X - cx, dy = Y - cy;
+        const dens = (bare ? 0.12 : 0.34 + near * 0.22) * (0.6 + 0.8 * vn(X / 40 + 7, Y / 30));
+        if (hc < dens && !bare) {   // a tuft: dark at its root, blades lit on the sunny side, its shadow to the south-east
+          if (Math.abs(dx) < 2.4 - Math.max(0, -dy) * 0.35 && dy < 0.8 && dy > -3.6) col = dy > -0.6 ? mulc(col, 0.66) : dx < 0.2 ? lerp(mulc(col, 1.12), YEL, 0.22) : mulc(col, 0.86);
+          else if (dx > 0.8 && dx < 3.6 && dy > 0 && dy < 1.8) col = mulc(col, 0.8);
+        } else if (hc > 1 - (bare ? 0.16 : 0.05 + near * 0.06)) {   // a pebble: pale on top, dark beneath
+          const d = Math.hypot(dx, dy * 1.4);
+          if (d < 1.5) col = lerp(col, dx + dy < 0 ? ramp(STN, 0.85) : ramp(STN, 0.45), 0.85);
+          else if (d < 2.4 && dx > 0 && dy > 0) col = mulc(col, 0.78);
+        } else if (!bare && hc > 0.6 && hc < 0.6 + 0.04 * (1 + near) && Math.hypot(dx, dy) < 1.6) {   // a weed or a flower head
+          col = flowers && h(ix, iy + 5) > 0.5 ? lerp(col, SPK[Math.floor(h(iy, ix + 3) * SPK.length)], 0.8) : lerp(col, [58, 82, 34], 0.7);
+        }
       }
       if (rm[i]) { const t = rm[i] / 255; col = lerp(col, ramp(STN, vn(X / 10, Y / 10)), Math.min(1, t * 1.4) * (0.6 + 0.4 * vn(X / 6, Y / 6))); }
       if (wm[i]) {   // trodden earth round the houses, frayed into the grass
@@ -631,10 +647,15 @@ class Ground {
               col = mulc(col, 0.93 + 0.14 * (vn(X / 60, Y / 46) * 0.6 + vn(X / 23, Y / 19) * 0.4));                                     // long darker and lighter reaches
               if (depth < 0.35) { col = lerp(col, [112, 106, 78], (1 - depth / 0.35) * 0.5); if (depth < 0.2 && h(x * 3 + 5, y * 7 + 3) > 0.9) col = mulc(col, 0.82); }   // silt and stones seen through the shallows
             }
-            col = lerp(col, [150, 172, 164], 0.1 + 0.16 * vn(X / 70, Y / 70));                       // the sky in it
+            col = lerp(col, [158, 184, 188], 0.08 + 0.3 * Math.max(0, vn(X / 90, Y / 60) - 0.25));      // the sky in it, in broad pale reaches
+            if (!winter && we0 > -12 && we[Math.max(0, i - 5 * cw)] > we[i] + 2) {   // the far bank mirrored: trees and rushes hang upside down in the water, broken by the current
+              const rf = vn(X / 7, Y / 22) * 0.7 + vn(al / 3, ac) * 0.3, k = Math.min(1, (12 + we0) / 6);
+              if (rf > 0.42) col = lerp(col, [30, 50, 34], Math.min(0.55, (rf - 0.42) * 1.6) * k);
+            }
             const st = vn(al / 30 + ac / 23, ac / 7) * 0.6 + vn(al / 70 - ac / 31, ac / 13 + 5) * 0.4, rp = vn(al / 6, ac / 2);   // skewed so the noise lattice never shows as blocks
             if (st > 0.62) col = lerp(col, STREAK, Math.min(0.3, (st - 0.62) * 1.2));
             if (we0 > -1.3) col = lerp(col, [74, 68, 52], 0.5);                                       // the waterline
+            else if (!winter && we0 > -3.2 && vn(al / 5, ac / 2 + 9) > 0.55) col = lerp(col, [214, 220, 206], 0.4);   // a broken lace of foam where the current tugs at the bank
             else if (we0 > -2.4 && !winter) col = lerp(col, [170, 178, 160], 0.22);                    // a wet glint along it
             else if (we0 > -7) col = lerp(col, winter ? mulc(col, 0.86) : [36, 54, 42], (winter ? 1 : 0.4) * (1 - (-we0 - 2.4) / 4.6));   // the dark green bank mirrored in the water
           }
@@ -687,10 +708,12 @@ class Ground {
         const sp = F.sp[k], al = F.al[k], ac = F.ac[k], dp = F.dep[k];
         const a1 = fvn((al - t * sp) / 15 + ac / 11, ac / 2.2), a2 = fvn((al - t * sp * 0.75) / 30 + ac / 21, ac / 7 + 7) * 0.55 + fvn((al - t * sp * 0.9) / 12 - ac / 9 + 3, ac / 4.3 + 1) * 0.45, a3 = fvn((al - t * sp * 1.2) / 6, ac / 1.6 + 3);
         let r = 0, gg = 0, b = 0, a = 0;
-        if (a2 > 0.56) { r = 142; gg = 164; b = 152; a = (a2 - 0.56) * 0.4; }                     // broad slicks of sky
-        else if (a2 < 0.4) { r = 22; gg = 40; b = 30; a = (0.4 - a2) * 0.35; }                  // the troughs
+        if (a2 > 0.54) { r = 156; gg = 180; b = 176; a = (a2 - 0.54) * 0.62; }                     // broad slicks of sky
+        else if (a2 < 0.42) { r = 18; gg = 36; b = 30; a = (0.42 - a2) * 0.5; }                  // the troughs
         if (a1 > 0.84 && a2 > 0.5 && a3 > 0.5) { r = 200; gg = 214; b = 200; a = Math.min(0.22, (a1 - 0.84) * 1.6); }   // a few soft glints
         else if (a3 > 0.88 && a2 > 0.55) { r = 200; gg = 214; b = 210; a = (a3 - 0.88) * 2; }   // a few sparkles
+        const rl = fvn((al - t * sp * 1.1) / 2.6 + ac / 14, ac / 0.9 + 5);
+        if (a < 0.12 && rl > 0.78) { r = 214; gg = 226; b = 218; a = (rl - 0.78) * 0.9; }   // fine ripple lines riding the current
         a *= dp; if (a < 0.01) continue;
         const o = ((y - y0) * w + (x - x0)) * 4; px[o] = r; px[o + 1] = gg; px[o + 2] = b; px[o + 3] = Math.min(255, a * 255 * (F.winter ? 0.7 : 1));
       }
@@ -1702,20 +1725,20 @@ function addYards(world, rng, waters) {
   }
   // the open country: a sparse scatter of boulders, stumps and lone bushes, so no stretch of meadow is bare
   for (let y = 50; y < world.h - 50; y += 60) for (let x = 50; x < world.w - 50; x += 74) {
-    const sd = hashInt(x * 131 + y * 7 + 3), q = sd % 100;
-    if (q > 70) continue;
+    const sd = hashInt(x * 131 + y * 7 + 3), q = sd % 100, busy = hashInt(Math.floor(x / 290) * 17 + Math.floor(y / 230) * 31 + 9) % 100 < 38;   // the country goes in busy and quiet stretches
+    if (q > (busy ? 70 : 22)) continue;
     const px0 = x + ((sd >>> 8) % 60) - 30, py0 = y + ((sd >>> 16) % 46) - 23, c = UVOF(V(px0, py0));
     localTo({ o: { x: px0, y: py0 }, cu: c.u, cv: c.v });
-    if (q < 3) {   // a woodcutter's or farmer's corner: a few things left together where someone works
-      const kit = [["logpile", "stump", "handcart", "debris"], ["haystack", "haystack", "sacks", "cartload"], ["woodpile", "stump", "debris", "rocks"]][(sd >>> 4) % 3];
+    if (busy && q < 9) {   // a woodcutter's or farmer's corner: things left together where someone works, in a loose huddle
+      const kit = [["logpile", "stump", "handcart", "debris", "stump", "woodpile"], ["haystack", "haystack", "sacks", "cartload", "baskets"], ["woodpile", "stump", "debris", "rocks", "logpile"], ["barrels", "crates", "cart", "sacks", "debris"], ["haystack", "fence", "trough", "haystack", "baskets"]][(sd >>> 4) % 5];
       for (let j = 0; j < kit.length; j++) {
-        const kind = kit[j], sz = PSZ[kind] || 5, ang = j * 1.9 + (sd % 7), u = c.u + (j ? Math.cos(ang) * 11 : 0), v = c.v + (j ? Math.sin(ang) * 11 : 0), r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
+        const kind = kit[j], sz = PSZ[kind] || 5, ang = j * 2.2 + (sd % 7), rad = j ? 9 + ((sd >>> (j + 3)) % 9) : 0, u = c.u + Math.cos(ang) * rad, v = c.v + Math.sin(ang) * rad, r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
         if (!clear(...r)) continue;
         const p = XY(u, v); world.objects.push({ type: "prop", kind, seed: (sd + j) % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: TURN.has(kind) && (sd >>> j) & 1 ? "v" : "" }); take(r);
       }
       continue;
     }
-    const kind = q < 18 ? "rocks" : q < 27 ? "stump" : q < 31 ? "debris" : q < 34 ? "logpile" : q < 38 ? "fence" : q < 41 ? "haystack" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
+    const kind = !busy ? (q < 8 ? "rocks" : "bush") : q < 22 ? "rocks" : q < 30 ? "stump" : q < 34 ? "fence" : "bush", sz = kind === "bush" ? 8 : PSZ[kind], r = [c.u - sz / 2, c.u + sz / 2, c.v - sz / 2, c.v + sz / 2];
     if (!clear(...r)) continue;
     if (kind === "bush") world.objects.push({ type: "bush", n: sd % 12, flip: (sd & 1) === 1, x: px0, y: py0 + 1 });
     else world.objects.push({ type: "prop", kind, seed: sd % 4, x: px0, y: py0 + 2, px: px0, py: py0, rot: (sd >> 3) & 1 ? "v" : kind === "fence" ? "u" : "" });
@@ -1850,7 +1873,7 @@ function addYards(world, rng, waters) {
     }
   }
   // the ground where people work is worn bare: a scuffed patch of earth under the woodpile, the cart, the stacked goods
-  const WORN = { woodpile: 1.1, logpile: 1.2, cart: 1.2, cartload: 1.2, handcart: 1, goods: 1, barrels: 0.9, crates: 0.9, sacks: 0.8, debris: 1, trough: 1, laundry: 0.8, stocks: 0.8, hens: 0.9, haystack: 0.9, bench: 0.7, baskets: 0.8, pots: 0.7, stump: 0.6, well: 1.3 };
+  const WORN = { woodpile: 1.1, logpile: 1.2, cart: 1.2, cartload: 1.2, handcart: 1, goods: 1, barrels: 0.9, crates: 0.9, sacks: 0.8, debris: 1, trough: 1, laundry: 0.8, stocks: 0.8, hens: 0.9, haystack: 0.9, bench: 0.7, baskets: 0.8, pots: 0.7, well: 1.3 };
   for (const o of world.objects) {
     if (o.type !== "prop" || o.yard || !WORN[o.kind] || o.px == null) continue;
     const sd = hashInt(Math.round(o.px) * 3 + Math.round(o.py) * 5), k = WORN[o.kind] * (0.8 + (sd % 5) / 10);

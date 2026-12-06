@@ -92,6 +92,14 @@ const A3 = (() => {
       if (k !== "thatch" && hash(Math.floor(s * 2.2), Math.floor(t * 2.2) + seed) > 0.992 - 0.01 * old) c = mix(c, [188, 182, 140], 0.6);   // lichen
       const sag = vn(s / 18 + seed, t / 30);
       if (sag > 0.66) c = mul(c, 1 - (sag - 0.66) * 0.55 * old);                              // a sag where the old roof has settled
+      // wear that reads from afar: each roof its own tint, broad dark weathering, moss and soot, rain streaks down the slope
+      const tr = hash(seed, 13), tg = hash(seed, 29);
+      c = [c[0] * (0.9 + tr * 0.16), c[1] * (0.92 + tg * 0.12), c[2] * (0.92 + (1 - tr) * 0.12)];
+      const bl = vn(s / 9 + seed * 0.7, t / 7 + 3);
+      if (bl > 0.52) c = mix(mul(c, 1 - (bl - 0.52) * 0.6 * old), k === "thatch" ? [92, 86, 52] : [92, 96, 68], Math.min(0.35, (bl - 0.52) * 0.9 * old));
+      else if (bl < 0.26 && k !== "thatch") c = mix(c, [190, 176, 150], (0.26 - bl) * 0.6 * old);   // sun-bleached
+      const rs = vn(s / 1.5 + seed, t / 12);
+      if (rs > 0.64) c = mul(c, 1 - (rs - 0.64) * 0.55);
     }
     return c;
   }
@@ -788,11 +796,12 @@ const A3 = (() => {
     { k: "brick" },
     { k: "timber", c: [210, 196, 170], tc: [92, 60, 44] },
   ];
-  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [156, 96, 72] }];
+  const ROW_ROOFS = [{ k: "tile" }, { k: "slate" }, { k: "tile", c: C.dtile }, { k: "shingle" }, { k: "tile", c: [156, 96, 72] },
+    { k: "tile", c: [168, 118, 74] }, { k: "tile", c: [120, 92, 72] }, { k: "slate", c: [104, 100, 96] }, { k: "shingle", c: [110, 92, 72] }];   // ochre, moss-darkened and brown tiles, weathered slate and old shingle
   // a unit's look follows from its width, depth and design number, so a town reuses a small set of sprites
   function rowSpec(u) {
     const v = u.v | 0, k = v * 7 + u.w * 3 + u.d;
-    return { w: u.w, d: u.d, h: [24, 28, 32, 36, 40][v] + (u.w % 4 === 1 ? 4 : 0), roof: (k >> 1) % 2 ? "v" : "u", pal: (k * 5 + 3) % 7, seed: k % 20, back: !!u.back, shop: !!u.shop, chim: k % 3 !== 0 };
+    return { w: u.w, d: u.d, h: [24, 28, 32, 36, 40][v] + (u.w % 4 === 1 ? 4 : 0), roof: (k >> 1) % 2 ? "v" : "u", pal: (k * 5 + 3) % 7, seed: k % 36, back: !!u.back, shop: !!u.shop, chim: k % 3 !== 0 };
   }
   function rowModel(u) {
     const sp = rowSpec(u);
@@ -805,7 +814,7 @@ const A3 = (() => {
     else front.push(door(1.8, 0, 4.4, 9), win(w - 6, 4, 3.8, 5.5));
     for (const fl of floors) { front.push(win(2, fl + 3.5, 3.6, 5.5)); if (w > 13) front.push(win(w - 5.8, fl + 3.5, 3.6, 5.5)); side.push(win(d / 2 - 2, fl + 3.5, 3.6, 5)); }
     m.box(-w / 2, w / 2, -d / 2, d / 2, 0, h, walls, { top: null, dec: { v: front, u: side } });
-    const roof = ROW_ROOFS[(sp.seed >> 2) % ROW_ROOFS.length];
+    const roof = ROW_ROOFS[(sp.seed * 5 + sp.pal) % ROW_ROOFS.length];
     if (sp.roof === "v") m.gable(-w / 2, w / 2, -d / 2, d / 2, h, w * 0.72, "v", roof, 1.2, walls, [win(w / 2 - 1.6, h + 2.5, 3.2, 4)]);
     else {
       m.gable(-w / 2, w / 2, -d / 2, d / 2, h, d * 0.42, "u", roof, 1.2, walls);
