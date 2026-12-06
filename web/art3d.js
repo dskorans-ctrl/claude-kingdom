@@ -1063,6 +1063,47 @@ const A3 = (() => {
       for (let i = 0; i < 5; i++) m.box((-6 + i * 2.6) * K, (-4.4 + i * 2.6) * K, -2.4 * K, 2.4 * K, 4.6 * K, (5.8 + hash(seed * 7 + i, 3) * 1.4) * K, { k: "flat", c: [[176, 84, 54], [196, 166, 70], [104, 126, 60], [150, 112, 70], [180, 150, 96]][(i + seed) % 5] }, {});
       for (let i = 0; i < 6; i++) { const u0 = (-8 + i * 16 / 6) * K, u1 = u0 + 16 / 6 * K, c = i % 2 ? [226, 214, 186] : cloth;
         m.face([[u0, -5 * K, 11.4 * K], [u1, -5 * K, 11.4 * K], [u1, 5 * K, 9.2 * K], [u0, 5 * K, 9.2 * K]], { k: "flat", c }, [(u0 + u1) / 2, 0, 0]); }
+    } else if (kind === "reeds") {       // a clump of rushes: slim spikes leaning every way, a few with brown seed heads
+      const n = 26 + Math.floor(r(1) * 12);
+      for (let i = 0; i < n; i++) {
+        const a = r(10 + i) * 6.28, d = Math.sqrt(r(20 + i)) * 6, u = Math.cos(a) * d, v = Math.sin(a) * d, hgt = 5 + r(30 + i) * 6 * (1 - d / 9);
+        const c = mix([128, 150, 70], [196, 188, 112], r(50 + i) * 0.8);
+        const lu = (r(40 + i) - 0.5) * 2.4, lv = (r(45 + i) - 0.5) * 2.4, ap = [u + lu, v + lv, hgt];   // a blade leaning a little: a slim three-sided spike, lit as a plant (no wall-foot or eave shading)
+        for (let k = 0; k < 3; k++) { const a0 = k / 3 * 6.28 + a, a1 = (k + 1) / 3 * 6.28 + a; m.face([[u + Math.cos(a0) * 0.9, v + Math.sin(a0) * 0.9, 0], [u + Math.cos(a1) * 0.9, v + Math.sin(a1) * 0.9, 0], ap], { k: "flat", c }, [u, v, hgt * 0.3], { eave: false, zb: -9 }); }
+        if (r(60 + i) < 0.15) m.prism(u, v, 0.45, 0.45, hgt - 0.4, hgt + 1.4, 4, { k: "flat", c: [104, 70, 42] });
+      }
+    } else if (kind === "rocks") {       // a few weathered boulders half sunk in the grass
+      const n = 2 + Math.floor(r(1) * 3);
+      for (let i = 0; i < n; i++) { const a = r(10 + i) * 6.28, d = i ? 2.5 + r(20 + i) * 3 : 0, rr = (i ? 1.4 : 2.6) + r(30 + i) * 1.6, hh = rr * (0.7 + r(40 + i) * 0.5), u = Math.cos(a) * d, v = Math.sin(a) * d, c = mul([150, 144, 132], 0.85 + r(50 + i) * 0.3);
+        m.prism(u, v, rr, rr * 0.72, 0, hh, 6, { k: "stone", c }); m.cone(u, v, rr * 0.72, hh, rr * 0.35, 6, { k: "stone", c: mul(c, 1.08) }); }
+    } else if (kind === "stump") {       // a felled tree: the stump, and the trunk sawn into lengths beside it
+      m.prism(0, 0, 2.6, 2.2, 0, 2.6, 9, { k: "logs", c: [112, 86, 60] }); m.prism(0, 0, 2.2, 2.2, 2.6, 2.7, 9, { k: "flat", c: [184, 150, 104] });
+      for (let i = 0; i < 1 + Math.floor(r(2) * 2); i++) m.box(3.5, 11 + r(3 + i) * 3, -4 - i * 2.4, -2 - i * 2.4, 0, 2, { k: "logs", c: [120, 92, 62] }, { top: { k: "logs", c: [132, 102, 68] } });
+    } else if (kind === "laundry") {     // a washing line between two posts
+      for (const u of [-9, 9]) m.box(u - 0.5, u + 0.5, -0.5, 0.5, 0, 10, { k: "planks", c: [104, 80, 56] }, {});
+      m.box(-9, 9, -0.12, 0.12, 9.2, 9.45, { k: "flat", c: [200, 190, 170] }, {});
+      const CL = [[226, 220, 204], [176, 70, 58], [96, 120, 150], [214, 196, 140], [230, 226, 214]];
+      let u = -8;
+      while (u < 7) { const w = 2.4 + r(60 + u) * 2.6, hgt = 3 + r(70 + u) * 2.5, c = CL[Math.floor(r(80 + u) * CL.length)];
+        m.face([[u, 0, 9.2], [Math.min(8.4, u + w), 0, 9.2], [Math.min(8.4, u + w), 0, 9.2 - hgt], [u, 0, 9.2 - hgt]], { k: "flat", c }, [u + w / 2, -1, 0]);
+        m.face([[Math.min(8.4, u + w), 0, 9.2], [u, 0, 9.2], [u, 0, 9.2 - hgt], [Math.min(8.4, u + w), 0, 9.2 - hgt]], { k: "flat", c: mul(c, 0.8) }, [u + w / 2, 1, 0]);
+        u += w + 0.8 + r(90 + u) * 1.5; }
+    } else if (kind === "sacks") {       // grain sacks slumped against each other
+      const n = 2 + Math.floor(r(1) * 3);
+      for (let i = 0; i < n; i++) { const u = (i % 3) * 2.8 - 2.8, v = Math.floor(i / 3) * 2.8 + (i % 2) * 0.6, c = mul([184, 164, 120], 0.9 + r(5 + i) * 0.2);
+        m.prism(u, v, 1.5, 1.3, 0, 3, 7, { k: "flat", c }); m.cone(u, v, 1.3, 3, 1.1, 7, { k: "flat", c: mul(c, 1.06) }); }
+    } else if (kind === "trough") {      // a plank water trough
+      m.box(-5, 5, -1.8, 1.8, 0, 2.6, { k: "planks", c: [120, 92, 62] }, { top: { k: "flat", c: [62, 86, 90] } });
+    } else if (kind === "fence") {       // a stretch of old split-rail fence, a post or two gone
+      for (let i = 0; i < 6; i++) { if (i && i < 5 && r(3 + i) < 0.2) continue; const u = -10 + i * 4; m.box(u - 0.45, u + 0.45, -0.45, 0.45, 0, 5.6 - r(9 + i), { k: "planks", c: [112, 88, 62] }, {}); }
+      for (const z of [2.2, 4.4]) m.box(-10, 10 - (r(20 + z) < 0.3 ? 6 : 0), -0.25, 0.25, z, z + 0.6, { k: "planks", c: [126, 98, 68] }, {});
+    } else if (kind === "logpile") {     // timber stacked to season
+      for (let row = 0; row < 3; row++) for (let i = 0; i < 4 - row; i++) m.box(-7, 7, -4 + i * 2.2 + row * 1.1, -2 + i * 2.2 + row * 1.1, row * 1.8, row * 1.8 + 2, { k: "logs", c: [124, 94, 62] }, { top: { k: "logs", c: [138, 106, 70] } });
+    } else if (kind === "handcart") {    // a two-wheeled barrow tipped on its legs
+      m.box(-4, 4, -2.4, 2.4, 2.2, 3, { k: "planks", c: [128, 96, 64] }, {});
+      for (const sd of [-1, 1]) m.box(-4, 4, sd * 2.4 - 0.3, sd * 2.4 + 0.3, 3, 4.4, { k: "planks", c: [116, 88, 58] }, {});
+      for (const sd of [-1, 1]) { const pts = []; for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; pts.push([1 + Math.cos(a) * 2.2, sd * 2.9, 2.2 + Math.sin(a) * 2.2]); } m.face(pts, { k: "flat", c: [74, 58, 42] }, [1, sd * 9, 2.2]); }
+      for (const sd of [-1, 1]) m.box(-9, -4, sd * 1.6 - 0.3, sd * 1.6 + 0.3, 1.2, 1.8, { k: "planks", c: [104, 80, 54] }, {});
     }
     m.anchor = [0, 0];
     return m;
