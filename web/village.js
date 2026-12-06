@@ -103,7 +103,52 @@ function ambient() {
 }
 
 // ------------------------------------------------------------ data
-let data = { villages: [], outskirts: null };
+let data = { villages: [], outskirts: null }, rawData = null;
+// ---- kingdoms: Kingdom 1 counts everything; each later one was founded at a moment and counts only the work since
+// (the server keeps the totals at its founding, numbers only, and they are taken off here)
+let kingdoms = { kingdoms: [{ id: 1, name: "Kingdom 1", created: 0, baseline: null }] };
+let kingdomId = parseInt(params.get("k") || localStorage.getItem("kv-kingdom") || "1", 10) || 1;
+const KCOUNT = ["tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens"];
+const curKingdom = () => kingdoms.kingdoms.find((k) => k.id === kingdomId) || kingdoms.kingdoms[0];
+function applyKingdom(raw) {
+  const K = curKingdom(), B = K && K.baseline; if (!raw || !B) return raw;
+  const villages = [];
+  for (const v of raw.villages || []) {
+    const b = B[v.key], nv = { ...v };
+    for (const c of KCOUNT) nv[c] = Math.max(0, (+v[c] || 0) - ((b && +b[c]) || 0));
+    if (b) nv.first_active = Math.max(+v.first_active || 0, K.created);   // an old project joins this kingdom when it is next worked
+    if (nv.tokens > 0 || (v.live | 0) > 0) villages.push(nv);
+  }
+  let o = raw.outskirts;
+  if (o) { const b = B.__outskirts__ || {}; o = { ...o, tokens: Math.max(0, (+o.tokens || 0) - (+b.tokens || 0)), sessions: Math.max(0, (o.sessions | 0) - (b.sessions | 0)) }; if (o.tokens <= 0 && !(o.live | 0)) o = null; }
+  return { ...raw, villages, outskirts: o };
+}
+const kingdomEl = document.getElementById("kingdom");
+function fillKingdoms() {
+  kingdomEl.innerHTML = "";
+  for (const k of kingdoms.kingdoms) { const op = document.createElement("option"); op.value = k.id; op.textContent = k.name; kingdomEl.appendChild(op); }
+  const op = document.createElement("option"); op.value = "new"; op.textContent = "+ New kingdom"; kingdomEl.appendChild(op);
+  kingdomEl.value = String(curKingdom().id);
+}
+async function loadKingdoms() {
+  try { const r = await fetch("kingdoms.json", { cache: "no-store" }); if (r.ok) kingdoms = await r.json(); } catch (e) { /* keep Kingdom 1 */ }
+  if (!kingdoms.kingdoms.some((k) => k.id === kingdomId)) kingdomId = kingdoms.kingdoms[0].id;
+  fillKingdoms();
+}
+function setKingdom(id) {
+  kingdomId = id; localStorage.setItem("kv-kingdom", String(id)); fillKingdoms();
+  if (!rawData) return;
+  data = applyKingdom(rawData);
+  sceneCache.clear();
+  goTo("overview", "", { reset: true, overlay: `Entering ${curKingdom().name}` });
+}
+kingdomEl.addEventListener("change", async () => {
+  if (kingdomEl.value !== "new") return setKingdom(parseInt(kingdomEl.value, 10));
+  const n = Math.max(...kingdoms.kingdoms.map((k) => k.id)) + 1;
+  if (!confirm(`Found Kingdom ${n}? It starts empty and counts only the work from now on. The others are kept.`)) { fillKingdoms(); return; }
+  try { const r = await fetch("kingdoms/new", { method: "POST" }); if (r.ok) { const res = await r.json(); kingdoms = { kingdoms: res.kingdoms }; return setKingdom(res.new); } } catch (e) { /* fall through */ }
+  fillKingdoms();
+});
 function outskirtsVillage() {
   const o = data.outskirts; if (!o) return null;
   return { key: "__outskirts__", name: "Outskirts", sessions: o.sessions | 0, tokens: +o.tokens || 0, live: o.live | 0,
@@ -1531,7 +1576,8 @@ function emitTown(world, town, cx, cy, key) {
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
     world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 6, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key });
-    if (b.id === "tent") world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
+    const tv = findVillage(key) || {};
+    if (b.id === "tent" && ((+tv.tokens || 0) >= 1.5e6 || tv.live > 0)) world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
     top = Math.min(top, pos.y - m.ay);
     if (!(b.id === "church" && b.stage < 4)) {
       const spots = m.w < 70 ? 1 : m.w < 120 ? 2 : 3;
@@ -1598,6 +1644,16 @@ function addWear(world) {
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o)), U = mt.U || 22, Vv = mt.V || 22, k = o.id === "row" ? 0.75 : 1;
     world.ground.addWear(V(o.x, o.y - (U + Vv) / 4 + 2), (U + Vv) * 0.62 * k + 6, (U + Vv) * 0.33 * k + 4);
   }
+}
+// how much work has gone on round a spot: the tokens of the nearest town (0 out in the wilds). Man-made clutter, the
+// lumber, carts, work sites and campfires, comes with the work, so a new kingdom starts out clean
+function workNear(world, p, reach = 1400) {
+  let best = 0, bd = reach;
+  for (const st of world.settlements || []) {
+    const d = Math.hypot(p.x - st.center.x, (p.y - st.center.y) * 1.7);
+    if (d < bd) { bd = d; const v = findVillage(st.key) || st.v || {}; best = +v.tokens || 0; }
+  }
+  return best;
 }
 function addYards(world, rng, waters) {
   const XY = (u, v) => V(u - v, (u + v) / 2);
@@ -1714,7 +1770,8 @@ function addYards(world, rng, waters) {
     }
     // a couple of props against the walls
     const kinds = civic ? ["crates", "cartload", "barrels", "bench", "sacks", "goods", "pots"] : o.id === "tavern" ? ["barrels", "bench", "goods", "crates", "cart", "sacks", "trough", "pots"] : small ? ["woodpile", "hens", "barrels", "laundry", "haystack", "pots", "sacks", "logpile", "debris", "crates", "hens", "handcart", "baskets", "trough", "fence", "bench"] : ["barrels", "woodpile", "goods", "crates", "laundry", "cartload", "pots", "sacks", "handcart", "bench", "haystack", "debris", "trough", "baskets"];
-    propsAround(h, kinds, civic ? 3 : o.id === "tavern" ? 4 : 2 + (sd % 2), sd);   // a few things kept against the walls, not strewn about
+    const wk = workNear(world, o, 600);
+    propsAround(h, kinds, wk < 2e6 ? 0 : wk < 15e6 ? 1 : civic ? 3 : o.id === "tavern" ? 4 : 2 + (sd % 2), sd);   // a few things kept against the walls, not strewn about
   }
   // the open ground between the houses and out to the fields: lone trees, bushes and the odd haystack, so the grass is never empty
   for (const h of houses) {
@@ -1738,7 +1795,7 @@ function addYards(world, rng, waters) {
     if (q > (busy ? 40 : 12)) continue;
     const px0 = x + ((sd >>> 8) % 60) - 30, py0 = y + ((sd >>> 16) % 46) - 23, c = UVOF(V(px0, py0));
     localTo({ o: { x: px0, y: py0 }, cu: c.u, cv: c.v });
-    if (busy && q < 3) {   // a woodcutter's or farmer's corner: things left together where someone works, in a loose huddle
+    if (busy && q < 3 && workNear(world, V(px0, py0)) >= 30e6) {   // a woodcutter's or farmer's corner: things left together where someone works, in a loose huddle
       const kit = [["logpile", "stump", "handcart", "debris", "stump", "woodpile"], ["haystack", "haystack", "sacks", "cartload", "baskets"], ["woodpile", "stump", "debris", "rocks", "logpile"], ["barrels", "crates", "cart", "sacks", "debris"], ["haystack", "fence", "trough", "haystack", "baskets"]][(sd >>> 4) % 5];
       for (let j = 0; j < kit.length; j++) {
         const kind = kit[j], sz = PSZ[kind] || 5, ang = j * 2.2 + (sd % 7), rad = j ? 9 + ((sd >>> (j + 3)) % 9) : 0, u = c.u + Math.cos(ang) * rad, v = c.v + Math.sin(ang) * rad, r = [u - sz / 2, u + sz / 2, v - sz / 2, v + sz / 2];
@@ -1782,6 +1839,7 @@ function addYards(world, rng, waters) {
       for (let s = 10; s < L0; s += 34) {
         const sd = hashInt(Math.round(a.x + s) * 19 + Math.round(a.y) * 7 + k * 3 + w);
         if (sd % 100 > (paved ? 16 : 7)) continue;
+        if (workNear(world, a) < 15e6) continue;   // carts and sacks by the road only where there is trade
         const kind = kindsR[(sd >>> 5) % kindsR.length], sz = PSZ[kind] || 4.5, side = sd & 1 ? 1 : -1, off = w / 2 * (paved ? 1 : pth[3] || 1) + 5 + sz * 1.15;
         const p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off), c = UVOF(p);
         if (p.x < 30 || p.y < 30 || p.x > world.w - 30 || p.y > world.h - 30) continue;
@@ -1970,6 +2028,7 @@ function addCampfires(world, rng, waters, towns, want) {
     if (world.blockers.some((bk) => p.x > bk.x - 30 && p.x < bk.x + bk.w + 30 && p.y > bk.y - 20 && p.y < bk.y + bk.h + 20)) continue;
     if (world.objects.some((o) => (o.type === "mill" || o.type === "wall" || o.type === "tower" || o.type === "gatehouse") && Math.hypot(p.x - o.x, p.y - o.y) < 60)) continue;
     if (fires.some((f) => Math.hypot(f.x - p.x, f.y - p.y) < 400)) continue;
+    if (workNear(world, p) < 10e6) continue;   // only on the roads of towns that have seen some work
     const o = { type: "campfire", x: p.x, y: p.y, seed: rng.int(1000), seats: 1 + rng.int(3) };
     fires.push(o); world.objects.push(o);
     world.blockers.push({ x: p.x - 30, y: p.y - 20, w: 60, h: 30 });   // the woods keep a clearing round it
@@ -3085,7 +3144,7 @@ function snapshot() {
 function swapTo(W, m, k, how = {}) {
   const from = world, fromMode = mode;
   if (how.fade && from) snapshot();
-  if (from && !how.keepCam) {
+  if (from && !how.keepCam && !how.reset) {
     if (fromMode === "overview" && m === "village") {   // in from the map: the town's centre maps onto its centre
       const st = from.settlements.find((s2) => s2.key === k);
       if (st) { const dx = W.center.x - st.center.x, dy = W.center.y - st.center.y; cam.x += dx; cam.y += dy; cam.awx += dx; cam.awy += dy; }
@@ -3101,7 +3160,7 @@ function swapTo(W, m, k, how = {}) {
   world = W; sig = W.sig;
   A3.detail(m === "overview" ? "lo" : "hi");
   villagers.clear();
-  if (!from) {   // the first scene: where the address or the screenshot parameters say, else the whole map / the town
+  if (!from || how.reset) {   // the first scene (or a new kingdom): where the address or the screenshot parameters say, else the whole map / the town
     if (m === "overview") { cam.x = W.w / 2; cam.y = W.h / 2; cam.zoom = cam.target = 0.25; }
     else { cam.x = W.center.x; cam.y = W.center.y - 30; cam.zoom = cam.target = W.buildings <= 4 ? 2 : 1; }
     if (params.has("zoom")) cam.zoom = cam.target = parseFloat(params.get("zoom"));
@@ -3112,15 +3171,15 @@ function swapTo(W, m, k, how = {}) {
 }
 // go to a scene; the one on show stays (and can still be zoomed and panned) until the new one is ready
 async function goTo(m, k, how = {}) {
-  const token = ++navToken, first = !world;
+  const token = ++navToken, first = !world || !!how.overlay;
   const title = m === "overview" ? "the kingdom" : (findVillage(k) || {}).name || "the village";
-  if (first) { loader(true, 0.03, `Surveying ${title}`); await pause(); await pause(); }
+  if (first) { loader(true, 0.03, how.overlay || `Surveying ${title}`); await pause(); await pause(); }
   building = first;
   const W = await sceneFor(m, k, first ? (p, t) => loader(true, p, t) : null);
   if (token !== navToken) return;
   building = false; loader(false);
   if (!W) { if (m !== "overview") goTo("overview", ""); return; }
-  swapTo(W, m, k, { fade: !first, place: how.place });
+  swapTo(W, m, k, { fade: !first, place: how.place, reset: how.reset });
 }
 // the scene on show has changed (new data, or the season): build it again in the background and swap it in in place
 async function rebuild(opts = {}) {
@@ -3599,7 +3658,7 @@ async function poll() {
   try {
     const r = await fetch("activity.json", { cache: "no-store" });
     if (r.ok) {
-      data = await r.json();
+      rawData = await r.json(); data = applyKingdom(rawData);
       if (building) return;
       if (worldSignature() !== sig || !world) rebuild(); else { syncVillagers(); refreshUI(); }
     }
@@ -3607,6 +3666,7 @@ async function poll() {
 }
 (async function boot() {
   meta = await (await fetch("assets/art.json")).json();
+  if (SIM) kingdomEl.style.display = "none"; else await loadKingdoms();
   await A3.loadTextures("assets/gen/").catch(() => false);   // the painted textures and trees; without them the drawn ones are used
   await poll();
   const hk = decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");

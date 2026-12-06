@@ -15,6 +15,9 @@
   #title h1 { margin: 0; font-size: 26px; font-weight: normal; color: var(--gold); }
   #title div { font-size: 14px; }
   #clock { color: #c9b48a; }
+  #kingdom { position: fixed; top: 14px; left: 16px; z-index: 2; font: inherit; font-size: 12px; color: var(--ink); background: var(--parch);
+             border: 1px solid var(--edge); border-radius: 3px; padding: 1px 4px; cursor: pointer; }
+  #title { top: 40px; }
   #info { top: 14px; right: 16px; font-size: 15px; white-space: pre; font-variant-numeric: tabular-nums; display: none; }
   #back { bottom: 16px; left: 16px; font: inherit; font-size: 16px; color: var(--ink); cursor: pointer; display: none; }
   #back:hover { color: var(--gold); background: rgba(90,68,38,.95); }
@@ -38,6 +41,7 @@
 <canvas id="c"></canvas>
 <div id="loader"><h1>The Kingdom of Claude</h1><div class="bar"><div id="lbar"></div></div><div id="ltext">Loading</div></div>
 <div id="labels"></div>
+<select id="kingdom" title="Kingdoms: each counts the work from its founding on"></select>
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
 <div id="info" class="panel"></div>
 <button id="back" class="panel">&#9664;&nbsp; Kingdom map</button>

@@ -29,3 +29,4 @@ project.godot.bak
 __pycache__/
 data/remote-*.json
 data/remote-*.json.tmp
+data/kingdoms.json

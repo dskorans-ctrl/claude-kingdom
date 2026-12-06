@@ -9,6 +9,7 @@ Serves web/index.html, the art kit in assets/, and the live activity feed at
   python3 web/serve.py --lan           # also reachable from other devices on your network
 """
 import argparse
+import json
 import os
 import sys
 import threading
@@ -20,6 +21,39 @@ sys.path.insert(0, os.path.join(ROOT, "collector"))
 import collect  # noqa: E402
 
 COLLECT_EVERY = 15
+KINGDOMS = os.path.join(ROOT, "data", "kingdoms.json")
+COUNTERS = ("tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens")
+_klock = threading.Lock()
+
+
+def load_kingdoms():
+    try:
+        with open(KINGDOMS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"kingdoms": [{"id": 1, "name": "Kingdom 1", "created": 0, "baseline": None}]}
+
+
+def new_kingdom():
+    """A new kingdom counts only what happens from now on: it keeps today's totals (numbers only) to subtract."""
+    with _klock:
+        ks = load_kingdoms()
+        try:
+            with open(os.path.join(ROOT, "data", "activity.json")) as f:
+                act = json.load(f)
+        except (OSError, ValueError):
+            act = {"villages": [], "outskirts": None}
+        base = {v["key"]: {c: v.get(c, 0) for c in COUNTERS} for v in act.get("villages", [])}
+        o = act.get("outskirts")
+        if o:
+            base["__outskirts__"] = {"tokens": o.get("tokens", 0), "sessions": o.get("sessions", 0)}
+        nid = max(k["id"] for k in ks["kingdoms"]) + 1
+        ks["kingdoms"].append({"id": nid, "name": f"Kingdom {nid}", "created": time.time(), "baseline": base})
+        tmp = KINGDOMS + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(ks, f)
+        os.replace(tmp, KINGDOMS)
+        return ks, nid
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -38,8 +72,28 @@ class Handler(SimpleHTTPRequestHandler):
             return os.path.join(ROOT, p.lstrip("/"))
         return os.path.join(ROOT, "web", "__missing__")
 
+    def do_GET(self):
+        if self.path.split("?", 1)[0] == "/kingdoms.json":
+            return self._json(load_kingdoms())
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] == "/kingdoms/new":
+            ks, nid = new_kingdom()
+            return self._json({**ks, "new": nid})
+        self.send_error(404)
+
+    def _json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def end_headers(self):
-        if self.path.startswith("/activity.json") or self.path in ("/", "/index.html", "/village.js", "/art3d.js"):
+        p = self.path.split("?", 1)[0]
+        if p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/index.html", "/village.js", "/art3d.js"):
             self.send_header("Cache-Control", "no-store")
         else:
             self.send_header("Cache-Control", "max-age=3600")
