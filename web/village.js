@@ -123,7 +123,7 @@ function applyKingdom(raw) {
   if (o) { const b = B.__outskirts__ || {}; o = { ...o, tokens: Math.max(0, (+o.tokens || 0) - (+b.tokens || 0)), sessions: Math.max(0, (o.sessions | 0) - (b.sessions | 0)) }; if (o.tokens <= 0 && !(o.live | 0)) o = null; }
   return { ...raw, villages, outskirts: o };
 }
-const kingdomEl = document.getElementById("kingdom");
+const kingdomEl = document.getElementById("kingdom") || document.createElement("select");   // a page cached from before kingdoms still runs
 function fillKingdoms() {
   kingdomEl.innerHTML = "";
   for (const k of kingdoms.kingdoms) { const op = document.createElement("option"); op.value = k.id; op.textContent = k.name; kingdomEl.appendChild(op); }
@@ -362,7 +362,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex25" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex26" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -474,8 +474,8 @@ class Ground {
         else if (TXG) { const sw = vn(X / 46, Y / 34) * 0.7 + vn(X / 12, Y / 9) * 0.3; if (sw > 0.48) col = lerp(col, lerp(YEL, DRY, 0.45), Math.min(0.6, (sw - 0.48) * 2.2)); else if (sw < 0.3) col = mulc(lerp(col, G[0], 0.25), 0.94); }   // sun-dried swathes over the painted lawn
         if (TXG) {   // broad dry olive drifts and scuffed bare ground, so the meadow is a patchwork rather than one green
           const mac = vn(X / 260 + 5, Y / 190 + 3) * 0.6 + vn(X / 70 + 2, Y / 52) * 0.28 + vn(X / 18, Y / 14) * 0.12;
-          if (mac > 0.47) col = lerp(col, lerp(YEL, DRY, 0.35 + (mac - 0.47) * 1.1), Math.min(0.72, (mac - 0.47) * 3));
-          else if (mac < 0.4) col = mulc(lerp(col, [62, 88, 40], Math.min(0.5, (0.4 - mac) * 2.6)), 1 - (0.4 - mac) * 0.5);   // lush, darker hollows
+          if (mac > 0.46) col = lerp(col, lerp(YEL, DRY, 0.35 + (mac - 0.46) * 1.3), Math.min(0.8, (mac - 0.46) * 3.6));
+          else if (mac < 0.41) col = mulc(lerp(col, [58, 86, 38], Math.min(0.6, (0.41 - mac) * 3)), 1 - (0.41 - mac) * 0.6);   // lush, darker hollows
           const ol = vn(X / 120 + 9, Y / 90 + 4); if (ol > 0.6) col = lerp(col, [128, 128, 72], Math.min(0.3, (ol - 0.6) * 1.6));   // olive drifts
           const bp = vn(X / 60 + 11, Y / 44) * 0.7 + vn(X / 9, Y / 7) * 0.3; if (bp > 0.645) col = lerp(col, lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.3), Math.min(0.85, (bp - 0.645) * 4.2));
         }
@@ -534,7 +534,7 @@ class Ground {
           const kind = (fm[i] - 1) % 4, tu = Y + X / 2, tv = Y - X / 2, summer = seasonName === "summer";
           const edge = !fm[i - 3] || !fm[i + 3] || !fm[i - 3 * cw] || !fm[i + 3 * cw];
           const tl = TXF ? (() => { const t = A3.texAt("wheat", tv * 1.2, tu * 1.2), m = A3.texMean("wheat"); return (t[0] + t[1] + t[2]) / (m[0] + m[1] + m[2]); })() : 0.9 + 0.2 * h(x * 3, y * 5);
-          const patch = vn(X / 34, Y / 26), rowQ = tu / (kind === 1 ? 7 : 5.5), fq = rowQ - Math.floor(rowQ);
+          const patch = vn(X / 34, Y / 26), rowQ = tu / (kind === 1 ? 7 : 6.5), fq = rowQ - Math.floor(rowQ);
           if (edge) col = TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5);
           else {
             if (kind === 0) {   // wheat: gold, greener in patches, darker where it has lodged
@@ -560,8 +560,11 @@ class Ground {
               if (vn(tv / 14 + tu / 40, tu / 3) > 0.72) col = mulc(col, 1.06);
             }
             if (!summer) col = lerp(col, F[kind % 3], seasonName === "spring" ? 0.7 : 0.45);
-            if (kind !== 1) col = mulc(col, 0.88 + 0.16 * Math.sin(Math.PI * fq) + (fq < 0.5 ? 0.03 : -0.02));   // each row lit on its sunny flank
-            if (!fm[i - 6] || !fm[i - 6 * cw]) col = mulc(col, 0.82);   // the crop's own shadow along the headland
+            if (kind !== 1) {   // drilled rows that read from afar: a lit crest, a shaded flank, dark earth in the furrow
+              col = mulc(col, 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
+              if (fq < 0.13 && kind !== 2) col = lerp(col, mulc(ramp(D, 0.2 + vn(X / 5, Y / 5) * 0.2), 0.7), 0.55 * (1 - fq / 0.13));
+            }
+            if (!fm[i - 5] || !fm[i - 5 * cw]) col = mulc(col, 0.74); else if (!fm[i - 9] || !fm[i - 9 * cw]) col = mulc(col, 0.88);   // the crop's own shadow along the headland
           }
         }
         if (false) {
@@ -607,7 +610,7 @@ class Ground {
             if (TXD && !winter) c2 = lerp(dirtAt(X, Y, mulc(lerp(c2, D[1], 0.2), 0.96)), SANDY, 0.3 + 0.2 * vn(X / 20, Y / 16));   // pale, sandy packed earth
             if (rr >= 5) {   // two wheel ruts, grass on the hump between them
               const rut = Math.abs(dn - 0.42 - (vn(X / 30, Y / 30) - 0.5) * 0.14), rw = 0.13 + 0.07 * vn(X / 9, Y / 7);   // two wheel tracks
-              if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.74), 0.7 * k * k * (3 - 2 * k) * (0.55 + 0.45 * vn(X / 6, Y / 5))); }   // soft, worn wheel tracks
+              if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.6), 0.85 * k * k * (3 - 2 * k) * (0.6 + 0.4 * vn(X / 6, Y / 5))); if (rut < rw * 0.35 && vn(X / 14 + 3, Y / 10) > 0.7) c2 = lerp(c2, [92, 90, 78], 0.5); }   // deep wheel tracks, a puddle's sheen where they hold water   // soft, worn wheel tracks
               else if (dn < 0.14 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.45);   // grass on the hump between the ruts
             }
             if (!winter && dn > 0.8 && vn(X / 2.5, Y / 2.5) > 0.6) c2 = lerp(c2, G[2], 0.5);   // grass creeping in at the edges
