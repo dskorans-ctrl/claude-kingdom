@@ -68,37 +68,50 @@ function greenShade(g, list, day, spr, k = 1) {
   g.globalAlpha = (0.3 + 0.14 * day) * k;   // a house sits in its own soft shade: earth darkened where the walls meet it
   for (const o of list) if (o.type === "building" || o.type === "mill") { const sp = spr(o); if (!sp) continue; const rw = sp.w * 0.5, rh = rw * 0.4; g.drawImage(ao, o.x - rw, o.y - rh * 1.25, rw * 2, rh * 2); }
 }
-// fine grass at screen resolution: a grey grain texture (blades and clumps, no colour of its own) soft-lit over the open
-// meadow only, so close up the lawn shows its tussocks instead of a smooth wash. Drawn into each ground tile as it is painted
-const grassImg = new Image(); let grassReady = false; grassImg.onload = () => { grassReady = true; }; grassImg.src = "assets/gen/grass_detail.png";
-let detailTmp = null;
+// fine detail at screen resolution: grey grain textures (no colour of their own) laid with "overlay" over the parts of the
+// ground they belong to, so close up the lawn shows its tussocks and the corn its drilled rows instead of a smooth wash.
+// Each layer: its texture, the mask that says where it goes, how many world units one texture pixel spans, and its angle
+const DETAIL = [
+  { src: "assets/gen/grass_detail.png", mask: "grassMask", S: 150 / 512, rot: 0, a: 0.85 },
+  { src: "assets/gen/crop_detail.png", mask: "cropMask", S: (6.5 / Math.hypot(1, 0.5)) / 25.5, rot: Math.atan2(-1, 2), a: 0.95 },   // rows 6.5 apart in u+v/2, running along the field
+];
+for (const d of DETAIL) { d.img = new Image(); d.ok = false; d.img.onload = () => { d.ok = true; liveKey = ""; }; d.img.src = d.src; }
+let detailTmp = null, liveDetail = null, liveKey = "";
+// paint every ready layer into t (a canvas as big as the target, transform M), masked
+function detailInto(t, M, gr, sx, sy, ex, ey) {
+  const tg = t.getContext("2d"), C = gr.cell;
+  tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalCompositeOperation = "source-over"; tg.clearRect(0, 0, t.width, t.height);
+  let any = false;
+  const u = detailTmp2(t.width, t.height), ug = u.getContext("2d");
+  for (const d of DETAIL) {
+    const mk = gr[d.mask]; if (!d.ok || !mk) continue;
+    ug.setTransform(1, 0, 0, 1, 0, 0); ug.globalCompositeOperation = "source-over"; ug.clearRect(0, 0, u.width, u.height);
+    ug.setTransform(M); const pat = ug.createPattern(d.img, "repeat");
+    pat.setTransform(new DOMMatrix().rotateSelf(d.rot * 180 / Math.PI).scaleSelf(d.S, d.S)); ug.fillStyle = pat;
+    ug.fillRect(sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
+    ug.globalCompositeOperation = "destination-in"; ug.imageSmoothingEnabled = true; ug.drawImage(mk, sx, sy, ex - sx, ey - sy, sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
+    tg.globalAlpha = d.a; tg.drawImage(u, 0, 0); tg.globalAlpha = 1; any = true;
+  }
+  return any;
+}
+let detailTmpB = null;
+function detailTmp2(w, h) { const u = detailTmpB || (detailTmpB = document.createElement("canvas")); if (u.width !== w || u.height !== h) { u.width = w; u.height = h; } return u; }
+// into a ground tile as it is painted
 function grassDetail(g, gr, sx, sy, ex, ey, L, px) {
-  if (!grassReady || !gr.grassMask || L < 0.75) return;
+  if (L < 0.75) return;
   const t = detailTmp || (detailTmp = document.createElement("canvas")); if (t.width !== px) { t.width = px; t.height = px; }
-  const tg = t.getContext("2d"), C = gr.cell, M = g.getTransform();
-  tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalCompositeOperation = "source-over"; tg.clearRect(0, 0, px, px);
-  tg.setTransform(M); const pat = tg.createPattern(grassImg, "repeat"), S = 150 / 1024;   // the texture spans 150 world units
-  pat.setTransform(new DOMMatrix([S, 0, 0, S, 0, 0])); tg.fillStyle = pat; tg.fillRect(sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
-  tg.globalCompositeOperation = "destination-in"; tg.imageSmoothingEnabled = true; tg.drawImage(gr.grassMask, sx, sy, ex - sx, ey - sy, sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
+  if (!detailInto(t, g.getTransform(), gr, sx, sy, ex, ey)) return;
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "overlay"; g.globalAlpha = Math.min(0.85, 0.5 + 0.25 * (L - 0.75)); g.drawImage(t, 0, 0); g.restore();
 }
-// the same over the live village ground: the grain is built for the screen once per camera position, then laid on each frame
-let liveDetail = null, liveKey = "";
+// over the live village ground: built for the screen once per camera position, laid on each frame
 function grassDetailLive(ctx, gr, seen) {
-  if (!grassReady || !gr.grassMask) return;
   const M = ctx.getTransform(), L = Math.hypot(M.a, M.b); if (L < 0.75) return;
-  const W = ctx.canvas.width, H = ctx.canvas.height, key = [W, H, M.a.toFixed(4), M.e.toFixed(1), M.f.toFixed(1), gr.grassMask.width].join(",");
+  const W = ctx.canvas.width, H = ctx.canvas.height, key = [W, H, M.a.toFixed(4), M.e.toFixed(1), M.f.toFixed(1), gr.cw, !!gr.grassMask, !!gr.cropMask].join(",");
   const t = liveDetail || (liveDetail = document.createElement("canvas"));
   if (key !== liveKey) {
     if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
-    const tg = t.getContext("2d"), C = gr.cell;
-    tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalCompositeOperation = "source-over"; tg.clearRect(0, 0, W, H);
-    tg.setTransform(M); const pat = tg.createPattern(grassImg, "repeat"), S = 150 / 1024;
-    pat.setTransform(new DOMMatrix([S, 0, 0, S, 0, 0])); tg.fillStyle = pat;
-    const sx = Math.max(0, Math.floor(seen.x / C) - 2), sy = Math.max(0, Math.floor(seen.y / C) - 2), ex = Math.min(gr.cw, Math.ceil((seen.x + seen.w) / C) + 2), ey = Math.min(gr.ch, Math.ceil((seen.y + seen.h) / C) + 2);
-    if (ex <= sx || ey <= sy) return;
-    tg.fillRect(sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
-    tg.globalCompositeOperation = "destination-in"; tg.imageSmoothingEnabled = true; tg.drawImage(gr.grassMask, sx, sy, ex - sx, ey - sy, sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
+    const C = gr.cell, sx = Math.max(0, Math.floor(seen.x / C) - 2), sy = Math.max(0, Math.floor(seen.y / C) - 2), ex = Math.min(gr.cw, Math.ceil((seen.x + seen.w) / C) + 2), ey = Math.min(gr.ch, Math.ceil((seen.y + seen.h) / C) + 2);
+    if (ex <= sx || ey <= sy || !detailInto(t, M, gr, sx, sy, ex, ey)) return;
     liveKey = key;
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "overlay"; ctx.globalAlpha = Math.min(0.85, 0.5 + 0.25 * (L - 0.75)); ctx.drawImage(t, 0, 0); ctx.restore();
@@ -402,7 +415,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex28" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex29" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -413,6 +426,9 @@ class Ground {
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = this.cw; cv.height = this.ch; cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close && bmp.close();
     if (mb) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(mb, 0, 0); mb.close && mb.close(); } else this.grassMask = null;
+    this.cropMask = null;
+    if (rec.crop) { try { const cb = await createImageBitmap(rec.crop); const mc = this.cropMask = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
+    else if (seasonName === "summer") return false;
     this.flow = rec.flow; this.flowCanvas = null; this.flowAt = -1; this.season = seasonName;
     return true;
   }
@@ -420,8 +436,8 @@ class Ground {
   save() {
     if (typeof indexedDB === "undefined" || !this.canvas || !this.flow) return;
     const key = this.storeKey(this.season), flow = this.flow;
-    const gm = this.grassMask;
-    this.canvas.toBlob((png) => { if (!png) return; if (!gm) Store.put(key, { png, flow }); else gm.toBlob((mask) => { if (mask) Store.put(key, { png, flow, mask }); }, "image/png"); }, "image/png");
+    const gm = this.grassMask, cm = this.cropMask, blob = (c) => new Promise((res) => c ? c.toBlob(res, "image/png") : res(null));
+    Promise.all([blob(this.canvas), blob(gm), blob(cm)]).then(([png, mask, crop]) => { if (png) Store.put(key, { png, flow, mask, crop }); });
   }
   render(seasonName) { for (const _ of this.steps(seasonName)); }
   // the same painting a few rows at a time, giving the page back between slices; false if alive() said to stop
@@ -434,7 +450,7 @@ class Ground {
   lowCopy(k) {
     const g = Object.assign(Object.create(Ground.prototype), this);
     g.cell = this.cell * k; g.cw = Math.ceil(this.w / g.cell); g.ch = Math.ceil(this.h / g.cell);
-    g.canvas = null; g.grassMask = null; g._m = null; g.flow = null; g.flowCanvas = null; g.season = "";
+    g.canvas = null; g.grassMask = null; g.cropMask = null; g._m = null; g.flow = null; g.flowCanvas = null; g.season = "";
     return g;
   }
   *steps(seasonName) {
@@ -473,7 +489,7 @@ class Ground {
     };
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = cw; cv.height = ch;
-    const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data, mim = new ImageData(cw, ch), mpx = mim.data;
+    const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data, mim = new ImageData(cw, ch), mpx = mim.data, cim = new ImageData(cw, ch), cpx = cim.data;
     const SHALLOW = [96, 120, 100], DEEP = [34, 68, 70], GLINT = [196, 212, 204], STREAK = [118, 140, 124];
     const ICE = [[176, 194, 212], [198, 212, 226], [222, 230, 238]];
     const sea = this.sea, SEA = winter ? [[104, 128, 142], [76, 100, 116], [52, 72, 88]] : [[78, 112, 112], [50, 84, 92], [30, 54, 68]];
@@ -603,8 +619,9 @@ class Ground {
             }
             if (!summer) col = lerp(col, F[kind % 3], seasonName === "spring" ? 0.7 : 0.45);
             if (kind !== 1) {   // drilled rows that read from afar: a lit crest, a shaded flank, dark earth in the furrow
-              col = mulc(col, 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
-              if (fq < 0.13 && kind !== 2) col = lerp(col, mulc(ramp(D, 0.2 + vn(X / 5, Y / 5) * 0.2), 0.7), 0.55 * (1 - fq / 0.13));
+              const soft = summer && kind !== 2;   // in summer the wheat and barley take their rows from the painted crop texture laid over them
+              col = mulc(col, soft ? 0.9 + 0.12 * Math.sin(Math.PI * fq) : 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
+              if (!soft && fq < 0.13 && kind !== 2) col = lerp(col, mulc(ramp(D, 0.2 + vn(X / 5, Y / 5) * 0.2), 0.7), 0.55 * (1 - fq / 0.13));
             }
             if (!fm[i - 5] || !fm[i - 5 * cw]) col = mulc(col, 0.74); else if (!fm[i - 9] || !fm[i - 9 * cw]) col = mulc(col, 0.88);   // the crop's own shadow along the headland
           }
@@ -788,10 +805,13 @@ class Ground {
       if (!winter) {   // how much of this is open meadow, for the fine grass laid over it at screen resolution (see grassDetail)
         const m = fm[i] || rm[i] || (ze[i] && ze[i] < 1.2) ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
         mpx[i * 4 + 3] = m * 255;
+        const fk = fm[i] ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
+        if ((fk === 0 || fk === 3) && fm[i - 3] && fm[i + 3] && fm[i - 3 * cw] && fm[i + 3 * cw]) cpx[i * 4 + 3] = 255;
       }
     } }
     ctx.putImageData(im, 0, 0);
     if (!winter) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(mim, 0, 0); } else this.grassMask = null;
+    if (!winter && seasonName === "summer") { const mc = this.cropMask || (this.cropMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(cim, 0, 0); } else this.cropMask = null;
     // open water, kept row by row for the moving layer drawn each frame
     const rowPtr = new Int32Array(ch + 1); { let k = 0; for (let y = 0; y <= ch; y++) { while (k < wl.length && wl[k] < y * cw) k++; rowPtr[y] = k; } }
     this.flow = { idx: Int32Array.from(wl), al: Float32Array.from(wal), ac: Float32Array.from(wac), dep: Float32Array.from(wdp), sp: Float32Array.from(wsp), rowPtr, winter };
