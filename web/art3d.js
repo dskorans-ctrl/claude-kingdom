@@ -388,7 +388,7 @@ const A3 = (() => {
     const shp = faces.filter((f) => !f.noshadow).map((f) => f.pts.map((p) => { const q = proj(ground(p)); sx0 = Math.min(sx0, q[0]); sx1 = Math.max(sx1, q[0]); sy0 = Math.min(sy0, q[1]); sy1 = Math.max(sy1, q[1]); return q; }));
     sx0 = Math.floor(sx0) - 6; sy0 = Math.floor(sy0) - 6; sx1 = Math.ceil(sx1) + 6; sy1 = Math.ceil(sy1) + 6;
     const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
-    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 0.7}px)`; sgx.fillStyle = "#18222c";   // a crisp, cool shadow: the blue sky lights what the sun does not
+    const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 1.05}px)`; sgx.fillStyle = "#18222c";   // a crisp, cool shadow: the blue sky lights what the sun does not
     sgx.beginPath();
     for (const q0 of shp) {   // every outline wound the same way, so faces seen from behind add to the shadow instead of cutting holes in it
       let ar = 0; for (let i = 0; i < q0.length; i++) { const a = q0[i], b = q0[(i + 1) % q0.length]; ar += a[0] * b[1] - b[0] * a[1]; }
@@ -976,7 +976,7 @@ const A3 = (() => {
       const bx0 = swap ? -x1 : x0, bx1 = swap ? -x0 : x1;
       sx0 = Math.floor(Math.min(sx0, bx0)) - 6; sy0 = Math.floor(Math.min(sy0, y0)) - 6; sx1 = Math.ceil(Math.max(sx1, bx1)) + 6; sy1 = Math.ceil(Math.max(sy1, y1)) + 6;
       const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
-      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.2}px)`; sg.fillStyle = "#182528"; sg.beginPath();
+      const sg = sc.getContext("2d"); sg.filter = `blur(${OUT * 1.6}px)`; sg.fillStyle = "#182528"; sg.beginPath();
       for (const s of sh) {
         if (s.tri) { s.tri.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sg.lineTo(X, Y); else sg.moveTo(X, Y); }); sg.closePath(); }
         else { sg.moveTo((s.x + s.rx - sx0) * OUT, (s.y - sy0) * OUT); sg.ellipse((s.x - sx0) * OUT, (s.y - sy0) * OUT, s.rx * OUT, s.ry * OUT, -0.12, 0, Math.PI * 2); }

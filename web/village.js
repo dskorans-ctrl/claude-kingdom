@@ -55,6 +55,17 @@ const fImg = (n, s) => img(`assets/forest/${s}/f${n}.png`);
 // one once: drop the outer pixel ring, mute the colours to match the terrain, and build a soft
 // cast shadow from its silhouette (sun in the north-west, shadows fall to the south-east).
 let aoCanvas = null;
+// the ground darkened under trees and bushes: a broad pool under the crown, a tight dark ring round the foot, and a little
+// shade under every yard prop. k scales it (the tiled wide view draws a touch lighter, as it does the rest)
+function greenShade(g, list, day, spr, k = 1) {
+  const ao = aoSprite();
+  g.globalAlpha = (0.2 + 0.12 * day) * k;
+  for (const o of list) if (o.type === "forest") { const sp = spr(o); if (!sp) continue; const rw = Math.max(10, sp.w * 0.42), rh = rw * 0.42; g.drawImage(ao, o.x - rw + 3, o.y - rh * 0.6, rw * 2, rh * 2); }
+  g.globalAlpha = (0.42 + 0.18 * day) * k;
+  for (const o of list) if (o.type === "forest") g.drawImage(ao, o.x - 7, o.y - 3.2, 14, 6.4);
+  else if (o.type === "bush") g.drawImage(ao, o.x - 8, o.y - 3.6, 16, 7.2);
+  else if (o.type === "prop" && o.yard) { const rw = Math.max(5, (o.w + o.d) * 0.45); g.drawImage(ao, o.cx.x - rw, o.cx.y - rw * 0.42, rw * 2, rw * 0.84); }
+}
 function aoSprite() {
   if (aoCanvas) return aoCanvas;
   const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
@@ -3331,6 +3342,7 @@ class Tiles {
     for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; g.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
+    greenShade(g, list, day, (o) => spriteFor(o, ss), 0.85);
     g.globalAlpha = 0.38 + 0.42 * day;
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp || !sp.shadow) continue;
@@ -3444,7 +3456,8 @@ function draw(dt, dpr, vs) {
   for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
-  ctx.globalAlpha = 0.36 + 0.32 * day;   // cast shadows: clear, but open enough to see the ground through
+  greenShade(ctx, list, day, spriteOf);
+  ctx.globalAlpha = 0.4 + 0.36 * day;   // cast shadows: clear, but open enough to see the ground through
   for (const o of list) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
