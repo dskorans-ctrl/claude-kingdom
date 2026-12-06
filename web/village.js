@@ -593,6 +593,7 @@ function wanderBetween(a, b, rng) {
 }
 
 function layoutTown(plan, seed, opts) {
+  plan.forEach((b, i) => { b.idx = i; });   // the order things were built in (the last is the newest)
   const rng = rngOf(seed), n = plan.length;
   let rows = opts.outskirts || n <= 5 ? [0] : n <= 14 ? [-1, 0, 1] : n <= 26 ? [-2, -1, 0, 1, 2] : [-3, -2, -1, 0, 1, 2, 3];
   if (opts.river === "town" && rows.length === 3) rows = [-1, 0, 1, 2];   // a row across the river, so it runs through the town
@@ -1310,7 +1311,7 @@ function emitTown(world, town, cx, cy, key) {
   let idx = 0;
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
-    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 6, face: l.k === "h" ? "u" : "v" });
+    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 6, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key });
     top = Math.min(top, pos.y - m.ay);
     if (!(b.id === "church" && b.stage < 4)) {
       const spots = m.w < 70 ? 1 : m.w < 120 ? 2 : 3;
@@ -1349,7 +1350,7 @@ function emitTown(world, town, cx, cy, key) {
       if (t0 < 1) pieces.push([t0, 1]);
       for (const [s0, s1] of pieces) {
         const n = Math.max(1, Math.ceil((s1 - s0) * len / 22));
-        for (let j = 0; j < n; j++) { const q0 = at(s0 + (s1 - s0) * j / n), q1 = at(s0 + (s1 - s0) * (j + 1) / n); world.objects.push({ type: "wall", kind: town.wallKind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1 }); }
+        for (let j = 0; j < n; j++) { const q0 = at(s0 + (s1 - s0) * j / n), q1 = at(s0 + (s1 - s0) * (j + 1) / n); world.objects.push({ type: "wall", kind: town.wallKind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: key }); }
       }
       for (const [c0, c1] of cuts) for (const t of [c0, c1]) { const p = at(Math.max(0, Math.min(1, t))); world.objects.push({ type: "tower", kind: town.wallKind, tall: false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
       const pv = local[i];
@@ -1365,7 +1366,7 @@ function emitTown(world, town, cx, cy, key) {
   const bbox = { x: Math.min(...xs), y: Math.min(...ys) - 60, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) + 60 };
   g.yard = node(exits.sw); g.site = site >= 0 ? site : (g.doors[0] ?? 0);
   world.buildings += town.lots.length;
-  return { key, graph: g, center: V(cx, cy), top: Math.min(top, cy - 60), exits, bbox, poly: outer || poly, inner: poly, wallGates };
+  return { key, graph: g, center: V(cx, cy), top: Math.min(top, cy - 60), exits, bbox, poly: outer || poly, inner: poly, wallGates, size: town.lots.length + (town.terraces || []).length };
 }
 
 // yards and props around houses: a fenced garden or paddock beside each house where there is room, and
@@ -1793,6 +1794,7 @@ function buildVillage(v) {
   const mainRoads = town.paths.filter((p) => p.width >= SW + 4).map((p) => p.pts.map((q) => V(q.x + cx, q.y + cy)));
   for (const p of town.paths) if (!p.hidden) roadPts.push(...p.pts.map((q) => V(q.x + cx, q.y + cy)));
   addLandmarks(world, st, v, roadPts, waters, toLocal);
+  planWorks(world, st); world.roads = roads.filter((r) => r && r.length > 3);
   addGardens(world, st, rng, roadPts, waters);
   const n = plan.length;
   addFarms(world, rng, st, roads.concat(mainRoads), Math.min(14, 3 + Math.floor(n / 2.5)), waters, n >= 8 ? 1 + Math.floor(n / 14) : 0);
@@ -1882,7 +1884,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
     }
     if (!best) continue;
     const { p, face } = best;
-    world.objects.push({ type: "building", id: mk.id, stage: mk.stage, x: p.x, y: p.y, m: mt, variant: hashInt(hashStr(v.key) + 77) % 6, face, lm: true });
+    world.objects.push({ type: "building", id: mk.id, stage: mk.stage, x: p.x, y: p.y, m: mt, variant: hashInt(hashStr(v.key) + 77) % 6, face, lm: true, town: st.key });
     if (mk.id === "dock") world.blockers.push({ x: p.x - 70, y: p.y - 50, w: 140, h: 56 });
     else world.blockers.push({ x: p.x - R * 1.05, y: p.y - U - 10, w: R * 2.1, h: U + 12 });
     if (mk.id === "keep") for (let k = 0; k < 2 + mk.stage; k++) world.glows.push({ x: p.x + (k - 1) * 14, y: p.y - U * 0.55 - k * 6, s: 0.6 });
@@ -2400,7 +2402,8 @@ function buildOverview(list) {
   const onMountain = (p) => world.terrain.some((t) => t.covered(p.x, p.y));
   world.onMountain = onMountain;
   for (const pk of peaks) world.blockers.push({ x: pk.x - pk.w * 0.6, y: pk.y - pk.w * 0.75, w: pk.w * 1.2, h: pk.w * 0.8, peak: true });
-  S.forEach((st, i) => { addLandmarks(world, st, list[i], roadPts, waters, loc); addGardens(world, st, rngOf(hashStr(list[i].key) ^ 0x9a7d), roadPts, waters); });
+  S.forEach((st, i) => { addLandmarks(world, st, list[i], roadPts, waters, loc); addGardens(world, st, rngOf(hashStr(list[i].key) ^ 0x9a7d), roadPts, waters); planWorks(world, st); });
+  world.roads = roads.filter((r) => r.length > 3);
   S.forEach((st, i) => {
     const ends = Object.values(st.exits).map((e) => { const d = GP(V(e.x - st.center.x, e.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return [e, SP(V(GP(e).x + d.x / l * 160, GP(e).y + d.y / l * 160))]; });
     addFarms(world, rngOf(hashStr(list[i].key) ^ 0xfa53), st, ends.concat(roads.filter((r) => r.some((p) => gdist(p, st) < st.radius + 500))), Math.min(9, 2 + Math.floor(towns[i].lots.length / 2)), waters, towns[i].lots.length >= 5 ? 1 : 0, 2);
@@ -2421,6 +2424,63 @@ function buildOverview(list) {
     return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
   }, O);
   return world;
+}
+
+// ------------------------------------------------------------ works and travellers
+// What a town builds while it is being worked: its newest house, its keep, dock or mine, and a stretch of its wall, in
+// turn. The one under way shows half-built in scaffolding, rising as the builders bring timber and stone.
+function planWorks(world, st) {
+  const mine = world.objects.filter((o) => o.town === st.key);
+  const houses = mine.filter((o) => o.type === "building" && !o.lm && o.idx >= 0).sort((a, b) => b.idx - a.idx);
+  const walls = mine.filter((o) => o.type === "wall");
+  const k = Math.floor(walls.length * 0.37), run = walls.slice(k, k + 3);   // a few lengths of wall together
+  const picks = [houses[0], ...mine.filter((o) => o.lm)].filter(Boolean).map((o) => [o]);
+  if (run.length) picks.push(run);
+  st.site0 = st.graph.site;
+  st.works = picks.map((objs) => ({ objs, o: objs[0], node: st.graph.nearest(V(objs[0].x, objs[0].y + 8)) }));
+}
+const WORK_S = 45;   // seconds to raise one thing
+function worksTick(t) {
+  for (const st of world.settlements) {
+    if (!st.works) continue;
+    for (const w of st.works) for (const o of w.objs) o.cons = 0;
+    const live = st.v && (st.v.live | 0) > 0;
+    if (!live || !st.works.length) { st.graph.site = st.site0; continue; }
+    const k = Math.floor(t / WORK_S + (hashStr(st.key) % 7)) % st.works.length, w = st.works[k];
+    for (const o of w.objs) o.cons = 0.3 + 0.65 * ((t / WORK_S) % 1);
+    st.graph.site = w.node;
+  }
+}
+// Merchants on foot and carts with their horses, going from town to town along the roads (in a village, in and out of it)
+class Traveller {
+  constructor(roads, seed) {
+    const r = this.rng = rngOf(seed);
+    this.cart = r() < 0.4; this.load = r.int(6); this.row = r.int(18); this.speed = this.cart ? 19 : 24;
+    this.take(roads[r.int(roads.length)], -1); this.i = r.int(Math.max(1, this.pts.length - 1)); this.x = this.pts[this.i].x; this.y = this.pts[this.i].y;
+    this.wait = r.range(0, 3); this.anim = 0; this.face = 0; this.flip = false;
+  }
+  take(pts, from) { this.pts = pts; this.dir = from === 0 ? 1 : from > 0 ? -1 : (this.rng() < 0.5 ? 1 : -1); this.i = from === 0 ? 0 : from > 0 ? pts.length - 1 : 0; }
+  update(dt, roads) {
+    if (this.wait > 0) { this.wait -= dt; return; }
+    const j = this.i + this.dir, t = this.pts[j];
+    if (!t) { this.end(roads); return; }
+    const dx = t.x - this.x, dy = t.y - this.y, d = Math.hypot(dx, dy), step = this.speed * dt;
+    if (d > 0.01) { const du = dy + dx / 2, dv = dy - dx / 2; this.face = Math.abs(du) > Math.abs(dv) ? (du > 0 ? 0 : 2) : (dv > 0 ? 1 : 3); this.flip = dx < 0; }
+    if (d <= step) { this.x = t.x; this.y = t.y; this.i = j; } else { this.x += dx / d * step; this.y += dy / d * step; }
+    this.anim += dt;
+  }
+  end(roads) {   // at the end of a road: rest a while, then go on along another that starts here, or turn back
+    this.wait = this.rng.range(2, 7);
+    const here = V(this.x, this.y), next = [];
+    for (const r of roads) { if (r === this.pts) continue; if (dist(r[0], here) < 90) next.push([r, 0]); else if (dist(r[r.length - 1], here) < 90) next.push([r, 1]); }
+    if (next.length && this.rng() < 0.8) { const [r, e] = next[this.rng.int(next.length)]; this.take(r, e); this.x = r[this.i].x; this.y = r[this.i].y; }
+    else this.dir = -this.dir;
+  }
+}
+function travellersFor(world) {
+  const roads = world.roads || []; if (!roads.length) return [];
+  const n = world.kind === "overview" ? Math.min(40, Math.round(roads.length * 1.6)) : Math.min(10, 2 + roads.length * 2);
+  return Array.from({ length: n }, (_, i) => new Traveller(roads, hashInt(i * 7919 + 17)));
 }
 
 // ------------------------------------------------------------ villagers (port of villager.gd)
@@ -2555,9 +2615,18 @@ function syncVillagers() {
   if (!world) return;
   for (const st of world.settlements) {
     const v = findVillage(st.key) || {}; st.v = v.key ? v : st.v;
-    let walkers = v.live | 0, carriers = v.live_subagents | 0;
-    if (world.kind === "overview") { const n = Math.min(12, walkers * 2 + carriers); walkers = n - Math.floor(n / 3); carriers = Math.floor(n / 3); }
-    walkers = Math.min(24, walkers); carriers = Math.min(24, carriers);
+    // townsfolk about their business in every town, more of them the bigger it is; a town being worked (live sessions)
+    // is busier still, and its builders carry timber and stone to whatever is going up
+    const live = v.live | 0, size = st.size || 1, active = live > 0;
+    let walkers, carriers;
+    if (world.kind === "overview") {
+      walkers = Math.min(5, 1 + Math.floor(size / 9)) + Math.min(6, live * 2);
+      carriers = active ? Math.min(6, 2 + (v.live_subagents | 0)) : 0;
+    } else {
+      walkers = Math.min(14, 2 + Math.floor(size / 3)) + Math.min(12, live * 3);
+      carriers = active ? Math.min(24, 3 + live + (v.live_subagents | 0) * 2) : 0;
+    }
+    if (v.outskirts) { walkers = Math.min(walkers, 4 + live); carriers = 0; }
     const have = villagers.get(st.key) || [], w = have.filter((x) => !x.carrier), c = have.filter((x) => x.carrier);
     const fit = (arr, want, carrier) => { while (arr.length > want) arr.pop(); while (arr.length < want) arr.push(new Villager(st.graph, carrier, hashStr(st.key) + arr.length * 31 + (carrier ? 7 : 0))); };
     fit(w, walkers, false); fit(c, carriers, true);
@@ -2796,8 +2865,8 @@ class Tiles {
 function spriteFor(o, ss) {
   return o.type === "forest" ? A3.grove(o.n % 10, ss)
     : o.type === "bush" ? A3.bush(o.n % 12, ss)
-    : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss))
-    : o.type === "wall" ? A3.wall(o.pa, o.pb, o.kind, ss)
+    : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0))
+    : o.type === "wall" ? A3.wall(o.pa, o.pb, o.kind, ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0)
     : o.type === "tower" ? A3.tower(o.kind, o.tall, ss)
     : o.type === "gatehouse" ? A3.gatehouse(o, ss)
     : o.type === "mill" ? A3.mill(ss)
@@ -2830,16 +2899,24 @@ function draw(dt, dpr, vs) {
     if (tiled && STILL.has(o.type)) continue;
     if (o.type === "wall" || o.type === "bridge" || o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h) list.push(o);
   }
+  worksTick(performance.now() / 1000);
   for (const arr of villagers.values()) for (const vg of arr) { vg.update(dt); list.push({ type: "villager", vg, y: vg.y, x: vg.x }); }
+  if (!world.travellers) world.travellers = travellersFor(world);
+  for (const tr of world.travellers) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
   A3.frameStart(30);
   const sharp = s > 1.2;   // more than one screen pixel per world unit: the quick sprites would look soft
-  const spriteOf = (o) => {
+  const spriteOf0 = (o) => {
     if (sharp) { A3.detail("hi"); const sp = spriteFor(o, ss); if (sp) return sp; }
     A3.detail("lo"); const lo = spriteFor(o, ss); if (lo || !sharp) return lo;
     A3.detail("hi"); return null;
+  };
+  const spriteOf = (o) => {   // a half-built thing whose next stage is not drawn yet shows as it stands finished meanwhile
+    let sp = spriteOf0(o);
+    if (!sp && o.cons) { const c = o.cons; o.cons = 0; sp = spriteOf0(o); o.cons = c; }
+    return sp;
   };
   const at = (o) => objAt(o);
   // 1. soft cast shadows and contact shade, under everything
@@ -2874,6 +2951,17 @@ function draw(dt, dpr, vs) {
       drawMill(ctx, o, ss, tnow);
     } else if (o.type === "mountain") {
       const mc = mountainCanvas(o, ss); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
+    } else if (o.type === "traveller") {
+      const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
+      if (t.cart) {
+        A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
+        if (sp.shadow) { ctx.globalAlpha = 0.32 + 0.4 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
+        ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
+      } else if (sheet.complete) {
+        const pose = t.wait > 0 ? 0 : 4 + (Math.floor(t.anim * 5) % 2), bob = t.wait > 0 ? 0 : (Math.floor(t.anim * 6) % 2 ? 0 : -1);
+        if (t.flip) { ctx.save(); ctx.translate(x, y + bob); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
+        else ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, x - 17, y + bob - 32, 34, 34);
+      }
     } else if (o.type === "villager" && sheet.complete) {
       const v = o.vg, x = Math.round(v.x), y = Math.round(v.y + v.bob - bridgeLift(v.x, v.y));
       if (v.flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, v.pose * 34, v.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }

@@ -579,6 +579,47 @@ const A3 = (() => {
   }
   const modelOf = (id, stage, variant) => id === "church" ? church(stage, variant) : id === "keep" ? castle(stage, variant) : id === "dock" ? dockModel(stage, variant) : id === "mine" ? mineModel(stage, variant) : house(id, variant);
 
+  // ---------------------------------------------------------------- a merchant's cart on the road: a horse and a two-wheeled cart
+  // built heading +u; turned to any of the four ways along the grid (0 +u, 1 +v, 2 -u, 3 -v)
+  function turned(m, dir) {
+    if (!dir) return m;
+    const T = [null, (p) => [p[1], p[0], p[2]], (p) => [-p[0], -p[1], p[2]], (p) => [-p[1], -p[0], p[2]]][dir];
+    const o = new Model(m.seed);
+    for (const f of m.f) {
+      const pts = f.pts.map(T), c = pts.reduce((a, q) => [a[0] + q[0] / pts.length, a[1] + q[1] / pts.length, a[2] + q[2] / pts.length], [0, 0, 0]), n = T(f.n);
+      o.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow });
+    }
+    o.anchor = m.anchor; return o;
+  }
+  function wheel(m, u, v, r, mat) {
+    const pts = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; pts.push([u + Math.cos(a) * r, v, r + Math.sin(a) * r]); }
+    m.face(pts, mat, [u, v - Math.sign(v) * 3, r]);
+  }
+  function cartModel(load) {
+    const m = new Model(1700 + load), horse = { k: "flat", c: load % 2 ? [104, 72, 46] : [70, 52, 40] }, dark = { k: "flat", c: [46, 36, 30] }, wood = { k: "planks", c: [128, 96, 62] };
+    // the horse, out in front
+    m.box(9, 23, -2.6, 2.6, 8, 14, horse);
+    for (const [a, b] of [[10, -1.8], [10, 1.8], [21.5, -1.8], [21.5, 1.8]]) m.box(a - 0.9, a + 0.9, b - 0.9, b + 0.9, 0, 8.5, horse, { top: null });
+    m.face([[21, -1.6, 13], [21, 1.6, 13], [26, 1.6, 20], [26, -1.6, 20]], horse, [22, 0, 10]);   // the neck
+    m.face([[21, -1.6, 13], [26, -1.6, 20], [27.5, -1.6, 17], [23, -1.6, 10]], horse, [24, 3, 15]);
+    m.face([[21, 1.6, 13], [26, 1.6, 20], [27.5, 1.6, 17], [23, 1.6, 10]], horse, [24, -3, 15]);
+    m.box(25.5, 30, -1.4, 1.4, 16, 20, horse);   // the head
+    m.box(24, 26.5, -0.5, 0.5, 18, 21.5, dark);   // the mane
+    m.box(7.5, 9, -0.5, 0.5, 9, 13, dark, { top: null });   // the tail
+    // shafts, the cart and its wheels
+    for (const sd of [-1, 1]) m.box(-2, 20, sd * 3.4 - 0.4, sd * 3.4 + 0.4, 9, 9.8, wood);
+    m.box(-14, 2, -5, 5, 6, 7.5, wood);
+    for (const sd of [-1, 1]) m.box(-14, 2, sd * 5 - 0.6, sd * 5 + 0.6, 7.5, 11, wood, { top: null });
+    m.box(-14, -13, -5, 5, 7.5, 11, wood, { top: null });
+    for (const sd of [-1, 1]) wheel(m, -6, sd * 6.2, 5, { k: "flat", c: [84, 62, 42] });
+    // the load: sacks and barrels, or a canvas tilt
+    if (load % 3 === 0) { m.box(-13, 1, -4.4, 4.4, 7.5, 13, { k: "plaster", c: [214, 204, 180] }, { top: null }); m.gable(-13, 1, -4.4, 4.4, 13, 3.5, "u", { k: "flat", c: [222, 212, 188] }, 0.4, { k: "plaster", c: [214, 204, 180] }); }
+    else if (load % 3 === 1) { for (const [a, b] of [[-10, -2.2], [-10, 2.2], [-4, -2.2], [-4, 2.2]]) m.prism(a, b, 2.2, 2.2, 7.5, 13, 8, { k: "planks", c: [120, 84, 52] }); }
+    else { for (const [a, b, h] of [[-11, -2, 11.5], [-7, 2, 12], [-3, -1.6, 11]]) m.box(a - 2.6, a + 2.6, b - 2.4, b + 2.4, 7.5, h, { k: "flat", c: [176, 156, 118] }); }
+    m.anchor = [0, 0];
+    return m;
+  }
+
   // ---------------------------------------------------------------- rowhouses
   // one narrow house of a terrace; neighbours share walls, so each differs in height, colour and roof
   // spec: { w, d, h, roof: "u" (eaves to the street) | "v" (gable to the street), pal, seed, back, chim, shop }
@@ -982,6 +1023,44 @@ const A3 = (() => {
     m.anchor = [0, 0];
     return m;
   }
+  // ---------------------------------------------------------------- under construction
+  // the same model built only up to a height (level of 8 of its full height), with timber scaffolding round it
+  function building3(m, level) {
+    if (!level || level >= 8) return m;
+    let zmax = 0, u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const f of m.f) for (const p of f.pts) { zmax = Math.max(zmax, p[2]); if (p[2] < 1) { u0 = Math.min(u0, p[0]); u1 = Math.max(u1, p[0]); v0 = Math.min(v0, p[1]); v1 = Math.max(v1, p[1]); } }
+    const zc = Math.max(4, zmax * level / 8), o = new Model(m.seed);
+    for (const f of m.f) {
+      if (Math.min(...f.pts.map((p) => p[2])) >= zc) continue;
+      let pts = f.pts;
+      if (Math.max(...pts.map((p) => p[2])) > zc) {   // clip the face to z <= zc
+        const out = [];
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length], ia = a[2] <= zc, ib = b[2] <= zc;
+          if (ia) out.push(a);
+          if (ia !== ib) { const t = (zc - a[2]) / (b[2] - a[2]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, zc]); }
+        }
+        if (out.length < 3) continue;
+        pts = out;
+      }
+      const c = pts.reduce((a, q) => [a[0] + q[0] / pts.length, a[1] + q[1] / pts.length, a[2] + q[2] / pts.length], [0, 0, 0]);
+      o.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top != null ? Math.min(f.top, zc) : f.top, nosnow: true });
+    }
+    if (isFinite(u0)) {
+      const P = { k: "flat", c: [96, 74, 50] }, L = { k: "planks", c: [150, 118, 80] }, g = 2.5, a = u0 - g, b = u1 + g, c0 = v0 - g, c1 = v1 + g, top = zc + 5;
+      const posts = []; for (const [p0, p1, q] of [[a, b, c1], [a, b, c0]]) { const n = Math.max(1, Math.round((p1 - p0) / 14)); for (let i = 0; i <= n; i++) posts.push([p0 + (p1 - p0) * i / n, q]); }
+      for (const [p0, p1, q] of [[c0, c1, a], [c0, c1, b]]) { const n = Math.max(1, Math.round((p1 - p0) / 14)); for (let i = 1; i < n; i++) posts.push([q, p0 + (p1 - p0) * i / n]); }
+      for (const [u, v] of posts) o.box(u - 0.6, u + 0.6, v - 0.6, v + 0.6, 0, top, P, { top: null });
+      for (let z = 8; z < top; z += 8) {   // ledgers all round, and a plank walk at each lift on the two near sides
+        o.box(a - 0.4, b + 0.4, c1 - 0.4, c1 + 0.4, z - 0.6, z, P); o.box(b - 0.4, b + 0.4, c0, c1, z - 0.6, z, P);
+        o.box(a - 0.4, b + 0.4, c0 - 0.4, c0 + 0.4, z - 0.6, z, P); o.box(a - 0.4, a + 0.4, c0, c1, z - 0.6, z, P);
+      }
+      o.box(a, b, c1 - 0.2, c1 + 2.6, top - 5.6, top - 5, L); o.box(b - 0.2, b + 2.6, c0, c1, top - 5.6, top - 5, L);
+    }
+    o.anchor = m.anchor; o.U = m.U; o.V = m.V; o.chims = [];
+    return o;
+  }
+
   // ---------------------------------------------------------------- caches and the public face
   const cache = new Map();
   let deadline = Infinity;   // sprites are built a few at a time, so a new view never stalls a frame for long
@@ -1007,8 +1086,8 @@ const A3 = (() => {
     meta,
     frameStart: (ms) => { deadline = performance.now() + ms; },
     pending: () => performance.now() > deadline,
-    building: (id, stage, variant, face, season) => get(`b${id}|${stage}|${variant}|${face}|${season}`, () => {
-      let m = modelOf(id, stage, variant);
+    building: (id, stage, variant, face, season, level = 0) => get(`b${id}|${stage}|${variant}|${face}|${season}|${level}`, () => {
+      let m = building3(modelOf(id, stage, variant), level);
       if (face === "u") m = m.mirror();
       return render(m, season);
     }),
@@ -1019,7 +1098,7 @@ const A3 = (() => {
     rowMeta: (u) => { const sp = rowSpec(u); const w = sp.w, d = sp.d, top = sp.h + (sp.roof === "v" ? sp.w * 0.72 : sp.d * 0.42) + 2; return { w: Math.round(w + d), h: Math.round((w + d) / 2 + top), ax: Math.round((w + d) / 2), ay: Math.round((w + d) / 2 + top), U: w, V: d }; },
     grove: (n, season) => get(`g${n}|${season}`, () => grove(n, season)),
     bush: (n, season) => get(`b${n}|${season}`, () => grove(n, season, true)),
-    wall: (pa, pb, kind, season) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}`, () => { const m = wallModel(pa, pb, kind); m.anchor = [0, 0]; const r = render(m, season); return r; }),
+    wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
     prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (rot === "v") m = m.mirror(); return render(m, season); }),
@@ -1028,5 +1107,6 @@ const A3 = (() => {
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
     bridgeDeck: (o, al) => { const B = bridgeShape(o); return B.deck(al / SQ2); },
     mill: (season) => get(`m${season}`, () => render(millModel(), season)),
+    cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, () => render(turned(cartModel(load), dir), season)),
   };
 })();
