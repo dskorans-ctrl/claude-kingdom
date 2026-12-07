@@ -3240,6 +3240,7 @@ function placeVillages(list) {
 // round its east side down to the south-west town and on to the sea; streams join them; and the west river runs straight
 // down to the river past the far-west town instead of looping back.
 const HAND = {
+  hills: [[3960, 846, 340, 1], [4190, 860, 300], [3760, 810, 300, 1], [3810, 560, 300, 1], [4010, 1113, 320]],   // [x, base y, width, crest]: round the two springs east of the windmill
   main: [[-1817, -2084], [-1558, -1825], [-1252, -1543], [-970, -1284], [-758, -1049], [-570, -813], [-429, -555], [-287, -343], [-52, -225], [207, -108], [371, 128], [419, 434], [348, 810], [183, 1139], [19, 1375], [42, 1704], [230, 2034], [513, 2339], [771, 2575], [866, 2716]],
   fall: [[-3299, -1213], [-3064, -1049], [-2734, -931], [-2405, -837], [-2146, -696], [-1991, -484], [-1916, -249], [-1916, -13], [-1981, 245], [-2146, 481], [-2400, 690], [-2620, 860], [-2790, 1020], [-2880, 1150],
     [-2913, 1209], [-2944, 1273], [-2988, 1324], [-3030, 1380], [-3053, 1444], [-3021, 1508], [-2973, 1552], [-2924, 1602], [-2883, 1659], [-2842, 1719], [-2792, 1769], [-2756, 1831], [-2737, 1896], [-2746, 1962], [-2771, 2027], [-2802, 2091], [-2836, 2150], [-2885, 2205], [-2936, 2247], [-2975, 2308], [-2945, 2366], [-2894, 2408], [-2847, 2468], [-2829, 2534], [-2787, 2592], [-2748, 2653], [-2713, 2716], [-2733, 2781], [-2742, 2794]],
@@ -3324,6 +3325,8 @@ function buildOverview(list) {
   const peaks = [], ranges = [];
   { const ps = L.wall.map((pk) => ({ ...pk, ...loc(pk) })).filter((pk) => inView(pk, 1300)); if (ps.length) { ranges.push({ peaks: ps, wall: true, id: 0 }); peaks.push(...ps); } }
   for (const rg of L.ranges) { const ps = rg.peaks.map((pk) => ({ ...pk, ...loc(pk) })); if (ps.some((pk) => inView(pk, 900))) { ranges.push({ peaks: ps, id: rg.id + 1000 }); peaks.push(...ps); } }
+  // a small range of hills drawn in by hand, east of the windmill, that two streams run down out of (land coordinates)
+  { const ps = HAND.hills.map(([x, y, w, crest]) => ({ x, y, w, crest: !!crest })).map((pk) => ({ ...pk, ...loc(pk) })); ranges.push({ peaks: ps, id: 9001 }); peaks.push(...ps); }
 
   // ---- rivers: the land's own, bent where a town stands on one so that it runs in through the town's channel
   const waters = [];
