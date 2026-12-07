@@ -76,8 +76,18 @@ function greenShade(g, list, day, spr, k = 1) {
 const DETAIL = [
   { src: "assets/gen/grass_detail.png", mask: "grassMask", S: 150 / 512, rot: 0, a: 0.85 },
   { src: "assets/gen/crop_detail.png", mask: "cropMask", S: (6.5 / Math.hypot(1, 0.5)) / 25.5, rot: Math.atan2(-1, 2), a: 0.95 },   // rows 6.5 apart in u+v/2, running along the field
+  { src: "assets/gen/dirt.png", mask: "dirtMask", S: 256 / 1024, sy: 0.5, rot: 0, a: 0.75, neutral: 1.4 },   // grit and pebbles in the bare earth, at screen resolution
+  { src: "assets/gen/cobble.png", mask: "cobMask", S: 110 / 1024, sy: 0.5, rot: 0, a: 1, neutral: 1.25 },   // the setts, each stone drawn at screen resolution over the flat stone tone the ground leaves for them
 ];
-for (const d of DETAIL) { d.img = new Image(); d.ok = false; d.img.onload = () => { d.ok = true; liveKey = ""; }; d.img.src = d.src; }
+// a colour texture made into a grey one centred on mid-grey, so laid on with "overlay" it brings light and shade, not colour
+function neutralOf(img, k) {
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d"); g.drawImage(img, 0, 0); const im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+  let m = 0; for (let i = 0; i < d.length; i += 4) m += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; m /= d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, Math.min(255, 128 + (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 - m) * k)); d[i] = d[i + 1] = d[i + 2] = v; }
+  g.putImageData(im, 0, 0); return c;
+}
+for (const d of DETAIL) { const im = new Image(); d.img = im; d.ok = false; im.onload = () => { if (d.neutral) d.img = neutralOf(im, d.neutral); d.ok = true; liveKey = ""; }; im.src = d.src; }
 let detailTmp = null, liveDetail = null, liveKey = "";
 // paint every ready layer into t (a canvas as big as the target, transform M), masked
 function detailInto(t, M, gr, sx, sy, ex, ey) {
@@ -89,7 +99,7 @@ function detailInto(t, M, gr, sx, sy, ex, ey) {
     const mk = gr[d.mask]; if (!d.ok || !mk) continue;
     ug.setTransform(1, 0, 0, 1, 0, 0); ug.globalCompositeOperation = "source-over"; ug.clearRect(0, 0, u.width, u.height);
     ug.setTransform(M); const pat = ug.createPattern(d.img, "repeat");
-    pat.setTransform(new DOMMatrix().rotateSelf(d.rot * 180 / Math.PI).scaleSelf(d.S, d.S)); ug.fillStyle = pat;
+    pat.setTransform(new DOMMatrix().rotateSelf(d.rot * 180 / Math.PI).scaleSelf(d.S, d.S * (d.sy || 1))); ug.fillStyle = pat;
     ug.fillRect(sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
     ug.globalCompositeOperation = "destination-in"; ug.imageSmoothingEnabled = true; ug.drawImage(mk, sx, sy, ex - sx, ey - sy, sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
     tg.globalAlpha = d.a; tg.drawImage(u, 0, 0); tg.globalAlpha = 1; any = true;
@@ -108,7 +118,7 @@ function grassDetail(g, gr, sx, sy, ex, ey, L, px) {
 // over the live village ground: built for the screen once per camera position, laid on each frame
 function grassDetailLive(ctx, gr, seen) {
   const M = ctx.getTransform(), L = Math.hypot(M.a, M.b); if (L < 0.75) return;
-  const W = ctx.canvas.width, H = ctx.canvas.height, key = [W, H, M.a.toFixed(4), M.e.toFixed(1), M.f.toFixed(1), gr.cw, !!gr.grassMask, !!gr.cropMask].join(",");
+  const W = ctx.canvas.width, H = ctx.canvas.height, key = [W, H, M.a.toFixed(4), M.e.toFixed(1), M.f.toFixed(1), gr.cw, !!gr.grassMask, !!gr.cropMask, !!gr.cobMask, !!gr.dirtMask].join(",");
   const t = liveDetail || (liveDetail = document.createElement("canvas"));
   if (key !== liveKey) {
     if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
@@ -414,7 +424,7 @@ class Ground {
     };
     // pe2: how far past the edge of the nearest *other* track, so where two meet the corners can be rounded off and worn
     const pe2 = new Float32Array(N).fill(1e9), pid = new Int32Array(N).fill(-1);
-    mergedPaths(this.paths).forEach(([pts, width, paved, wide], j) => field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1) * (width >= 12 ? 1.22 : 1), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; }, (i, e) => {
+    mergedPaths(this.paths).forEach(([pts, width, paved, wide], j) => field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1) * (width >= 12 ? 1.06 : 1), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; }, (i, e) => {
       if (pid[i] === j) return;
       if (e < pe[i]) { if (pid[i] >= 0 && pe[i] < pe2[i]) pe2[i] = pe[i]; pid[i] = j; } else if (e < pe2[i]) pe2[i] = e;
     }));   // dirt tracks are painted half as wide again as the lane they follow
@@ -500,7 +510,8 @@ class Ground {
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = this.cw; cv.height = this.ch; cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close && bmp.close();
     if (mb) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(mb, 0, 0); mb.close && mb.close(); } else this.grassMask = null;
-    this.cropMask = null;
+    this.cropMask = null; this.cobMask = null; this.dirtMask = null;
+    if (seasonName !== "winter") for (const [k, f] of [["cob", "cobMask"], ["dirt", "dirtMask"]]) { if (!rec[k]) return false; try { const cb = await createImageBitmap(rec[k]); const mc = this[f] = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
     if (rec.crop) { try { const cb = await createImageBitmap(rec.crop); const mc = this.cropMask = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
     else if (seasonName === "summer") return false;
     this.flow = rec.flow; this.flowCanvas = null; this.flowAt = -1; this.season = seasonName;
@@ -510,8 +521,8 @@ class Ground {
   save() {
     if (typeof indexedDB === "undefined" || !this.canvas || !this.flow) return;
     const key = this.storeKey(this.season), flow = this.flow;
-    const gm = this.grassMask, cm = this.cropMask, blob = (c) => new Promise((res) => c ? c.toBlob(res, "image/png") : res(null));
-    Promise.all([blob(this.canvas), blob(gm), blob(cm)]).then(([png, mask, crop]) => { if (png) Store.put(key, { png, flow, mask, crop }); });
+    const gm = this.grassMask, cm = this.cropMask, bm = this.cobMask, dm = this.dirtMask, blob = (c) => new Promise((res) => c ? c.toBlob(res, "image/png") : res(null));
+    Promise.all([blob(this.canvas), blob(gm), blob(cm), blob(bm), blob(dm)]).then(([png, mask, crop, cob, dirt]) => { if (png) Store.put(key, { png, flow, mask, crop, cob, dirt }); });
   }
   render(seasonName) { for (const _ of this.steps(seasonName)); }
   // the same painting a few rows at a time, giving the page back between slices; false if alive() said to stop
@@ -524,7 +535,7 @@ class Ground {
   lowCopy(k) {
     const g = Object.assign(Object.create(Ground.prototype), this);
     g.cell = this.cell * k; g.cw = Math.ceil(this.w / g.cell); g.ch = Math.ceil(this.h / g.cell);
-    g.canvas = null; g.grassMask = null; g.cropMask = null; g._m = null; g.flow = null; g.flowCanvas = null; g.season = "";
+    g.canvas = null; g.grassMask = null; g.cropMask = null; g.cobMask = null; g.dirtMask = null; g._m = null; g.flow = null; g.flowCanvas = null; g.season = "";
     return g;
   }
   *steps(seasonName) {
@@ -563,7 +574,7 @@ class Ground {
     };
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = cw; cv.height = ch;
-    const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data, mim = new ImageData(cw, ch), mpx = mim.data, cim = new ImageData(cw, ch), cpx = cim.data;
+    const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data, mim = new ImageData(cw, ch), mpx = mim.data, cim = new ImageData(cw, ch), cpx = cim.data, bim = new ImageData(cw, ch), bpx = bim.data, dim = new ImageData(cw, ch), dpx = dim.data;
     const SHALLOW = [76, 112, 132], DEEP = [38, 70, 100], GLINT = [196, 212, 204], STREAK = [64, 94, 122];   // clear blue water, dark in the deeps
     const ICE = [[176, 194, 212], [198, 212, 226], [222, 230, 238]];
     const sea = this.sea, SEA = winter ? [[104, 128, 142], [76, 100, 116], [52, 72, 88]] : [[78, 112, 112], [50, 84, 92], [30, 54, 68]];
@@ -584,6 +595,8 @@ class Ground {
     const cobAt = (X, Y, tint) => A3.texTint("cobble", X, Y * 2, tint);
     for (let y = 0; y < ch; y++) { if ((y & 7) === 7) yield; for (let x = 0; x < cw; x++) {
       const i = y * cw + x, X = (x + 0.5) * C, Y = (y + 0.5) * C, r = h(x, y);
+      let dirK = 0;   // how much is bare earth (roads, trodden ground, beaches), for the grit laid over it the same way
+      let cobK = 0;   // how much of this cell is setts, for the stones laid over it at screen resolution (see DETAIL)
       // meadow: broad soft patches, blades of grass, clumps, a few flowers, and the light on the slopes
       const n = vn(X / 110, Y / 110) * 0.5 + vn(X / 32, Y / 32) * 0.28 + vn(X / 9, Y / 9) * 0.12 + r * (winter ? 0.03 : 0.05);
       let col = ramp(G, n - 0.02 + (vn(X / 420, Y / 300) - 0.5) * 0.5 + (vn(X / 90, Y / 64) - 0.5) * 0.55 + (vn(X / 26, Y / 20) - 0.5) * 0.25);
@@ -657,7 +670,7 @@ class Ground {
             col = lerp(col, dc, Math.min(1, dr * 1.6));
             if (dr < 0.12) col = mulc(col, 0.9);                                                 // the soft rim where the drift meets the snowfield
           }
-        } else if (ed > 0) { const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? lerp(dirtAt(X, Y, e0), SANDY, 0.15) : e0, Math.min(0.9, ed * 1.4)); }
+        } else if (ed > 0) { dirK = Math.max(dirK, Math.min(0.9, ed * 1.4)); const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? lerp(dirtAt(X, Y, e0), SANDY, 0.15) : e0, Math.min(0.9, ed * 1.4)); }
       }
       let fK = fm[i], fEdge = false, fShade = 1;
       if (fK) {   // a field's outline is never ruled: an uncut, weedy margin of uneven width is left to the grass, the headland inside it
@@ -733,7 +746,7 @@ class Ground {
       const rr = pr[i];
       if (e < 13 + rr * 0.5 + 12) {
         const fk = pv[i] ? 1 : Math.min(1, 0.35 + rr / 9);   // a narrow footpath frays less, or it would be frayed away
-        const fray = ((vn(X / 3.5, Y / 3.5) - 0.5) * 3.2 + (pv[i] ? (vn(X / 1.6, Y / 1.6) - 0.5) * 2.4 - 0.6 : (vn(X / 48 + 9, Y / 40) - 0.5) * 4.4 + (vn(X / 9, Y / 7) - 0.5) * 2.2 + 0.8)) * fk;   // dirt tracks wander in width and fray raggedly
+        const fray = ((vn(X / 3.5, Y / 3.5) - 0.5) * 3.2 + (pv[i] ? (vn(X / 1.6, Y / 1.6) - 0.5) * 2.4 - 0.6 : (vn(X / 48 + 9, Y / 40) - 0.5) * 4.4 + (vn(X / 9, Y / 7) - 0.5) * 2.2 + 0.2)) * fk;   // dirt tracks wander in width and fray raggedly
         if (e < fray) {
           const dn = Math.min(1, Math.max(0, (e + rr) / rr));
           if (pv[i]) {
@@ -742,10 +755,10 @@ class Ground {
             let c2 = ramp(STN, 0.25 + cobId * 0.6);
             c2 = mulc(c2, 0.9 + cobLit * 0.5);
             if (cobEdge < (kerb ? 0.2 : 0.14)) c2 = lerp(STN[0], D[0], 0.5);
-            if (TXC && !winter) { const t0 = ramp(STN, 0.5); c2 = lerp(cobAt(X, Y, t0), t0, 0.3); }
+            if (TXC && !winter) { c2 = mulc(ramp(STN, 0.5), 0.88 + 0.14 * vn(X / 9, Y / 7) + 0.06 * vn(X / 3, Y / 3)); cobK = 1; }
             if (kerb) c2 = mulc(c2, 0.88);
             const mud = vn(X / 16, Y / 12) * 0.7 + vn(X / 4, Y / 4) * 0.3;                         // dust and earth washed over the setts
-            if (!winter && mud > 0.56) c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.55 + r * 0.3), Math.min(TXC ? 0.45 : 0.75, (mud - 0.56) * (TXC ? 1.6 : 3.2)));
+            if (!winter && mud > 0.56) { const ma = Math.min(TXC ? 0.45 : 0.75, (mud - 0.56) * (TXC ? 1.6 : 3.2)); c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.55 + r * 0.3), ma); cobK *= 1 - ma * 0.8; }
             if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
             col = c2;
           } else {
@@ -772,6 +785,7 @@ class Ground {
             if (r > 0.982) c2 = lerp(c2, D[4], 0.6);                                           // pebbles
             if (winter) c2 = lerp(c2, G[2], dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6);
             col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 2.6 : 1.5) + (TXD ? 0.15 : 0.3)));
+            dirK = Math.min(1, (fray - e) / 2.6 + 0.15);
           }
         } else if (!pv[i]) { const vw = 6 + rr * 0.5 + vn(X / 40, Y / 30) * 6, sp = vn(X / 4, Y / 4) * 0.55 + vn(X / 13, Y / 11) * 0.45; if (e < vw) col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.35) : ramp(D, 0.55), Math.max(0, (sp - 0.32) * 1.4) * 0.8 * (1 - e / vw)); }   // a trampled, dusty verge
       }
@@ -785,6 +799,7 @@ class Ground {
       if (z) {
         const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.3 + (vn(X / 4, Y / 4) - 0.5) * 0.1 : z;   // a ragged, worn rim instead of a drawn circle
         const sty = winter ? 0 : zs[i];
+        if (zr < 1) cobK = 0;   // the square paints over any road that runs into it
         if (zr < 1 && sty === 1) {   // great flagstones, pale and worn, with dark joints and earth in the cracks
           const gx = X / 9.5, gy = (Y * 2) / 9.5, row = Math.floor(gy), off = (row % 2) * 0.5 + h(row, 41) * 0.3, cx0 = Math.floor(gx + off), fx = gx + off - cx0, fy = gy - row;
           const fh = h(cx0 * 7 + 3, row * 13 + 1), joint = Math.min(fx, 1 - fx, fy * 1.3, (1 - fy) * 1.3);
@@ -802,7 +817,8 @@ class Ground {
             let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.55 + vn(X / 6, Y / 6) * 0.3)), SANDY, 0.2) : ramp(D, 0.5 + r * 0.3);
             cobble(X, Y, 5.2);
             const pv2 = vn(X / 11 + 4, Y / 8) * 0.75 + vn(X / 3.5, Y / 3) * 0.25;   // old setts still showing in patches, each stone crisp, earth in the joints
-            if (pv2 > 0.58) { if (cobEdge > 0.14) { const t0 = ramp(STN, 0.36 + cobId * 0.34); c2 = mulc(TXC ? lerp(cobAt(X, Y, t0), t0, 0.5) : t0, 0.88 + cobLit * 0.45); if (pv2 < 0.62) c2 = lerp(c2, ramp(D, 0.5), 0.45); } else c2 = mulc(c2, 0.62); }
+            if (pv2 > 0.58 && TXC) { c2 = mulc(ramp(STN, 0.5), 0.88 + 0.14 * vn(X / 9, Y / 7)); cobK = 1; if (pv2 < 0.62) { c2 = lerp(c2, ramp(D, 0.5), 0.45); cobK = 0.5; } }
+            else if (pv2 > 0.58) { if (cobEdge > 0.14) { const t0 = ramp(STN, 0.36 + cobId * 0.34); c2 = mulc(TXC ? lerp(cobAt(X, Y, t0), t0, 0.5) : t0, 0.88 + cobLit * 0.45); if (pv2 < 0.62) c2 = lerp(c2, ramp(D, 0.5), 0.45); } else c2 = mulc(c2, 0.62); }
             const wt = vn(X / 40 + 3, Y / 28) ; if (wt > 0.62 && pv2 <= 0.58) c2 = lerp(c2, mulc(D[1], 0.8), Math.min(0.35, (wt - 0.62) * 2));   // darker, damper ground where the carts stand
             if (vn(X / 3, Y / 5 + 2) > 0.72) c2 = mulc(c2, 0.86);                                   // hoof and wheel scuffs
             col = c2;
@@ -817,12 +833,12 @@ class Ground {
         } else if (zr < 1) {   // setts: each stone its own tone and lit on its rounded top, dark joints, earth filling the joints before it buries the stones
           cobble(X, Y, 5.2);
           let c2 = mulc(ramp(STN, 0.22 + cobId * 0.66), 0.9 + cobLit * 0.5);
-          if (TXC && !winter) { const t0 = ramp(STN, 0.42 + cobId * 0.3); c2 = mulc(lerp(cobAt(X, Y, t0), t0, 0.45), 0.9 + cobLit * 0.4); }
-          const jt = cobEdge < 0.16, earth = TXD && !winter ? dirtAt(X, Y, ramp(D, 0.42)) : ramp(D, 0.45);
+          if (TXC && !winter) { c2 = mulc(ramp(STN, 0.5), 0.88 + 0.14 * vn(X / 9, Y / 7) + 0.06 * vn(X / 3, Y / 3)); cobK = 1; }
+          const jt = !cobK && cobEdge < 0.16, earth = TXD && !winter ? dirtAt(X, Y, ramp(D, 0.42)) : ramp(D, 0.45);
           if (jt) c2 = lerp(mulc(c2, 0.55), mulc(earth, 0.7), 0.5);
           if (!TXC && z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
           const mud = vn(X / 22, Y / 16) * 0.65 + vn(X / 5, Y / 5) * 0.35, m = mud - 0.6 + z * 0.42;   // earth and dust trodden over the setts, thickest at the rim
-          if (!winter && m > 0) { if (jt || m > 0.12) c2 = lerp(c2, lerp(earth, SANDY, 0.2), Math.min(0.92, jt ? 0.5 + m * 3 : (m - 0.12) * 4)); else c2 = lerp(c2, earth, m * 2); }
+          if (!winter && m > 0) { if (jt || m > 0.12) { const ma = Math.min(0.92, jt ? 0.5 + m * 3 : (m - 0.12) * 4); c2 = lerp(c2, lerp(earth, SANDY, 0.2), ma); cobK *= 1 - ma; } else { c2 = lerp(c2, earth, m * 2); cobK *= 1 - m * 1.5; } }
           if (!winter && zr > 0.72 && jt && h(x * 3 + 7, y * 5 + 1) > 0.8) c2 = lerp(c2, G[2], 0.6);   // weeds in the joints towards the edge
           if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
           col = c2;
@@ -849,7 +865,7 @@ class Ground {
                 let sc = lerp([132, 106, 76], [182, 154, 112], Math.min(1, we0 / Math.max(1, sw * 0.6)) * 0.75 + 0.25 * vn(X / 5, Y / 4));
                 if (TXD) sc = lerp(dirtAt(X, Y, sc), sc, 0.55);
                 if (r > 0.96) sc = mulc(sc, 0.8);
-                col = lerp(col, sc, 0.94 * smooth(sw + 0.6, sw - 1.4, we0));
+                col = lerp(col, sc, 0.94 * smooth(sw + 0.6, sw - 1.4, we0)); dirK = 0.8 * smooth(sw + 0.6, sw - 1.4, we0);
               } else if (we0 < sw + 4) col = mulc(col, 0.9 + 0.1 * (we0 - sw) / 4);
             } else {
               const lw = 1.4 + vn(X / 20, Y / 16) * 1.6;
@@ -924,10 +940,14 @@ class Ground {
         mpx[i * 4 + 3] = m * 255;
         const fk = fK ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
         if ((fk === 0 || fk === 3) && !fEdge) cpx[i * 4 + 3] = 255;
+        if (cobK > 0 && !fK && !(we0 < 0)) bpx[i * 4 + 3] = cobK * 255;
+        if (dirK > 0 && !cobK && !fK && !(we0 < 0)) dpx[i * 4 + 3] = dirK * 255;
       }
     } }
     ctx.putImageData(im, 0, 0);
     if (!winter) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(mim, 0, 0); } else this.grassMask = null;
+    if (!winter) { const mc = this.cobMask || (this.cobMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(bim, 0, 0); } else this.cobMask = null;
+    if (!winter) { const mc = this.dirtMask || (this.dirtMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(dim, 0, 0); } else this.dirtMask = null;
     if (!winter && seasonName === "summer") { const mc = this.cropMask || (this.cropMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(cim, 0, 0); } else this.cropMask = null;
     // open water, kept row by row for the moving layer drawn each frame
     const rowPtr = new Int32Array(ch + 1); { let k = 0; for (let y = 0; y <= ch; y++) { while (k < wl.length && wl[k] < y * cw) k++; rowPtr[y] = k; } }
@@ -1831,6 +1851,22 @@ function addWear(world) {
     if (o.type !== "building") continue;
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = mt.U || 22, Vv = mt.V || 22, k = o.id === "row" ? 0.75 : 1;
     world.ground.addWear(V(o.x, o.y - (U + Vv) / 4 + 2), (U + Vv) * 0.62 * k + 6, (U + Vv) * 0.33 * k + 4);
+  }
+  // bare, trodden ground beside the dirt roads, where carts pull over and beasts stand: every so often, on one side or the other
+  for (const [pts, w, paved] of world.ground.paths) {
+    if (paved || w < 8) continue;
+    let carry = 60;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k], L = Math.hypot(b.x - a.x, b.y - a.y); if (!L) continue;
+      for (let d = carry; d < L; d += 150) {
+        const x0 = a.x + (b.x - a.x) * d / L, y0 = a.y + (b.y - a.y) * d / L, hs = hashInt(Math.round(x0) * 31 + Math.round(y0) * 7);
+        if (hs % 5 < 2) continue;
+        const sd = hs & 1 ? 1 : -1, off = w / 2 + 3 + (hs >> 3) % 7, x = x0 - (b.y - a.y) / L * sd * off, y = y0 + (b.x - a.x) / L * sd * off;
+        if (x < 30 || y < 30 || x > world.w - 30 || y > world.h - 30) continue;
+        world.ground.addWear(V(x, y), 12 + (hs >> 5) % 13, 6 + (hs >> 9) % 6);
+      }
+      carry = ((carry - L) % 150 + 150) % 150;
+    }
   }
 }
 // how much work has gone on round a spot: the tokens of the nearest town (0 out in the wilds). Man-made clutter, the
