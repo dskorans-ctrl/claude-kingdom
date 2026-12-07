@@ -689,23 +689,6 @@ const A3 = (() => {
     if (roof) { m.prism(u, v, r * 0.95 + 1.2, r * 0.95 + 1.2, h - 3, h, 12, mat); m.cone(u, v, r + 2.2, h, r * 2.2, 12, roof); }
     else { m.prism(u, v, r + 1.4, r + 1.4, h - 3, h, 12, mat); crenel(m, ring(u, v, r + 0.6, 12), h, mat, 4.5, 3, 4); }
   }
-  // a curtain wall round a square, a walk along the top behind its merlons, with a gate in the middle of the +v side
-  function curtain(m, S, h, mat, gate) {
-    const t = 5, g = gate / 2;
-    m.box(-S, S, -S, -S + t, 0, h, mat); m.box(-S, -S + t, -S, S, 0, h, mat); m.box(S - t, S, -S, S, 0, h, mat);
-    m.box(-S, -g, S - t, S, 0, h, mat); m.box(g, S, S - t, S, 0, h, mat);
-    m.box(-g, g, S - t, S, h - 9, h, mat);   // over the gate
-    m.box(-g, g, S - 0.6, S + 0.2, 0, h - 9, { k: "flat", c: [40, 34, 30] }, { top: null });   // the dark of the gateway
-    crenel(m, sq(-S + 1.5, S - 1.5, -S + 1.5, S - 1.5), h, mat);
-  }
-  // a palisade of pointed stakes round a square, with a gate on the +v side
-  function palisade(m, S, h, gate, mat) {
-    const g = gate / 2, sp = 2.1, w = 1.9;
-    const stake = (u, v, k) => { const hh = h - 1.2 + 1.6 * hash(Math.round(u * 7) + k, Math.round(v * 5)); m.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, 0, hh, mat, { top: null }); m.pyramid(u - w / 2, u + w / 2, v - w / 2, v + w / 2, hh, 2.2, mat, 0); };
-    for (let t = -S; t <= S; t += sp) { stake(t, -S, 1); stake(-S, t, 2); stake(S, t, 3); if (Math.abs(t) > g) stake(t, S, 4); }
-    for (const cu of [-g - 1, g + 1]) m.box(cu - 1.2, cu + 1.2, S - 1.2, S + 1.2, 0, h + 4, { k: "planks", c: [92, 70, 48] });   // the gateposts
-    m.box(-g - 2, g + 2, S - 1, S + 1, h + 2, h + 4, { k: "planks", c: [92, 70, 48] });
-  }
   function keepTower(m, K, h, mat, roofed) {
     const k = K / 2;
     m.box(-k, k, -k, k, 0, h, mat, { dec: {
@@ -717,60 +700,66 @@ const A3 = (() => {
       m.prism(cu, cv, 3.6, 3.6, h - 10, h + 6, 8, mat); m.cone(cu, cv, 4.6, h + 6, 8, 8, { k: "slate" });
     }
   }
+  // a part built about its own origin, set down at (du, dv) in the model
+  function setAt(m, du, dv, build) {
+    const sub = new Model(m.seed + 1); build(sub);
+    for (const f of sub.f) m.face(f.pts.map((p) => [p[0] + du, p[1] + dv, p[2]]), f.mat, [du, dv, 20], { dec: f.dec, zb: f.zb, top: f.top });
+  }
+  // a range of building: stone walls, a row of windows on its two visible faces, a gabled roof along its length
+  function range(m, u0, u1, v0, v1, h, mat, roof, axis) {
+    const Lu = u1 - u0, Lv = v1 - v0, row = (L, t) => Array.from({ length: Math.max(1, Math.floor((L - 8) / 11)) }, (_, i) => awin(6 + i * 11, t, 3.4, 8));
+    m.box(u0, u1, v0, v1, 0, h, mat, { top: null, dec: { u: row(Lv, h * 0.45), v: row(Lu, h * 0.45) } });
+    m.gable(u0, u1, v0, v1, h, axis === "v" ? Lu * 0.42 : Lv * 0.42, axis, roof, 2, mat);
+  }
+  // The keep, the great building at the heart of its ward (the ward's walls, towers and gate are the town's own wall
+  // pieces, laid out by the village). 0 the site: footings, the first courses under scaffolding, stone and timber
+  // stacked, the masons' lodge · 1 a great keep with its forebuilding and a hall · 2 a castle: keep, great hall, chapel
+  // and a range of lodgings round a court · 3 a fortress: the keep roofed and taller, a chapel spire, a round tower ·
+  // 4 a citadel: a second great tower and a gatehouse range closing the court.
   function castle(stage, variant) {
-    const m = new Model(900 + stage * 17 + variant), st = { k: "stone", c: stage >= 3 ? [150, 144, 132] : [140, 132, 118] }, roof = { k: "slate" };
-    let U;
-    if (stage === 0) {   // the keep's site, walled off from the town before a stone is laid: a palisade, a watchtower, the footings marked out, stone and timber stacked ready
-      const S = 40, wood = { k: "planks", c: [118, 90, 60] }, dwood = { k: "planks", c: [92, 70, 48] };
-      palisade(m, S, 12, 14, wood);
-      m.box(-14, 14, -14, 14, 0, 1.6, { k: "stone", c: [150, 140, 122] }, { top: { k: "flat", c: [120, 104, 84] } });   // the footings, a course high
-      m.box(-11, 11, -11, 11, 0, 1.7, { k: "flat", c: [96, 78, 56] }, { top: { k: "flat", c: [104, 84, 60] } });
-      for (const [u, v] of [[-S + 7, -S + 7]]) {   // a timber watchtower in the back corner
-        for (const [du, dv] of [[-3, -3], [3, -3], [3, 3], [-3, 3]]) m.box(u + du - 0.6, u + du + 0.6, v + dv - 0.6, v + dv + 0.6, 0, 24, dwood, {});
-        m.box(u - 4.2, u + 4.2, v - 4.2, v + 4.2, 22, 24, wood, {}); m.box(u - 4.2, u + 4.2, v - 4.2, v + 4.2, 24, 27, wood, { top: null });
-        m.pyramid(u - 4.2, u + 4.2, v - 4.2, v + 4.2, 30, 5, { k: "shingle", c: [96, 80, 64] }, 0.8);
-        for (const [du, dv] of [[-3.6, -3.6], [3.6, -3.6], [3.6, 3.6], [-3.6, 3.6]]) m.box(u + du - 0.4, u + du + 0.4, v + dv - 0.4, v + dv + 0.4, 27, 30, dwood, {});
-      }
-      const SB = { k: "stone", c: [168, 158, 138] };   // dressed blocks, stacked
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) m.box(20 + i * 4.2, 23.8 + i * 4.2, -26 + j * 4.2, -22.2 + j * 4.2, 0, 3.2, SB);
-      for (let i = 0; i < 2; i++) m.box(22 + i * 4.2, 25.8 + i * 4.2, -24, -20.2, 3.2, 6.4, SB);
-      m.box(-28, -16, 18, 24, 0, 4.5, { k: "logs", c: [132, 98, 64] }, { top: { k: "flat", c: [112, 84, 56] } });   // a stack of squared timber
-      U = S * 2 + 4;
-    } else if (stage === 1) {   // the keep, and a plain wall round its ward: square corner towers, a gate toward the town
-      const S = 44, h = 16;
-      keepTower(m, 30, 62, st, false);
-      // the forebuilding with the stair up to the door
-      m.box(-7, 7, 15, 29, 0, 22, st, { dec: { v: [adoor(5, 0, 6, 10)] } }); crenel(m, sq(-7, 7, 15, 29), 22, st, 5);
-      curtain(m, S, h, st, 12);
-      for (const [cu, cv] of [[-S, -S], [S, -S], [S, S], [-S, S]]) { m.box(cu - 5, cu + 5, cv - 5, cv + 5, 0, h + 7, st); crenel(m, sq(cu - 5, cu + 5, cv - 5, cv + 5), h + 7, st, 4, 2.6, 3.5); }
-      U = S * 2 + 10;
+    const m = new Model(900 + stage * 17 + variant), st = { k: "stone", c: stage >= 3 ? [152, 146, 134] : [142, 134, 120] }, roof = { k: "slate" }, red = { k: "tile", c: [150, 82, 62] };
+    const wood = { k: "planks", c: [118, 90, 60] }, dwood = { k: "planks", c: [92, 70, 48] }, SB = { k: "stone", c: [168, 158, 138] };
+    let H;
+    if (stage === 0) {
+      H = 52;
+      // the keep's footings, a course or two up, and its back corner already rising under scaffolding
+      const K = 46, k = K / 2, c0 = -10, T = 5;
+      for (const [u0, u1, v0, v1] of [[c0 - k, c0 + k, c0 - k, c0 - k + T], [c0 - k, c0 - k + T, c0 - k, c0 + k], [c0 + k - T, c0 + k, c0 - k, c0 + k], [c0 - k, c0 + k, c0 + k - T, c0 + k]]) m.box(u0, u1, v0, v1, 0, 3, st, { top: { k: "flat", c: [132, 120, 100] } });
+      m.box(c0 - k, c0 + k, c0 - k, c0 - k + T, 3, 22, st); m.box(c0 - k, c0 - k + T, c0 - k, c0 + 6, 3, 15, st);
+      m.box(c0 - k + T, c0 + k - T, c0 - k + T, c0 + k - T, 0, 0.6, { k: "flat", c: [110, 92, 68] }, { top: { k: "flat", c: [118, 98, 72] } });
+      for (let u = c0 - k - 3; u <= c0 + k + 3; u += 9) for (const v of [c0 - k - 3, c0 - k + T + 2]) m.box(u - 0.5, u + 0.5, v - 0.5, v + 0.5, 0, 30, dwood, {});   // scaffold poles
+      for (const z of [11, 21, 29]) m.box(c0 - k - 4, c0 + k + 4, c0 - k - 4, c0 - k + T + 3, z, z + 0.8, wood, { top: { k: "planks", c: [140, 110, 76] } });
+      // the hall's footings beside it
+      for (const [u0, u1, v0, v1] of [[18, 44, -40, -36], [18, 22, -40, 14], [40, 44, -40, 14], [18, 44, 10, 14]]) m.box(u0, u1, v0, v1, 0, 2.5, st, { top: { k: "flat", c: [132, 120, 100] } });
+      // dressed stone and squared timber stacked ready, a lime pit, the masons' lodge
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) m.box(-46 + i * 4.4, -42 + i * 4.4, 30 + j * 4.4, 34 + j * 4.4, 0, 3.4, SB);
+      for (let i = 0; i < 3; i++) m.box(-44 + i * 4.4, -40 + i * 4.4, 32, 36, 3.4, 6.8, SB);
+      m.box(-20, -2, 36, 44, 0, 5, { k: "logs", c: [132, 98, 64] }, { top: { k: "flat", c: [112, 84, 56] } });
+      m.box(6, 16, 30, 40, 0, 0.5, { k: "flat", c: [222, 216, 200] }, { top: { k: "flat", c: [230, 226, 214] } });
+      m.box(26, 46, 24, 38, 0, 11, wood, { top: null, dec: { v: [adoor(8, 0, 5, 8)] } }); m.gable(26, 46, 24, 38, 11, 7, "u", { k: "thatch" }, 1.5, wood);
     } else {
-      const S = stage === 2 ? 46 : 62, h = stage === 2 ? 24 : 30, tr = stage === 2 ? 9 : 12, th = stage === 2 ? 38 : 48;
-      // the hall along the back wall, and in a fortress a chapel by it
-      m.box(-S + 6, -S + 26, -S + 14, S - 22, 0, h + 6, { k: "stone", c: [156, 146, 128] }, { top: null, dec: { u: Array.from({ length: Math.floor((2 * S - 40) / 12) }, (_, i) => awin(6 + i * 12, 10, 3.5, 9)) } });
-      m.gable(-S + 6, -S + 26, -S + 14, S - 22, h + 6, 12, "v", roof, 2, st);
-      if (stage >= 3) { m.box(S - 40, S - 14, -S + 8, -S + 22, 0, h + 2, st, { top: null, dec: { u: [awin(6, 8, 4, 10)] } }); m.gable(S - 40, S - 14, -S + 8, -S + 22, h + 2, 10, "u", roof, 2, st); }
-      // the keep, at the heart
-      const K = stage === 2 ? 30 : 38, kh = stage === 2 ? 60 : stage === 3 ? 78 : 92;
-      m.box(-8 - K / 2, -8 + K / 2, -8 - K / 2, -8 + K / 2, 0, 0.1, st, { top: null });
-      { const sub = new Model(0); keepTower(sub, K, kh, st, stage >= 3); for (const f of sub.f) m.face(f.pts.map((p) => [p[0] - 8, p[1] - 8, p[2]]), f.mat, [-8, -8, kh / 2], { dec: f.dec, zb: f.zb, top: f.top }); }
-      if (stage >= 4) { m.prism(-8 + K / 2 - 6, -8 + K / 2 - 6, 6, 5.5, kh, kh + 22, 10, st); m.cone(-8 + K / 2 - 6, -8 + K / 2 - 6, 7.5, kh + 22, 26, 10, roof); }
-      curtain(m, S, h, st, 14);
-      for (const [cu, cv] of [[-S, -S], [S, -S], [S, S], [-S, S]]) roundTower(m, cu, cv, tr, th, st, roof);
-      if (stage >= 3) for (const [cu, cv] of [[0, -S], [-S, 0], [S, 0]]) roundTower(m, cu, cv, tr - 3, th - 8, st, null);
-      // the gatehouse: two towers flanking the gate
-      for (const cu of [-13, 13]) roundTower(m, cu, S, stage === 2 ? 7 : 9, h + 12, st, stage >= 3 ? roof : null);
-      U = S * 2 + tr * 2;
-      if (stage >= 4) {   // the outer ring: a lower wall with open towers, its gate in line with the inner one
-        const O = S + 34, oh = 18;
-        curtain(m, O, oh, st, 14);
-        for (const [cu, cv] of [[-O, -O], [O, -O], [O, O], [-O, O], [0, -O], [-O, 0], [O, 0]]) roundTower(m, cu, cv, 8, 28, st, null);
-        for (const cu of [-12, 12]) roundTower(m, cu, O, 7, oh + 10, st, null);
-        U = O * 2 + 16;
-      }
+      const K = stage === 1 ? 46 : stage === 2 ? 50 : 54, kh = [0, 84, 92, 104, 112][stage], kc = -14;
+      if (stage >= 2) {   // the ranges round the court: the great hall along the back, lodgings down the side, a chapel
+        range(m, -6, 56, -62, -38, 30, st, roof, "u");
+        range(m, 34, 58, -36, 34, 24, st, red, "v");
+        m.box(-58, -40, 18, 52, 0, 26, st, { top: null, dec: { u: [awin(8, 10, 4, 12), awin(20, 10, 4, 12)] } }); m.gable(-58, -40, 18, 52, 26, 10, "v", roof, 2, st);
+        m.prism(-49, 54, 9, 9, 0, 26, 10, st); m.cone(-49, 54, 10, 26, 8, 10, roof);   // the chapel's apse
+        if (stage >= 3) { m.box(-55, -43, 6, 18, 0, 42, st, { top: null }); m.pyramid(-55, -43, 6, 18, 42, 26, roof, 1); }   // its spire
+      } else range(m, 14, 40, -42, 20, 26, st, roof, "v");   // the hall beside the keep
+      setAt(m, kc, kc, (sub) => keepTower(sub, K, kh, st, stage >= 3));
+      // the forebuilding, with the stair up to the door
+      m.box(kc - 8, kc + 8, kc + K / 2, kc + K / 2 + 16, 0, 30, st, { dec: { v: [adoor(5, 0, 6, 10), awin(5.5, 18, 3, 6)] } }); crenel(m, sq(kc - 8, kc + 8, kc + K / 2, kc + K / 2 + 16), 30, st, 5);
+      if (stage >= 3) roundTower(m, 50, 44, 12, 64, st, roof);
+      if (stage >= 4) { roundTower(m, -52, -52, 13, 96, st, roof); range(m, -20, 30, 40, 58, 22, st, red, "u"); }
+      H = stage === 1 ? 50 : 66;
     }
-    m.anchor = [0, U / 2]; m.U = U; m.V = U;
-    return m;
+    // the whole of it half as big again: a very large building, its windows spread over the bigger walls
+    const F = stage === 0 ? 1.35 : 1.5, big = new Model(m.seed);
+    for (const f of m.f) big.face(f.pts.map((q) => [q[0] * F, q[1] * F, q[2] * F]), f.mat, f.pts.reduce((a, q) => [a[0] + q[0] * F / f.pts.length - f.n[0] / f.pts.length, a[1] + q[1] * F / f.pts.length - f.n[1] / f.pts.length, a[2] + q[2] * F / f.pts.length - f.n[2] / f.pts.length], [0, 0, 0]), { dec: f.dec && f.dec.map((d) => ({ ...d, s: d.s * F, t: d.t * F, w: d.w * 1.2, h: d.h * 1.2 })), zb: f.zb != null ? f.zb * F : f.zb, top: f.top, eave: f.eave });
+    big.chims = m.chims;
+    const U = Math.round(H * 2 * F);
+    big.anchor = [0, U / 2]; big.U = U; big.V = U;
+    return big;
   }
 
   // ---------------------------------------------------------------- docks and ports (stage 1 jetty · 2 harbour · 3 port)

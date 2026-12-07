@@ -2721,7 +2721,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
     && !world.objects.some((o) => (o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill") && o.x > x0 - 20 && o.x < x1 + 20 && o.y > y0 - 10 && o.y < y1 + 20);
   for (const mk of marks) {
     const mt = A3.meta(mk.id, mk.stage), U = mt.U, R = U * 0.75;   // ground half-size of the footprint
-    if (mk.id === "keep" && st.walled && attachKeep(world, st, v, mk, mt, roadPts, waters, clearBox)) continue;
+    if (mk.id === "keep") { placeKeep(world, st, v, mk, mt, roadPts, waters); continue; }
     let best = null;
     if (mk.id === "dock") {
       if (!world.sea) continue;
@@ -2789,64 +2789,114 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
   }
 }
 
-// A walled town's keep is built against the town wall, its ward a walled enclosure of its own that bulges out from the
-// town's circuit: the ward's curtain takes the place of the stretch of town wall it stands over, and its gate opens
-// into the town. The ward is the keep model's own square (half-size hs in the model's u, v), so it grows with each
-// stage. In ground coordinates (GP) the model's u runs along (1, 1) and v along (-1, 1).
-function wardUV(w, p) { const g = GP(p), dx = g.x - w.g.x, dy = g.y - w.g.y; return [(dx + dy) / 2, (dy - dx) / 2]; }
-function inWard(w, p, pad = 0) { const [u, v] = wardUV(w, p); return Math.abs(u) <= w.hs + pad && Math.abs(v) <= w.hs + pad; }
-function attachKeep(world, st, v, mk, mt, roadPts, waters, clearBox) {
-  const hs = mt.U / 2, poly = st.poly.map(GP), n = poly.length, inset = 14, Sx = world.settlements || [st];
-  const at = (g) => SP(g), inside = (g) => pointInPoly(SP(g), st.poly);
-  const reach = (nx, ny) => hs * (Math.abs(nx + ny) + Math.abs(ny - nx));   // how far the ward's square reaches along a unit direction
-  const freeOut = (q) => q.x > 40 && q.y > 40 && q.x < world.w - 40 && q.y < world.h - 40
-    && !Sx.some((s2) => s2 !== st && insideTown(s2, q, 60))
-    && !(world.sea && seaF(world.sea, q) > -40) && !(world.onMountain && world.onMountain(q))
-    && !waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + 16);
-  const others = world.objects.filter((o) => o.type === "building" || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill");
-  const gates = (st.wallGates || []).map((gt) => GP(gt.p));
-  const GD = { v: V(-Math.SQRT1_2, Math.SQRT1_2), u: V(Math.SQRT1_2, Math.SQRT1_2) };   // which way the gate looks, by facing
-  let best = null;
-  for (let i = 0; i < n; i++) {
-    const a = poly[i], b = poly[(i + 1) % n], L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 40) continue;
-    let nx = (b.y - a.y) / L, ny = -(b.x - a.x) / L;
-    const mid = V((a.x + b.x) / 2, (a.y + b.y) / 2); if (inside(V(mid.x + nx * 6, mid.y + ny * 6))) { nx = -nx; ny = -ny; }   // the normal out of town
-    const out = reach(nx, ny) - inset;
-    for (let t = 0.2; t <= 0.8; t += 0.1) {
-      const e = V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), g = V(e.x + nx * out, e.y + ny * out), w = { g, hs };
-      // the gate toward the town: whichever facing looks most into it
-      const face = (-nx * GD.v.x - ny * GD.v.y) >= (-nx * GD.u.x - ny * GD.u.y) ? "v" : "u", look = -nx * GD[face].x - ny * GD[face].y;
-      if (look < 0.25) continue;
-      if (gates.some((q) => Math.hypot(q.x - g.x, q.y - g.y) < reach(nx, ny) + 46)) continue;
-      // the ground it takes: clear outside the wall, no street or house inside it
-      let ok = true;
-      for (let iu = -2; iu <= 2 && ok; iu++) for (let iv = -2; iv <= 2 && ok; iv++) {
-        const su = iu / 2 * (hs + 6), sv = iv / 2 * (hs + 6), q = at(V(g.x + su - sv, g.y + su + sv));
-        if (pointInPoly(q, st.poly)) { if (nearRoad(roadPts, q, 16, 10)) ok = false; }
-        else if (!freeOut(q) || nearRoad(roadPts, q, 18, 11)) ok = false;
-      }
-      if (!ok) continue;
-      if (others.some((o) => { if (o.lm) return false; const [u2, v2] = wardUV(w, V(o.x, o.y - 6)); return Math.abs(u2) < hs + 14 && Math.abs(v2) < hs + 14; })) continue;
-      const north = -ny, sc = north * 1.2 + look * 0.6 + (hashInt(hashStr(v.key) + i * 31 + Math.round(t * 10)) % 100) / 400;
-      if (!best || sc > best.sc) best = { sc, g, face, look, nx, ny };
+// The keep stands in a ward of its own: a large walled enclosure, its wall, towers and gatehouse built of the same pieces
+// as a town wall. A walled town builds it against its wall (the side away from the viewer where there is room): the
+// ward bulges out from the town's circuit, its wall takes the place of the stretch of town wall it stands over, and its
+// gate opens into the town. A town with no wall yet has it standing apart nearby, a lane from its gate to the road.
+// The ward grows with each stage, a palisade round the building site, stone from the keep on.
+const WARD_R = [155, 180, 205, 230, 260];   // the ward's reach (ground units) by stage
+function inWard(w, p, pad = 0) { return pointInPoly(p, w.poly) || (pad > 0 && polyDist(p, w.poly.concat([w.poly[0]])) < pad); }
+function wardShape(C, gd, R, seed) {   // in ground units: an irregular polygon, its first edge square on to gd (the gate side)
+  const N = 8, th = Math.atan2(gd.y, gd.x), out = [];
+  for (let k = 0; k < N; k++) {
+    const a = th + (k - 0.5) * 2 * Math.PI / N + (k > 1 ? (hashInt(seed + k * 13) % 100 - 50) / 900 : 0);
+    const r = R * (k > 1 ? 0.9 + (hashInt(seed + k * 7) % 100) / 500 : 1);
+    out.push(V(C.x + Math.cos(a) * r, C.y + Math.sin(a) * r));
+  }
+  return out;
+}
+function placeKeep(world, st, v, mk, mt, roadPts, waters) {
+  const Sx = world.settlements || [st], seed = hashStr(v.key), walled = st.walled;
+  const freeOut = (q) => q.x > 60 && q.y > 60 && q.x < world.w - 60 && q.y < world.h - 60
+    && !Sx.some((s2) => s2 !== st && insideTown(s2, q, 80))
+    && !(world.sea && seaF(world.sea, q) > -50) && !(world.onMountain && world.onMountain(q))
+    && !waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + 20);
+  const solid = world.objects.filter((o) => (o.type === "building" && !(o.id === "row")) || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill" || o.type === "wall" && o.town !== st.key);
+  const gates = (st.wallGates || []).map((gt) => gt.p);
+  const ownRoads = roadPts.filter((r) => pointInPoly(r, st.poly));
+  // a candidate ward: centre C and gate direction gd in ground units; the polygon in screen units, and whether it fits
+  const tryWard = (C, gd, R) => {
+    const gpoly = wardShape(C, gd, R, seed), poly = gpoly.map(SP), closed = poly.concat([poly[0]]);
+    if (gates.some((q) => pointInPoly(q, poly) || polyDist(q, closed) < 50)) return null;
+    const xs = gpoly.map((p) => p.x), ys = gpoly.map((p) => p.y);
+    for (let gx = Math.min(...xs); gx <= Math.max(...xs); gx += R / 4) for (let gy = Math.min(...ys); gy <= Math.max(...ys); gy += R / 4) {
+      const q = SP(V(gx, gy)); if (!pointInPoly(q, poly) && polyDist(q, closed) > 8) continue;
+      if (pointInPoly(q, st.poly)) { if (!walled || nearRoad(ownRoads, q, 18, 11)) return null; }
+      else if (!freeOut(q) || nearRoad(roadPts, q, 22, 14)) return null;
     }
+    for (const q of poly) if (!pointInPoly(q, st.poly) && !freeOut(q)) return null;
+    if (solid.some((o) => !o.lm && (inWard({ poly }, V(o.x, o.y - 4), 16)))) return null;
+    if (world.blockers.some((bk) => bk.peak && poly.some((q) => q.x > bk.x && q.x < bk.x + bk.w && q.y > bk.y && q.y < bk.y + bk.h))) return null;
+    return { poly, gpoly, C, gd, R };
+  };
+  let best = null;
+  const Rs = [1, 0.85, 0.72].map((f) => WARD_R[mk.stage] * f);
+  for (const R of Rs) {
+    if (walled) {   // against the wall, bulging out of it
+      const gp = st.poly.map(GP), n = gp.length;
+      for (let i = 0; i < n; i++) {
+        const a = gp[i], b = gp[(i + 1) % n], L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 30) continue;
+        let nx = (b.y - a.y) / L, ny = -(b.x - a.x) / L;
+        const mid = V((a.x + b.x) / 2, (a.y + b.y) / 2); if (pointInPoly(SP(V(mid.x + nx * 6, mid.y + ny * 6)), st.poly)) { nx = -nx; ny = -ny; }
+        for (let t = 0.15; t <= 0.85; t += 0.1) for (const df of [0.6, 0.72]) {
+          const e = V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), C = V(e.x + nx * R * df, e.y + ny * R * df);
+          const w = tryWard(C, V(-nx, -ny), R); if (!w) continue;
+          const sc = -ny * 1.5 - df + (hashInt(seed + i * 31 + Math.round(t * 10)) % 100) / 300;   // away from the viewer, snug to the wall
+          if (!best || sc > best.sc) best = { ...w, sc };
+        }
+      }
+    } else {   // apart, a little way off, facing the town
+      const c = GP(st.center);
+      for (let k = 0; k < 24; k++) {
+        const a = k / 24 * Math.PI * 2, dir = V(Math.cos(a), Math.sin(a));
+        for (let d = 160 + R; d < 900; d += 40) {
+          const C = V(c.x + dir.x * d, c.y + dir.y * d);
+          if (insideTown(st, SP(C), R + 50)) continue;
+          const w = tryWard(C, V(-dir.x, -dir.y), R); if (!w) continue;
+          const sc = -d - dir.y * 200;   // close by, and toward the back
+          if (!best || sc > best.sc) best = { ...w, sc };
+          break;
+        }
+      }
+    }
+    if (best) break;
   }
   if (!best) return false;
-  const { g, face } = best, w = { g, hs, town: st.key }, c = SP(g);
-  // the town wall gives way to the ward's own curtain where the ward stands over it
-  world.objects = world.objects.filter((o) => !((o.type === "wall" && o.town === st.key && (inWard(w, V((o.pa.x + o.pb.x) / 2, (o.pa.y + o.pb.y) / 2), 3) || inWard(w, o.pa, -2) && inWard(w, o.pb, -2))) || (o.type === "tower" && inWard(w, V(o.x, o.y - 2), 6))));
-  const U = mt.U, p = V(Math.round(c.x), Math.round(c.y + U / 2));   // the sprite stands on its front corner
-  world.objects.push({ type: "building", id: "keep", stage: mk.stage, x: p.x, y: p.y, m: mt, variant: hashInt(hashStr(v.key) + 77) % 6, face, lm: true, town: st.key, ward: w });
+  const { poly, gpoly, C, gd, R } = best, kind = mk.stage ? "stone" : "wood", w = { poly, town: st.key };
+  // the town wall gives way where the ward stands over it, and the rows of houses there
+  world.objects = world.objects.filter((o) => !((o.type === "building" && o.id === "row" && inWard(w, V(o.x, o.y - 6), 10)) || (o.type === "wall" && o.town === st.key && inWard(w, V((o.pa.x + o.pb.x) / 2, (o.pa.y + o.pb.y) / 2), 2)) || (o.type === "tower" && inWard(w, V(o.x, o.y - 2), 8))));
+  // the ward's own wall, towers at its corners, a gatehouse in the side toward the town
+  const GAP = 20;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], len = dist(a, b) || 1, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
+    const pieces = i === 0 ? [[0, 0.5 - GAP / len], [0.5 + GAP / len, 1]] : [[0, 1]];
+    for (const [s0, s1] of pieces) {
+      const nn = Math.max(1, Math.ceil((s1 - s0) * len / 22));
+      for (let j = 0; j < nn; j++) { const q0 = at(s0 + (s1 - s0) * j / nn), q1 = at(s0 + (s1 - s0) * (j + 1) / nn); world.objects.push({ type: "wall", kind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: st.key, ward: true }); }
+    }
+    world.objects.push({ type: "tower", kind, tall: mk.stage >= 2, x: a.x, y: a.y + 2 });
+    world.glows.push({ x: a.x, y: a.y - 12, s: 0.6 });
+    if (i === 0) {
+      const g = at(0.5), dir = V((b.x - a.x) / len, (b.y - a.y) / len);
+      world.objects.push({ type: "gatehouse", kind, x: g.x, y: g.y + 3, dir, gap: GAP });
+      world.glows.push({ x: g.x, y: g.y - 14, s: 0.8 });
+      w.gate = g;
+    }
+  }
+  // the keep itself, set back from the gate
+  const U = mt.U, B = SP(V(C.x - gd.x * R * 0.14, C.y - gd.y * R * 0.14));
+  const face = gd.x < 0 ? "v" : "u";   // its door toward the gate
+  world.objects.push({ type: "building", id: "keep", stage: mk.stage, x: Math.round(B.x), y: Math.round(B.y + U / 2), m: mt, variant: hashInt(seed + 77) % 6, face, lm: true, town: st.key });
+  for (let k = 0; k < (mk.stage ? 3 + mk.stage * 2 : 0); k++) world.glows.push({ x: B.x + ((k % 3) - 1) * 18, y: B.y - U * 0.3 - Math.floor(k / 3) * 14, s: 0.6 });
   (world.wards || (world.wards = [])).push(w);
-  world.blockers.push({ x: c.x - hs * 2 - 8, y: c.y - hs - 10, w: hs * 4 + 16, h: hs * 2 + 16 });
-  for (let k = 0; k < (mk.stage ? 2 + mk.stage : 0); k++) world.glows.push({ x: p.x + (k - 1) * 14, y: p.y - U * 0.55 - k * 6, s: 0.6 });
-  // the ward's yard: beaten earth, or setts once there is a castle
-  const corner = (su, sv) => SP(V(g.x + (su - sv) * hs, g.y + (su + sv) * hs));
-  world.ground.addPaved([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], mk.stage >= 2 ? 0 : 3);
-  // a lane from its gate to the nearest street of the town
-  const gd = { v: V(-1, 1), u: V(1, 1) }[face], gate = SP(V(g.x + gd.x * (hs + 4), g.y + gd.y * (hs + 4)));
-  const near = roadPts.filter((r) => pointInPoly(r, st.poly) && !inWard(w, r, 6)).map((r) => [dist(r, gate), r]).sort((x, y) => x[0] - y[0])[0];
-  if (near && near[0] < 260) { world.ground.addPath([gate, near[1]], SW - 6); roadPts.push(gate, near[1]); }
+  const xs = poly.map((q) => q.x), ys = poly.map((q) => q.y);
+  world.blockers.push({ x: Math.min(...xs) - 6, y: Math.min(...ys) - 40, w: Math.max(...xs) - Math.min(...xs) + 12, h: Math.max(...ys) - Math.min(...ys) + 46 });
+  world.ground.addPaved(poly, mk.stage >= 2 ? 0 : 3);   // the court: beaten earth, setts once there is a castle
+  // from the gate: into the town's streets, or out to the nearest road
+  const gate = w.gate, outside = SP(V(GP(gate).x + gd.x * 30, GP(gate).y + gd.y * 30));
+  const pool = walled ? ownRoads : roadPts.filter((r) => !Sx.some((s2) => pointInPoly(r, s2.poly)));
+  const near = pool.filter((r) => !inWard(w, r, 10)).map((r) => [dist(r, outside), r]).sort((x, y) => x[0] - y[0])[0];
+  if (near && near[0] < (walled ? 300 : 900)) { const lane = [gate, outside, near[1]]; world.ground.addPath(lane, walled ? SW - 4 : SW - 6, false, 1); roadPts.push(...lane); }
   return true;
 }
 // Inside a walled town there is little green: the ground is beaten earth or setts, and the gardens, bushes and trees
