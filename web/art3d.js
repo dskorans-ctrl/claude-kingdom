@@ -368,6 +368,13 @@ const A3 = (() => {
         m.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { dec: f.dec, zb: f.zb * k, top: f.top == null ? f.top : f.top * k, nosnow: f.nosnow, eave: f.eave });
       }
       m.anchor = this.anchor; m.chims = this.chims.map((p) => p.map((x) => x * k)); return m; }
+    rotated(deg) {   // turned about the upright through its anchor, by deg degrees (for things set at an angle, not square to the grid)
+      const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), R = (p) => [p[0] * ca - p[1] * sa, p[0] * sa + p[1] * ca, p[2]], m = new Model(this.seed);
+      for (const f of this.f) {
+        const pts = f.pts.map(R), n = R(f.n), c = pts.reduce((q, p) => [q[0] + p[0] / pts.length, q[1] + p[1] / pts.length, q[2] + p[2] / pts.length], [0, 0, 0]);
+        m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { zb: f.zb, top: f.top, nosnow: f.nosnow, eave: f.eave, noshadow: f.noshadow });
+      }
+      m.anchor = this.anchor; m.chims = this.chims.map(R); return m; }
     mirror() {   // each face keeps its own outward side (mirrored), wherever it stands in the model
       const m = new Model(this.seed);
       for (const f of this.f) {
@@ -691,6 +698,14 @@ const A3 = (() => {
     m.box(-g, g, S - 0.6, S + 0.2, 0, h - 9, { k: "flat", c: [40, 34, 30] }, { top: null });   // the dark of the gateway
     crenel(m, sq(-S + 1.5, S - 1.5, -S + 1.5, S - 1.5), h, mat);
   }
+  // a palisade of pointed stakes round a square, with a gate on the +v side
+  function palisade(m, S, h, gate, mat) {
+    const g = gate / 2, sp = 2.1, w = 1.9;
+    const stake = (u, v, k) => { const hh = h - 1.2 + 1.6 * hash(Math.round(u * 7) + k, Math.round(v * 5)); m.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, 0, hh, mat, { top: null }); m.pyramid(u - w / 2, u + w / 2, v - w / 2, v + w / 2, hh, 2.2, mat, 0); };
+    for (let t = -S; t <= S; t += sp) { stake(t, -S, 1); stake(-S, t, 2); stake(S, t, 3); if (Math.abs(t) > g) stake(t, S, 4); }
+    for (const cu of [-g - 1, g + 1]) m.box(cu - 1.2, cu + 1.2, S - 1.2, S + 1.2, 0, h + 4, { k: "planks", c: [92, 70, 48] });   // the gateposts
+    m.box(-g - 2, g + 2, S - 1, S + 1, h + 2, h + 4, { k: "planks", c: [92, 70, 48] });
+  }
   function keepTower(m, K, h, mat, roofed) {
     const k = K / 2;
     m.box(-k, k, -k, k, 0, h, mat, { dec: {
@@ -705,11 +720,30 @@ const A3 = (() => {
   function castle(stage, variant) {
     const m = new Model(900 + stage * 17 + variant), st = { k: "stone", c: stage >= 3 ? [150, 144, 132] : [140, 132, 118] }, roof = { k: "slate" };
     let U;
-    if (stage <= 1) {
-      U = 52;
+    if (stage === 0) {   // the keep's site, walled off from the town before a stone is laid: a palisade, a watchtower, the footings marked out, stone and timber stacked ready
+      const S = 40, wood = { k: "planks", c: [118, 90, 60] }, dwood = { k: "planks", c: [92, 70, 48] };
+      palisade(m, S, 12, 14, wood);
+      m.box(-14, 14, -14, 14, 0, 1.6, { k: "stone", c: [150, 140, 122] }, { top: { k: "flat", c: [120, 104, 84] } });   // the footings, a course high
+      m.box(-11, 11, -11, 11, 0, 1.7, { k: "flat", c: [96, 78, 56] }, { top: { k: "flat", c: [104, 84, 60] } });
+      for (const [u, v] of [[-S + 7, -S + 7]]) {   // a timber watchtower in the back corner
+        for (const [du, dv] of [[-3, -3], [3, -3], [3, 3], [-3, 3]]) m.box(u + du - 0.6, u + du + 0.6, v + dv - 0.6, v + dv + 0.6, 0, 24, dwood, {});
+        m.box(u - 4.2, u + 4.2, v - 4.2, v + 4.2, 22, 24, wood, {}); m.box(u - 4.2, u + 4.2, v - 4.2, v + 4.2, 24, 27, wood, { top: null });
+        m.pyramid(u - 4.2, u + 4.2, v - 4.2, v + 4.2, 30, 5, { k: "shingle", c: [96, 80, 64] }, 0.8);
+        for (const [du, dv] of [[-3.6, -3.6], [3.6, -3.6], [3.6, 3.6], [-3.6, 3.6]]) m.box(u + du - 0.4, u + du + 0.4, v + dv - 0.4, v + dv + 0.4, 27, 30, dwood, {});
+      }
+      const SB = { k: "stone", c: [168, 158, 138] };   // dressed blocks, stacked
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) m.box(20 + i * 4.2, 23.8 + i * 4.2, -26 + j * 4.2, -22.2 + j * 4.2, 0, 3.2, SB);
+      for (let i = 0; i < 2; i++) m.box(22 + i * 4.2, 25.8 + i * 4.2, -24, -20.2, 3.2, 6.4, SB);
+      m.box(-28, -16, 18, 24, 0, 4.5, { k: "logs", c: [132, 98, 64] }, { top: { k: "flat", c: [112, 84, 56] } });   // a stack of squared timber
+      U = S * 2 + 4;
+    } else if (stage === 1) {   // the keep, and a plain wall round its ward: square corner towers, a gate toward the town
+      const S = 44, h = 16;
       keepTower(m, 30, 62, st, false);
       // the forebuilding with the stair up to the door
       m.box(-7, 7, 15, 29, 0, 22, st, { dec: { v: [adoor(5, 0, 6, 10)] } }); crenel(m, sq(-7, 7, 15, 29), 22, st, 5);
+      curtain(m, S, h, st, 12);
+      for (const [cu, cv] of [[-S, -S], [S, -S], [S, S], [-S, S]]) { m.box(cu - 5, cu + 5, cv - 5, cv + 5, 0, h + 7, st); crenel(m, sq(cu - 5, cu + 5, cv - 5, cv + 5), h + 7, st, 4, 2.6, 3.5); }
+      U = S * 2 + 10;
     } else {
       const S = stage === 2 ? 46 : 62, h = stage === 2 ? 24 : 30, tr = stage === 2 ? 9 : 12, th = stage === 2 ? 38 : 48;
       // the hall along the back wall, and in a fortress a chapel by it
@@ -1423,13 +1457,19 @@ const A3 = (() => {
       m.box(-0.4, 0.4, -4.6, 4.6, 9.4, 10.2, { k: "planks", c: [96, 74, 52] }, {});
       m.prism(0, 0, 0.1, 0.1, 12, 12, 4, { k: "flat", c: [90, 70, 50] });
       m.cone(0, 0, 6.4, 12, 4.5, 4, { k: "shingle", c: [104, 82, 62] });
-    } else if (kind === "stall") {       // a market stall: a trestle counter of goods under a striped awning
-      const K = 1.45, cloth = [[168, 64, 52], [196, 170, 108], [70, 98, 132], [120, 140, 70]][seed % 4];
-      for (const [u, v] of [[-7, -4], [7, -4], [-7, 4], [7, 4]]) m.box((u - 0.5) * K, (u + 0.5) * K, (v - 0.5) * K, (v + 0.5) * K, 0, (v < 0 ? 11 : 9) * K, { k: "planks", c: [104, 80, 56] }, {});
-      m.box(-7 * K, 7 * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
-      for (let i = 0; i < 5; i++) m.box((-6 + i * 2.6) * K, (-4.4 + i * 2.6) * K, -2.4 * K, 2.4 * K, 4.6 * K, (5.8 + hash(seed * 7 + i, 3) * 1.4) * K, { k: "flat", c: [[176, 84, 54], [196, 166, 70], [104, 126, 60], [150, 112, 70], [180, 150, 96]][(i + seed) % 5] }, {});
-      for (let i = 0; i < 6; i++) { const u0 = (-8 + i * 16 / 6) * K, u1 = u0 + 16 / 6 * K, c = i % 2 ? [226, 214, 186] : cloth;
-        m.face([[u0, -5 * K, 11.4 * K], [u1, -5 * K, 11.4 * K], [u1, 5 * K, 9.2 * K], [u0, 5 * K, 9.2 * K]], { k: "flat", c }, [(u0 + u1) / 2, 0, 0]); }
+    } else if (kind === "stall") {       // a market stall: a trestle counter of goods under an awning, in one of four builds
+      const K = 1.45, cloth = [[168, 64, 52], [196, 170, 108], [70, 98, 132], [120, 140, 70], [142, 84, 120], [184, 126, 58]][seed % 6], design = Math.floor(seed / 6) % 4;
+      const L = design === 3 ? 5 : 7, post = { k: "planks", c: [104, 80, 56] }, GOODS = [[176, 84, 54], [196, 166, 70], [104, 126, 60], [150, 112, 70], [180, 150, 96], [118, 88, 128], [214, 196, 150]];
+      const hb = design === 1 ? 10.5 : 11, hf = design === 1 ? 10.5 : 9;
+      for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.5) * K, (u + 0.5) * K, (v - 0.5) * K, (v + 0.5) * K, 0, (v < 0 ? hb : hf) * K, post, {});
+      m.box(-L * K, L * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
+      const ng = design === 3 ? 4 : 5;
+      for (let i = 0; i < ng; i++) m.box((-L + 1 + i * 2.6) * K, (-L + 2.6 + i * 2.6) * K, -2.4 * K, 2.4 * K, 4.6 * K, (5.8 + hash(seed * 7 + i, 3) * 1.4) * K, { k: "flat", c: GOODS[(i * 3 + seed) % GOODS.length] }, {});
+      const W = L + 1, strip = (c, z0, z1, v0, v1) => { for (let i = 0; i < 6; i++) { const u0 = (-W + i * 2 * W / 6) * K, u1 = u0 + 2 * W / 6 * K; m.face([[u0, v0 * K, z0 * K], [u1, v0 * K, z0 * K], [u1, v1 * K, z1 * K], [u0, v1 * K, z1 * K]], { k: "flat", c: c(i) }, [(u0 + u1) / 2, (v0 + v1) / 2 * K, 0]); } };
+      if (design === 0) strip((i) => i % 2 ? [226, 214, 186] : cloth, 11.4, 9.2, -5, 5);   // a striped cloth sloping to the front
+      else if (design === 1) { strip(() => cloth, 10.6, 13.6, -5.4, 0); strip(() => mul(cloth, 0.92), 13.6, 10.6, 0, 5.4); }   // a plain canvas pitched like a tent
+      else if (design === 2) { strip((i) => i % 2 ? cloth : mul(cloth, 0.62), 11.4, 9.2, -5, 5); m.face([[-W * K, 5 * K, 9.2 * K], [W * K, 5 * K, 9.2 * K], [W * K, 5 * K, 7.8 * K], [-W * K, 5 * K, 7.8 * K]], { k: "flat", c: mul(cloth, 0.8) }, [0, 0, 9 * K], { eave: false, zb: -9 }); }   // a two-tone cloth with a valance
+      else { strip((i) => i % 2 ? [214, 204, 176] : cloth, 11.4, 9.2, -5, 5); for (const u of [-L - 2.2, L + 2.2]) m.box((u - 1.4) * K, (u + 1.4) * K, -1.4 * K, 1.4 * K, 0, 2.8 * K, { k: "planks", c: [118, 88, 58] }, { top: { k: "flat", c: GOODS[(seed + 2) % GOODS.length] } }); }   // a small counter with a crate of goods each side
     } else if (kind === "reeds") {       // a clump of rushes: slim spikes leaning every way, a few with brown seed heads
       const n = 26 + Math.floor(r(1) * 12);
       for (let i = 0; i < n; i++) {
@@ -1690,7 +1730,7 @@ const A3 = (() => {
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
-    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); return render(m, season); }),
+    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); }),
     bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
     gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
