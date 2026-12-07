@@ -2719,7 +2719,9 @@ const COAST_NEAR = 1500, HILLS_NEAR = 1500;
 function landmarksOf(v) {
   if (!v || v.outskirts) return [];
   const t = +v.tokens || 0, out = [], stage = (at) => at.filter((x) => t >= x).length;
-  out.push({ id: "keep", stage: stage(KEEP_AT) });   // every town has its keep's ground walled off; stage 0 is the site before the keep is begun
+  // a keep only for a town that has walled itself in: its ground is walled off from the town's wall (stage 0 is the site
+  // before the keep is begun); an open village has none
+  if (townOpts(v, planBuildings(v)).walls) out.push({ id: "keep", stage: stage(KEEP_AT) });
   const pl = placeVillages(settlementList()).get(v.key);
   if (!pl) return out;
   const L = landscape();
