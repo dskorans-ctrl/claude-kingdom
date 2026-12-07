@@ -198,6 +198,7 @@ const A3 = (() => {
       return c;
     }
     if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
+    if (k === "awning") return mul(Math.floor(s / 1.6) % 2 ? m.c : m.c2, 0.9 + 0.1 * vn(s / 2, t) - (t < 0.8 ? 0.12 : 0));
     if (k === "flat") return m.c;
     return [255, 0, 255];
   }
@@ -286,7 +287,7 @@ const A3 = (() => {
     }
     // a box; o.dec = { u: [...], v: [...] } decals on the +u and +v faces; o.top = material for the top or null
     box(u0, u1, v0, v1, z0, z1, mat, o = {}) {
-      const c = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], w = { zb: z0, eave: o.eave ?? null };
+      const c = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], w = { zb: o.zb ?? z0, eave: o.eave ?? null };
       this.face([[u1, v0, z0], [u1, v1, z0], [u1, v1, z1], [u1, v0, z1]], mat, c, { ...w, dec: o.dec && o.dec.u });
       this.face([[u0, v1, z0], [u1, v1, z0], [u1, v1, z1], [u0, v1, z1]], mat, c, { ...w, dec: o.dec && o.dec.v });
       this.face([[u0, v0, z0], [u0, v1, z0], [u0, v1, z1], [u0, v0, z1]], mat, c, w);
@@ -312,6 +313,18 @@ const A3 = (() => {
       this.face([[u1, v0, z1], [u1, v1, z1], [u1, vm, zr]], gmat, c, { zb: z1, top: zr, dec: gdec });
       this.face([[u0, v0, z1], [u0, v1, z1], [u0, vm, zr]], gmat, c, { zb: z1, top: zr });
     }
+    // a hipped roof, its ridge along u: every side slopes, so no gable shows
+    hip(u0, u1, v0, v1, z1, rise, mat, oh = 1.5) {
+      const vm = (v0 + v1) / 2, hw = (v1 - v0) / 2, k = rise / hw, ze = z1 - oh * k, zr = z1 + rise, a = u0 - oh, b = u1 + oh, p = v0 - oh, q = v1 + oh;
+      const r0 = Math.min((u0 + u1) / 2 - 0.5, u0 + hw), r1 = Math.max((u0 + u1) / 2 + 0.5, u1 - hw), c = [(u0 + u1) / 2, vm, z1 - 5];
+      this.face([[a, q, ze], [b, q, ze], [r1, vm, zr], [r0, vm, zr]], mat, c);
+      this.face([[a, p, ze], [r0, vm, zr], [r1, vm, zr], [b, p, ze]], mat, c);
+      this.face([[b, p, ze], [b, q, ze], [r1, vm, zr]], mat, c);
+      this.face([[a, p, ze], [r0, vm, zr], [a, q, ze]], mat, c);
+      const F = { k: "fascia" };
+      this.face([[a, q, ze], [b, q, ze], [b, q, ze - 1.2], [a, q, ze - 1.2]], F, c, { nosnow: true });
+      this.face([[b, p, ze], [b, q, ze], [b, q, ze - 1.2], [b, p, ze - 1.2]], F, c, { nosnow: true });
+    }
     pyramid(u0, u1, v0, v1, z1, rise, mat, oh = 2) {
       const a = u0 - oh, b = u1 + oh, p = v0 - oh, q = v1 + oh, ze = z1 - oh * rise / ((u1 - u0) / 2 + 0.01) * 0.4;
       const ap = [(u0 + u1) / 2, (v0 + v1) / 2, z1 + rise], c = [ap[0], ap[1], z1];
@@ -334,7 +347,20 @@ const A3 = (() => {
         this.face([[cu + Math.cos(a0) * r, cv + Math.sin(a0) * r, z1], [cu + Math.cos(a1) * r, cv + Math.sin(a1) * r, z1], ap], mat, c);
       }
     }
-    chimney(u, v, zTop, h = 9, w = 4.5) { this.chims.push([u, v, zTop + 1]); this.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, zTop - h - 6, zTop, { k: "stone", c: C.dstone }, { top: { k: "flat", c: [52, 46, 42] } }); }
+    chimney(u, v, zTop, h = 9, w = 4.5) {   // a stack with an oversailing course at the top and a pot or two on it
+      const S = { k: "stone", c: C.dstone }, n = w > 4 ? 2 : 1;
+      this.chims.push([u, v, zTop + 3.2]);
+      this.box(u - w / 2, u + w / 2, v - w / 2, v + w / 2, zTop - h - 6, zTop - 1.3, S, { top: null });
+      this.sbox(u - w / 2 - 0.7, u + w / 2 + 0.7, v - w / 2 - 0.7, v + w / 2 + 0.7, zTop - 1.3, zTop, { k: "flat", c: [96, 86, 74] });
+      for (let i = 0; i < n; i++) { const pu = n === 1 ? u : u + (i - 0.5) * w * 0.48, pc = [[156, 88, 58], [138, 80, 56], [120, 108, 94]][(this.seed + i) % 3]; this.sbox(pu - 0.8, pu + 0.8, v - 0.8, v + 0.8, zTop, zTop + 2.4, { k: "flat", c: pc }); }
+    }
+    // a small box seen only from the camera's side, lit evenly (no wall-foot or eave shading): pots, steps, trims
+    sbox(u0, u1, v0, v1, z0, z1, mat, top = mat) {
+      const c = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], o = { zb: -9, eave: false, nosnow: true };
+      this.face([[u1, v0, z0], [u1, v1, z0], [u1, v1, z1], [u1, v0, z1]], mat, c, o);
+      this.face([[u0, v1, z0], [u1, v1, z0], [u1, v1, z1], [u0, v1, z1]], mat, c, o);
+      if (top) this.face([[u0, v0, z1], [u1, v0, z1], [u1, v1, z1], [u0, v1, z1]], top, c, { zb: -9, eave: false });
+    }
     scaled(k) {   // the same model, k times the size
       const m = new Model(this.seed);
       for (const f of this.f) {
@@ -445,6 +471,32 @@ const A3 = (() => {
     const roof = q < 0.5 ? { k: "shingle", c: [104, 84, 66] } : { k: "tile", c: [132, 78, 58] };
     m.face([[ue - 0.5, v0 - 1, hi + 0.6], [ue + d + 1.2, v0 - 1, lo - 0.4], [ue + d + 1.2, v1 + 1, lo - 0.4], [ue - 0.5, v1 + 1, hi + 0.6]], roof, [ue + d / 2, (v0 + v1) / 2, 0]);
   }
+  // an upper storey jutting out over the street (and over the side, on a corner): the ground floor sits back under it
+  function jettied(m, u0, u1, v0, v1, H, fl, walls, dec, ju, jv, j = 1.8) {
+    const lo = (a) => (a || []).filter((d) => d.t < fl), hi = (a) => (a || []).filter((d) => d.t >= fl);
+    m.box(u0, u1 - (ju ? j : 0), v0, v1 - (jv ? j : 0), 0, fl, walls, { top: null, dec: { u: lo(dec.u), v: lo(dec.v) } });
+    m.box(u0, u1, v0, v1, fl, H, walls, { top: null, zb: 0, dec: { u: hi(dec.u), v: hi(dec.v) } });
+    const B = { k: "flat", c: [64, 46, 34] };   // the joist ends under the overhang
+    if (jv) for (let u = u0 + 1.5; u < u1 - 1; u += 3.2) m.sbox(u, u + 0.9, v1 - j, v1 - 0.2, fl - 0.9, fl, B, null);
+    if (ju) for (let v = v0 + 1.5; v < v1 - 1; v += 3.2) m.sbox(u1 - j, u1 - 0.2, v, v + 0.9, fl - 0.9, fl, B, null);
+  }
+  // what stands at a cottage's door and against its walls: a hood over the door, a step, a water butt, logs stacked under the eaves
+  function doorHood(m, u, v1, w, z, mat) {
+    m.face([[u - 1.2, v1, z + 1.4], [u + w + 1.2, v1, z + 1.4], [u + w + 1.2, v1 + 3.2, z], [u - 1.2, v1 + 3.2, z]], mat, [u + w / 2, v1 + 1.6, 0], { eave: false });
+    m.sbox(u - 1.2, u + w + 1.2, v1 + 2.9, v1 + 3.2, z - 0.7, z, { k: "flat", c: [70, 52, 38] }, null);
+    for (const pu of [u - 0.9, u + w + 0.3]) m.sbox(pu, pu + 0.6, v1, v1 + 2.2, z - 2.4 + (pu > u ? 0 : 0), z - 1.6, { k: "flat", c: [80, 60, 42] }, null);
+    m.sbox(u - 0.8, u + w + 0.8, v1, v1 + 2.2, 0, 0.9, { k: "flat", c: [138, 130, 116] });
+  }
+  function waterButt(m, u, v, h = 4.6) {
+    m.prism(u, v, 1.9, 1.75, 0, h, 8, { k: "planks", c: [104, 78, 52] });
+    m.face(Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2 + 0.3; return [u + Math.cos(a) * 1.75, v + Math.sin(a) * 1.75, h]; }), { k: "flat", c: [46, 52, 56] }, [u, v, 0]);
+    for (const z of [1, h - 1.1]) m.sbox(u - 1.95, u + 1.95, v - 1.95, v + 1.95, z, z + 0.35, { k: "flat", c: [58, 52, 46] }, null);
+  }
+  function woodStack(m, u, v0, v1, h, along = "v") {   // split logs against a wall, the cut ends toward us
+    const L = { k: "logs", c: [132, 98, 64] }, E = { k: "flat", c: [176, 140, 96] };
+    if (along === "v") { m.box(u, u + 2.6, v0, v1, 0, h, L, { top: { k: "flat", c: [112, 84, 56] } }); for (let z = 0.4; z < h - 0.6; z += 1.5) for (let v = v0 + 0.3 + (z % 3 > 1 ? 0.7 : 0); v < v1 - 1; v += 1.5) m.sbox(u + 2.6, u + 2.7, v, v + 1.2, z, z + 1.2, { k: "flat", c: mul(E.c, 0.8 + 0.35 * hash(Math.round(v * 3), Math.round(z * 3))) }, null); }
+    else m.box(v0, v1, u, u + 2.6, 0, h, L, { top: { k: "flat", c: [112, 84, 56] } });
+  }
   function house(id, variant) {
     const r = (k) => hash(variant * 13 + k, id.length * 7), m = new Model(variant * 977 + id.length);
     const P = (lo, hi, k) => lo + (hi - lo) * r(k);
@@ -510,7 +562,11 @@ const A3 = (() => {
       const rise = roof.k === "thatch" ? 16 + Math.round(r(14) * 6) : 13 + Math.round(r(14) * 4);   // no two roofs pitched quite alike
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c, fresh: walls.fresh });
       m.chimney(P(-U / 2 + 6, U / 2 - 6, 6), 0, H + rise + 4);
-      if (r(8) < 0.55) leanTo(m, U / 2, V, r(9));
+      doorHood(m, -U / 2 + ds, V / 2, 5.5, 11.6, roof.k === "tile" ? { k: "tile", c: roof.c } : { k: "shingle", c: [100, 84, 68] });
+      const lean = r(8) < 0.55;
+      if (lean) leanTo(m, U / 2, V, r(9));
+      if (r(18) < 0.7) waterButt(m, U / 2 + 2.3, V / 2 - 1.4);
+      if (!lean && r(19) < 0.6) woodStack(m, U / 2, -V / 2 + 3, V / 2 - 6, 5 + r(20) * 2);
       if (r(12) < 0.5) {
         const ww = 13 + r(13) * 5, wu1 = r(14) < 0.5 ? U / 2 - 3 : -U / 2 + 3 + ww, wu0 = wu1 - ww, wd = 12 + r(15) * 5, wh = H - 3;
         m.box(wu0, wu1, -V / 2 - wd, -V / 2 + 2, 0, wh, walls, { top: null, dec: { u: [win(wd / 2 - 2, 6)] } });
@@ -519,9 +575,9 @@ const A3 = (() => {
     } else if (id.startsWith("townhouse")) {
       U = 32; V = 30; const H = 33 + Math.round(r(20) * 7), fl = 17, dark = id === "townhouse_dark";
       const walls = { k: "timber", c: dark ? C.ochre : C.white, tc: dark ? C.dtimber : C.timber, floors: [fl], post: 10, brace: r(1) > 0.4, plinth: 4, pc: C.dstone };
-      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: {
+      jettied(m, -U / 2, U / 2, -V / 2, V / 2, H, fl, walls, {
         v: [door(5, 0, 6, 11), win(17, 5), win(24, 5), win(5, fl + 4), win(14, fl + 4), win(23, fl + 4)],
-        u: [win(5, 5), win(18, 5), win(5, fl + 4), win(18, fl + 4)] } });
+        u: [win(5, 5), win(18, 5), win(5, fl + 4), win(18, fl + 4)] }, true, true, 2.2);
       const roof = dark ? { k: "tile", c: C.dtile } : r(24) < 0.65 ? { k: "tile", c: mix(C.tile, [168, 96, 66], r(25) * 0.6) } : { k: "slate" };   // mostly red tile, as a country town is
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 17 + r(21) * 6, "v", roof, 3, walls, [win(U / 2 - 3, H + 4, 4, 5)]);
       m.chimney(-U / 2 + 6, P(-6, 6, 7), H + 24);
@@ -580,6 +636,17 @@ const A3 = (() => {
       const n = Math.floor((U - 16) / 11);
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, st, { top: null, dec: { v: Array.from({ length: n }, (_, i) => awin(8 + i * 11, 8, 4, big ? 12 : 9)), u: stage === 2 ? [adoor(V / 2 - 4, 0, 8, 12), awin(V / 2 - 2, 18, 4, 6)] : [] } });
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, big ? 22 : 18, "u", roof, 3, st);
+      {   // stepped buttresses between the windows, in bare stone even on a whitewashed church
+        const B = { k: "stone", c: white ? [168, 160, 144] : st.c }, bt = H * 0.52, CAP = { k: "flat", c: [118, 112, 100] };
+        const bAt = [-U / 2 + 1.6]; for (let i = 0; i < n - 1; i++) bAt.push(-U / 2 + 15.5 + i * 11 - 1.2); bAt.push(U / 2 - 2.6);
+        for (const bu of bAt) {
+          if (big && bu > -13 && bu < 9) continue;   // the transept stands there
+          m.box(bu, bu + 2.6, V / 2, V / 2 + 3.4, 0, bt, B, { top: null });
+          m.face([[bu, V / 2 + 3.4, bt], [bu + 2.6, V / 2 + 3.4, bt], [bu + 2.6, V / 2 + 1.6, bt + 2.6], [bu, V / 2 + 1.6, bt + 2.6]], CAP, [bu + 1.3, V / 2, 0], { eave: false });
+          m.box(bu + 0.3, bu + 2.3, V / 2, V / 2 + 1.6, bt, H * 0.8, B, { top: null, zb: 0 });
+          m.face([[bu + 0.3, V / 2 + 1.6, H * 0.8], [bu + 2.3, V / 2 + 1.6, H * 0.8], [bu + 2.3, V / 2, H * 0.8 + 2], [bu + 0.3, V / 2, H * 0.8 + 2]], CAP, [bu + 1.3, V / 2 - 2, 0], { eave: false });
+        }
+      }
       if (big) {   // transept
         m.box(-12, 8, -V / 2 - 14, V / 2 + 14, 0, H, st, { top: null, dec: { v: [awin(6, 8, 7, 12)], u: [awin(6, 8, 4, 10), awin(34, 8, 4, 10)] } });
         m.gable(-12, 8, -V / 2 - 14, V / 2 + 14, H, 20, "v", roof, 3, st, [{ k: "win", s: 7, t: H + 4, w: 6, h: 6, arch: true }]);
@@ -859,7 +926,12 @@ const A3 = (() => {
     // head
     limb(m, [0, 0, sh - 0.2], [0, 0, sh + 0.8], 0.9, skin);
     blob(m, [0.15, 0, sh + 2.0], 1.35, 1.25, 1.55, skin, 8, 4, hair);
-    if (woman) { blob(m, [-0.15, 0, sh + 2.4], 1.45, 1.4, 1.3, fl([222, 214, 196]), 8, 3); if (!sit && pose < 3) { limb(m, [0, 0, sh + 3.4], [0, 0, sh + 5.2], 3.6, fl([158, 118, 70]), 4.2); blob(m, [0, 0, sh + 5.2], 1.8, 1.8, 0.7, fl([196, 150, 64]), 8, 3); } }
+    if (woman) {   // a kerchief, white or dyed; some carry a wicker basket on the head, others a bundle at the hip
+      const KER = [[222, 214, 196], [176, 70, 56], [80, 104, 140], [204, 178, 110], [120, 132, 86], [222, 214, 196]];
+      blob(m, [-0.15, 0, sh + 2.4], 1.45, 1.4, 1.3, fl(KER[tone % KER.length]), 8, 3);
+      if (!sit && pose < 3 && tone % 3 === 0) { limb(m, [0, 0, sh + 3.4], [0, 0, sh + 4.6], 2.6, fl([118, 86, 52]), 3.0); blob(m, [0, 0, sh + 4.6], 1.3, 1.3, 0.55, fl(tone % 2 ? [150, 60, 46] : [120, 128, 64]), 7, 3); }
+      else if (!sit && pose < 3 && tone % 3 === 1) blob(m, [0.2, 2.3, 5.6], 1.0, 1.1, 1.1, fl([196, 182, 150]), 6, 3);
+    }
     else if (tone % 3 === 0) { limb(m, [-0.2, 0, sh + 2.8], [-0.2, 0, sh + 3.6], 3.2, dk, 2.4); }   // a felt hat
     else blob(m, [-0.25, 0, sh + 2.35], 1.42, 1.32, 1.3, hair, 8, 3);
     if (body === 3) { limb(m, [-1.9, 0, 5.6], [-1.9, 0, 9.6], 2.6, fl([120, 96, 66]), 2.3); limb(m, [st * 0.8 + 0.6, -2.1, 0.2], [st * 0.8 + 0.3, -2.1, 13.5], 0.4, wood); }   // a pack and a staff
@@ -958,9 +1030,18 @@ const A3 = (() => {
     else if (sp.shop) front.push(door(1.6, 0, 4.6, 9), win(w / 2, 2.5, w / 2 - 1.6, 6.5));
     else front.push(door(1.8, 0, 4.4, 9), win(w - 6, 4, 3.8, 5.5));
     for (const fl of floors) { front.push(win(2, fl + 3.5, 3.6, 5.5)); if (w > 13) front.push(win(w - 5.8, fl + 3.5, 3.6, 5.5)); side.push(win(d / 2 - 2, fl + 3.5, 3.6, 5)); }
-    m.box(-w / 2, w / 2, -d / 2, d / 2, 0, h, walls, { top: null, dec: { v: front, u: side } });
+    const jet = !sp.back && floors.length && (base.k === "timber" || base.k === "plaster") && sp.seed % 3 !== 1;   // most timber and rendered houses jut over the street
+    if (jet) jettied(m, -w / 2, w / 2, -d / 2, d / 2, h, floors[0], walls, { v: front, u: side }, false, true, 1.8);
+    else m.box(-w / 2, w / 2, -d / 2, d / 2, 0, h, walls, { top: null, dec: { v: front, u: side } });
+    if (sp.shop) {   // a striped cloth over the shop window
+      const AW = [[[176, 58, 46], [222, 208, 180]], [[52, 92, 134], [220, 212, 190]], [[74, 112, 66], [214, 204, 170]], [[178, 132, 52], [96, 64, 44]]][sp.seed % 4];
+      const a0 = -w / 2 + w / 2 - 0.6, a1 = w / 2 - 0.8, vf = d / 2 - (jet ? 1.8 : 0), zt = 10.4;
+      m.face([[a0, vf, zt], [a1, vf, zt], [a1, vf + 4.2, zt - 2.4], [a0, vf + 4.2, zt - 2.4]], { k: "awning", c: AW[0], c2: AW[1] }, [0, vf + 2, 0], { eave: false });
+      m.face([[a0, vf + 4.2, zt - 2.4], [a1, vf + 4.2, zt - 2.4], [a1, vf + 4.2, zt - 3.6], [a0, vf + 4.2, zt - 3.6]], { k: "awning", c: AW[0], c2: AW[1] }, [0, vf, zt], { zb: -9, eave: false, nosnow: true });
+    }
     const roof = ROW_ROOFS[(sp.seed * 5 + sp.pal) % ROW_ROOFS.length];
     if (sp.roof === "v") m.gable(-w / 2, w / 2, -d / 2, d / 2, h, w * 0.72, "v", roof, 1.2, walls, [win(w / 2 - 1.6, h + 2.5, 3.2, 4)]);
+    else if (w >= 14 && sp.seed % 4 === 1) m.hip(-w / 2, w / 2, -d / 2, d / 2, h, d * 0.42, roof, 1.4);   // now and then a hipped roof breaks the run of gables
     else {
       m.gable(-w / 2, w / 2, -d / 2, d / 2, h, d * 0.42, "u", roof, 1.2, walls);
       if (w >= 11 && sp.seed % 5 < 3) {   // a dormer on the street slope

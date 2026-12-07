@@ -3415,7 +3415,10 @@ async function buildScene(m, k, progress) {
   mark("layout");
   if (progress) { progress(0.22, "Painting the ground"); await pause(); } else await pause();
   // the ground: from the store if it was painted before; else a quick coarse coat now, and the real one in the background
-  if (!(await W.ground.restore(ss))) { W.fullGround = W.ground; W.ground = W.fullGround.lowCopy(3); W.ground.render(ss); }
+  if (!(await W.ground.restore(ss))) {
+    if (params.has("still")) W.ground.render(ss);   // a still for a screenshot: paint the real ground now, not the quick coat
+    else { W.fullGround = W.ground; W.ground = W.fullGround.lowCopy(3); W.ground.render(ss); }
+  }
   for (const t of W.terrain || []) t.render(ss);
   mark("ground");
   const jobs = W.objects.filter((o) => o.type !== "villager" && o.type !== "lamp" && o.type !== "campfire");
