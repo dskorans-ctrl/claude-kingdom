@@ -334,7 +334,7 @@ class Ground {
     const we = new Float32Array(N).fill(1e9), wr = new Float32Array(N), wa = new Float32Array(N), ws = new Float32Array(N), wx = new Float32Array(N);   // ws, wx: along the river and across it, in world units
     const te = new Float32Array(N).fill(1e9), fm = new Uint8Array(N), ze = new Float32Array(N), zs = new Uint8Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N);
     // for every cell near a polyline: distance past its edge (negative inside), the half-width, and the direction
-    const field = (E, Rr, pts, r, reach, set) => {
+    const field = (E, Rr, pts, r, reach, set, each) => {
       for (let k = 0; k < pts.length - 1; k++) {
         const a = pts[k], b = pts[k + 1], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1, R = r + reach;
         const x0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - R) / C)), x1 = Math.min(cw - 1, Math.ceil((Math.max(a.x, b.x) + R) / C));
@@ -343,11 +343,17 @@ class Ground {
           const X = (x + 0.5) * C, Y = (y + 0.5) * C;
           let t = ((X - a.x) * dx + (Y - a.y) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
           const e = Math.hypot(X - a.x - dx * t, Y - a.y - dy * t) - r, i = y * cw + x;
+          if (each) each(i, e);
           if (e < E[i]) { E[i] = e; Rr[i] = r; if (set) set(i, dx, dy, k, t, X - a.x, Y - a.y); }
         }
       }
     };
-    for (const [pts, width, paved, wide] of this.paths) field(pe, pr, pts, paved ? width / 2 : width / 2 * (1 + ((wide || 1) - 1) * 0.45), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; });   // dirt tracks are painted half as wide again as the lane they follow
+    // pe2: how far past the edge of the nearest *other* track, so where two meet the corners can be rounded off and worn
+    const pe2 = new Float32Array(N).fill(1e9), pid = new Int32Array(N).fill(-1);
+    this.paths.forEach(([pts, width, paved, wide], j) => field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1) * (width >= 12 ? 1.22 : 1), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; }, (i, e) => {
+      if (pid[i] === j) return;
+      if (e < pe[i]) { if (pid[i] >= 0 && pe[i] < pe2[i]) pe2[i] = pe[i]; pid[i] = j; } else if (e < pe2[i]) pe2[i] = e;
+    }));   // dirt tracks are painted half as wide again as the lane they follow
     for (const [pts0, width] of this.water) {
       let pts = pts0;
       if (this.sea && pts.length > 1) {   // a river that reaches the coast carries on out to sea, so its mouth opens into the bay
@@ -409,7 +415,7 @@ class Ground {
         if (best) trail(a, best);
       });
     }
-    this._m = { pe, pr, pv, we, wr, wa, ws, wx, fm, ze, zs, rm, wm, te };
+    this._m = { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, zs, rm, wm, te };
   }
   // what the painted ground depends on: everything added to it, and the code that paints it
   storeKey(seasonName) {
@@ -419,7 +425,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex32" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex33" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -460,7 +466,7 @@ class Ground {
   *steps(seasonName) {
     if (!this._m) this.masks();
     this.season = seasonName;
-    const { cw, ch, seed, cell: C } = this, { pe, pr, pv, we, wr, wa, ws, wx, fm, ze, zs, rm, wm, te } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
+    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, zs, rm, wm, te } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
     const G = P.grass.map(hexRGB), D = P.dirt.map(hexRGB), F = P.field.map(hexRGB), SPK = P.speck.map(hexRGB);
     const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[108, 98, 84], [138, 126, 106], [168, 154, 128]];
     const sd = Math.round(seed * 7919) | 0;
@@ -658,7 +664,8 @@ class Ground {
         }
       }
       // roads
-      const e = pe[i];
+      const e2 = pe2[i], jn = e2 < 30 ? 1 - smooth(-6, 26, e2) : 0;   // jn: how deep in a junction, where another track meets this one
+      const e = e2 < 30 ? (() => { const a = pe[i], kk = 14, hh = Math.max(kk - Math.abs(a - e2), 0) / kk; return Math.min(a, e2) - hh * hh * kk * 0.25; })() : pe[i];   // a smooth minimum: the inside corners filled in a curve, as carts cut them
       const rr = pr[i];
       if (e < 13 + rr * 0.5 + 12) {
         const fray = (vn(X / 3.5, Y / 3.5) - 0.5) * 3.2 + (pv[i] ? (vn(X / 1.6, Y / 1.6) - 0.5) * 2.4 - 0.6 : (vn(X / 48 + 9, Y / 40) - 0.5) * 4.4 + (vn(X / 9, Y / 7) - 0.5) * 2.2 + 0.8);   // dirt tracks wander in width and fray raggedly
@@ -681,12 +688,17 @@ class Ground {
             if (TXD && !winter) c2 = lerp(dirtAt(X, Y, mulc(lerp(c2, D[1], 0.2), 0.96)), SANDY, 0.3 + 0.2 * vn(X / 20, Y / 16));   // pale, sandy packed earth
             if (rr >= 5) {   // two wheel ruts, grass on the hump between them
               const rut = Math.abs(dn - 0.42 - (vn(X / 30, Y / 30) - 0.5) * 0.14), rw = 0.13 + 0.07 * vn(X / 9, Y / 7);   // two wheel tracks
-              const rutOn = smooth(0.3, 0.55, vn(X / 26 + 4, Y / 19));   // the wheel tracks come and go: pressed deep in soft ground, lost on the hard
+              const rutOn = smooth(0.3, 0.55, vn(X / 26 + 4, Y / 19)) * (1 - jn);   // the tracks fan out and are lost where roads cross   // the wheel tracks come and go: pressed deep in soft ground, lost on the hard
               if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.66), 0.7 * rutOn * k * k * (3 - 2 * k) * (0.6 + 0.4 * vn(X / 6, Y / 5))); if (rut < rw * 0.35 && vn(X / 14 + 3, Y / 10) > 0.7) c2 = lerp(c2, [92, 90, 78], 0.5); }   // deep wheel tracks, a puddle's sheen where they hold water   // soft, worn wheel tracks
               else if (dn < 0.14 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.45);   // grass on the hump between the ruts
             }
+            if (jn > 0 && !winter) {   // a crossing is churned: scuffed darker earth, hoof marks, a pale dusty rim
+              const sc = vn(X / 4 + 7, Y / 3) * 0.6 + vn(X / 11, Y / 9) * 0.4;
+              c2 = lerp(c2, mulc(c2, 0.82 + 0.12 * sc), jn * 0.8);
+              if (vn(X / 2.4 + 1, Y / 1.8) > 0.68) c2 = mulc(c2, 1 - 0.12 * jn);
+            }
             if (!winter) {   // grass creeping in at the edges in ragged tongues, and a muddy hollow here and there
-              const cr = dn - 0.62 + (vn(X / 7 + 3, Y / 5) - 0.5) * 0.5 + (vn(X / 2.2, Y / 2.2) - 0.5) * 0.25;
+              const cr = dn - 0.62 - jn * 0.25 + (vn(X / 7 + 3, Y / 5) - 0.5) * 0.5 + (vn(X / 2.2, Y / 2.2) - 0.5) * 0.25;
               if (cr > 0) c2 = lerp(c2, lerp(grass0, G[2], 0.3), Math.min(0.85, cr * 3));
               const md = vn(X / 22 + 17, Y / 16 + 5) * 0.75 + vn(X / 5, Y / 4) * 0.25;
               if (md > 0.66 && dn < 0.85) { const k = Math.min(1, (md - 0.66) * 6); c2 = lerp(c2, mulc(D[1], 0.6), 0.6 * k); if (md > 0.74 && dn < 0.6) c2 = lerp(c2, [104, 104, 92], 0.45 * Math.min(1, (md - 0.74) * 10)); }
