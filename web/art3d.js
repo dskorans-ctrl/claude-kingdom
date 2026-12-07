@@ -478,10 +478,11 @@ const A3 = (() => {
       const wv = r(10);   // the same plan in brick, painted boards or render, so a street is never all one wall
       const rend = { k: "plaster", c: RENDER[Math.floor(r(11) * RENDER.length)], plinth: 3.5, pc: C.dstone, fresh: true };
       const walls = id === "cottage_red" ? (wv < 0.6 ? rend : wv < 0.85 ? { k: "brick", plinth: 2.5, pc: C.dstone } : { k: "stone" }) : id === "cottage_moss" ? (wv < 0.5 ? { k: "siding", c: [[118, 134, 150], [150, 140, 112], [126, 140, 118]][Math.floor(r(11) * 3)], plinth: 3 } : { k: "planks", plinth: 3 }) : wv < 0.2 ? { k: "siding", c: [[118, 134, 150], [168, 156, 120]][Math.floor(r(11) * 2)], plinth: 3.5 } : wv < 0.32 ? { k: "brick", plinth: 3.5, pc: C.dstone } : rend;
-      const roof = id === "cottage_red" ? { k: "tile", c: mix(C.tile, [160, 100, 70], r(4) * 0.5) } : id === "cottage_moss" ? { k: "thatch", c: mix(C.thatch, C.moss, 0.35), moss: true } : { k: "thatch" };
+      const THATCH = [[196, 166, 100], [172, 146, 98], [150, 132, 98], [184, 150, 88]];   // new straw, a few seasons old, grey with age, a darker reed
+      const roof = id === "cottage_red" ? { k: "tile", c: mix(C.tile, [160, 100, 70], r(4) * 0.5) } : id === "cottage_moss" ? { k: "thatch", c: mix(C.thatch, C.moss, 0.35), moss: true } : { k: "thatch", c: THATCH[Math.floor(r(12) * THATCH.length)], moss: r(13) < 0.3 };
       const ds = P(4, U - 12, 5), sh = r(16) < 0.7 ? SHUT[Math.floor(r(17) * SHUT.length)] : null;
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(ds, 0), win(ds > U / 2 ? 5 : U - 10, 7, 4.2, 6, sh), win(ds > U / 2 ? ds - 9 : ds + 9, 7, 4.2, 6, sh)], u: [win(V / 2 - 2, 7, 4.2, 6, sh)] } });
-      const rise = roof.k === "thatch" ? 19 : 15;
+      const rise = roof.k === "thatch" ? 16 + Math.round(r(14) * 6) : 13 + Math.round(r(14) * 4);   // no two roofs pitched quite alike
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, roof.k === "thatch" ? 4 : 3, walls.k === "stone" || walls.k === "brick" || walls.k === "siding" ? walls : { k: walls.k === "planks" ? "planks" : "plaster", c: walls.c, fresh: walls.fresh });
       m.chimney(P(-U / 2 + 6, U / 2 - 6, 6), 0, H + rise + 4);
       if (r(8) < 0.55) leanTo(m, U / 2, V, r(9));

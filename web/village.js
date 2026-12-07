@@ -347,7 +347,7 @@ class Ground {
         }
       }
     };
-    for (const [pts, width, paved, wide] of this.paths) field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1) * (width >= 12 ? 1.22 : 1), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; });   // dirt tracks are painted half as wide again as the lane they follow
+    for (const [pts, width, paved, wide] of this.paths) field(pe, pr, pts, paved ? width / 2 : width / 2 * (1 + ((wide || 1) - 1) * 0.45), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; });   // dirt tracks are painted half as wide again as the lane they follow
     for (const [pts0, width] of this.water) {
       let pts = pts0;
       if (this.sea && pts.length > 1) {   // a river that reaches the coast carries on out to sea, so its mouth opens into the bay
@@ -419,7 +419,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex31" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex32" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -539,7 +539,7 @@ class Ground {
           if (mac > 0.46) col = lerp(col, lerp(YEL, DRY, 0.35 + (mac - 0.46) * 1.3), Math.min(0.8, (mac - 0.46) * 3.6));
           else if (mac < 0.41) col = mulc(lerp(col, [58, 86, 38], Math.min(0.6, (0.41 - mac) * 3)), 1 - (0.41 - mac) * 0.6);   // lush, darker hollows
           const ol = vn(X / 120 + 9, Y / 90 + 4); if (ol > 0.6) col = lerp(col, [128, 128, 72], Math.min(0.3, (ol - 0.6) * 1.6));   // olive drifts
-          const bp = vn(X / 60 + 11, Y / 44) * 0.7 + vn(X / 9, Y / 7) * 0.3; if (bp > 0.645) col = lerp(col, lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.3), Math.min(0.85, (bp - 0.645) * 4.2));
+          const bp = vn(X / 60 + 11, Y / 44) * 0.7 + vn(X / 9, Y / 7) * 0.3; if (bp > 0.615) col = lerp(col, lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.3), Math.min(0.88, (bp - 0.615) * 5));
         }
         if (TXG) {   // fine blade grain over the painted lawn, so it stays crisp up close
           const gr = h(x * 3 + 1, y * 7 + 2);
@@ -589,12 +589,20 @@ class Ground {
           }
         } else if (ed > 0) { const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? lerp(dirtAt(X, Y, e0), SANDY, 0.15) : e0, Math.min(0.9, ed * 1.4)); }
       }
-      if (fm[i]) {
+      let fK = fm[i], fEdge = false, fShade = 1;
+      if (fK) {   // a field's outline is never ruled: an uncut, weedy margin of uneven width is left to the grass, the headland inside it
+        const fd = (sx, sy) => { for (let k = 2; k <= 20; k += 2) { const o = Math.max(1, Math.round(k / C)); if (!fm[i + sx * o + sy * o * cw]) return k; } return 22; };
+        const dU = Math.min(fd(-1, 0), fd(0, -1)), dA = Math.min(dU, fd(1, 0), fd(0, 1));
+        const rg = 1.5 + 8 * vn(X / 18 + 5, Y / 14 + 2) + 4 * vn(X / 5 + 1, Y / 4);
+        if (dA < rg) { fK = 0; if (!winter) col = lerp(col, mulc(lerp(G[0], YEL, 0.25 * vn(X / 3, Y / 3)), 0.86), 0.35); }
+        else { fEdge = dA < rg + 2.5 + 1.5 * vn(X / 7, Y / 6); fShade = dU < rg + 7 ? 0.74 : dU < rg + 11 ? 0.88 : 1; }
+      }
+      if (fK) {
         const crop = F[(fm[i] - 1) % 3], fr = ((X * 0.5 + Y) / 3.4) % 2, furrow = fr < 0.7;
         if (winter) col = furrow ? lerp(G[2], D[3], 0.35) : ramp(G, 0.75 + r * 0.2);
         else {   // four crops that read from afar: golden wheat, vegetable beds, sunflowers, pale barley
           const kind = (fm[i] - 1) % 4, tu = Y + X / 2, tv = Y - X / 2, summer = seasonName === "summer";
-          const edge = !fm[i - 3] || !fm[i + 3] || !fm[i - 3 * cw] || !fm[i + 3 * cw];
+          const edge = fEdge;
           const tl = TXF ? (() => { const t = A3.texAt("wheat", tv * 1.2, tu * 1.2), m = A3.texMean("wheat"); return (t[0] + t[1] + t[2]) / (m[0] + m[1] + m[2]); })() : 0.9 + 0.2 * h(x * 3, y * 5);
           const patch = vn(X / 34, Y / 26), rowQ = tu / (kind === 1 ? 7 : 6.5), fq = rowQ - Math.floor(rowQ);
           if (edge) col = TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.5);
@@ -627,7 +635,7 @@ class Ground {
               col = mulc(col, soft ? 0.9 + 0.12 * Math.sin(Math.PI * fq) : 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
               if (!soft && fq < 0.13 && kind !== 2) col = lerp(col, mulc(ramp(D, 0.2 + vn(X / 5, Y / 5) * 0.2), 0.7), 0.55 * (1 - fq / 0.13));
             }
-            if (!fm[i - 5] || !fm[i - 5 * cw]) col = mulc(col, 0.74); else if (!fm[i - 9] || !fm[i - 9 * cw]) col = mulc(col, 0.88);   // the crop's own shadow along the headland
+            col = mulc(col, fShade);   // the crop's own shadow along the headland
           }
         }
         if (false) {
@@ -677,7 +685,12 @@ class Ground {
               if (rut < rw) { const k = 1 - rut / rw; c2 = lerp(c2, mulc(D[1], 0.66), 0.7 * rutOn * k * k * (3 - 2 * k) * (0.6 + 0.4 * vn(X / 6, Y / 5))); if (rut < rw * 0.35 && vn(X / 14 + 3, Y / 10) > 0.7) c2 = lerp(c2, [92, 90, 78], 0.5); }   // deep wheel tracks, a puddle's sheen where they hold water   // soft, worn wheel tracks
               else if (dn < 0.14 && !winter && vn(X / 3, Y / 3) > 0.5) c2 = lerp(c2, G[2], 0.45);   // grass on the hump between the ruts
             }
-            if (!winter && dn > 0.8 && vn(X / 2.5, Y / 2.5) > 0.6) c2 = lerp(c2, G[2], 0.5);   // grass creeping in at the edges
+            if (!winter) {   // grass creeping in at the edges in ragged tongues, and a muddy hollow here and there
+              const cr = dn - 0.62 + (vn(X / 7 + 3, Y / 5) - 0.5) * 0.5 + (vn(X / 2.2, Y / 2.2) - 0.5) * 0.25;
+              if (cr > 0) c2 = lerp(c2, lerp(grass0, G[2], 0.3), Math.min(0.85, cr * 3));
+              const md = vn(X / 22 + 17, Y / 16 + 5) * 0.75 + vn(X / 5, Y / 4) * 0.25;
+              if (md > 0.66 && dn < 0.85) { const k = Math.min(1, (md - 0.66) * 6); c2 = lerp(c2, mulc(D[1], 0.6), 0.6 * k); if (md > 0.74 && dn < 0.6) c2 = lerp(c2, [104, 104, 92], 0.45 * Math.min(1, (md - 0.74) * 10)); }
+            }
             if (r > 0.982) c2 = lerp(c2, D[4], 0.6);                                           // pebbles
             if (winter) c2 = lerp(c2, G[2], dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6);
             col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 2.6 : 1.5) + (TXD ? 0.15 : 0.3)));
@@ -811,10 +824,10 @@ class Ground {
       col = sat(col, winter ? 0.9 : 0.92);   // a little muted, like a hazy day
       px[i * 4] = col[0]; px[i * 4 + 1] = col[1]; px[i * 4 + 2] = col[2]; px[i * 4 + 3] = 255;
       if (!winter) {   // how much of this is open meadow, for the fine grass laid over it at screen resolution (see grassDetail)
-        const m = fm[i] || rm[i] || (ze[i] && ze[i] < 1.2) ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
+        const m = fK || rm[i] || (ze[i] && ze[i] < 1.2) ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
         mpx[i * 4 + 3] = m * 255;
-        const fk = fm[i] ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
-        if ((fk === 0 || fk === 3) && fm[i - 3] && fm[i + 3] && fm[i - 3 * cw] && fm[i + 3 * cw]) cpx[i * 4 + 3] = 255;
+        const fk = fK ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
+        if ((fk === 0 || fk === 3) && !fEdge) cpx[i * 4 + 3] = 255;
       }
     } }
     ctx.putImageData(im, 0, 0);
@@ -2025,6 +2038,15 @@ function addYards(world, rng, waters) {
         world.objects.push(hh(sd + j, k) < 0.12 ? { type: "forest", lone: true, n: (sd + j) % 12, flip: (j & 1) === 1, x: p.x, y: p.y + 1 } : { type: "bush", n: (sd + j * 7 + k) % 12, flip: ((sd >> j) & 1) === 1, x: p.x, y: p.y + 1 });
         take(r);
       }
+    }
+    if (sd % 5 < 3) {   // the harvest is stacked at the field's corner nearest the farm: a haystack or two and a cart, worn ground under them
+      const fr = f.slice().sort((q1, q2) => q2.y - q1.y)[0], out = V(fr.x - c.x, fr.y - c.y), ol = Math.hypot(out.x, out.y) || 1;
+      const kit = [["haystack", "haystack", "cartload"], ["haystack", "sacks"], ["haystack", "handcart", "haystack"]][sd % 3];
+      kit.forEach((kind, j) => {
+        const p = V(Math.round(fr.x + out.x / ol * (12 + j * 4) + (j - 1) * 13), Math.round(fr.y + out.y / ol * (8 + j * 3) + (j === 1 ? 5 : 0))), uv = UVOF(p), r = [uv.u - 5, uv.u + 5, uv.v - 5, uv.v + 5];
+        if (!clear(...r)) return;
+        world.objects.push({ type: "prop", kind, seed: (sd >>> 3) + j, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" }); take(r);
+      });
     }
   }
   // the ground where people work is worn bare: a scuffed patch of earth under the woodpile, the cart, the stacked goods
@@ -3460,6 +3482,13 @@ function frame(now) {
 // walls, bridges and their shadows) are painted once per tile and zoom level; each frame then only copies tiles and
 // draws what moves (villagers, mill sails, smoke, fires, lamps) on top.
 const TILE_PX = 512, TILE_BLEED = 2;
+// each bush and tree its own size, so a thicket of the same few sprites never reads as clones
+const greenK = (o) => o.type === "bush" ? 0.78 + 0.44 * (hashInt(Math.round(o.x) * 31 + Math.round(o.y) * 17) % 1000) / 1000 : o.type === "forest" ? 0.86 + 0.28 * (hashInt(Math.round(o.x) * 13 + Math.round(o.y) * 29) % 1000) / 1000 : 1;
+function drawGreen(g, o, sp, x, y, img = sp.c, ox = sp.ox, oy = sp.oy, w = sp.w, h = sp.h) {
+  const k = greenK(o), fx = (o.type === "forest" || o.type === "bush") && o.flip && img === sp.c;
+  if (k === 1 && !fx) { g.drawImage(img, x + ox, y + oy, w, h); return; }
+  g.save(); g.translate(x, y); g.scale(fx ? -k : k, k); g.drawImage(img, ox, oy, w, h); g.restore();
+}
 const STILL = new Set(["forest", "bush", "building", "wall", "tower", "gatehouse", "prop", "bridge"]);
 function objAt(o) { return o.type === "wall" ? [o.pa.x, o.pa.y] : o.type === "prop" && !o.yard ? [o.px, o.py] : [o.x, o.y]; }
 class Tiles {
@@ -3516,14 +3545,13 @@ class Tiles {
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp || !sp.shadow) continue;
       const [x, y] = objAt(o), sd = (o.type === "forest" || o.type === "bush") && o.flip && sp.flipShadow ? sp.flipShadow : sp;
-      g.drawImage(sd.shadow, x + sd.sox, y + sd.soy, sd.sw, sd.sh);
+      drawGreen(g, o, sd, x, y, sd.shadow, sd.sox, sd.soy, sd.sw, sd.sh);
     }
     g.globalAlpha = 1;
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp) continue;
       const [x, y] = objAt(o);
-      if ((o.type === "forest" || o.type === "bush") && o.flip) { g.save(); g.translate(x, y); g.scale(-1, 1); g.drawImage(sp.c, sp.ox, sp.oy, sp.w, sp.h); g.restore(); }
-      else g.drawImage(sp.c, x + sp.ox, y + sp.oy, sp.w, sp.h);
+      drawGreen(g, o, sp, x, y);
     }
     return c;
   }
@@ -3631,7 +3659,7 @@ function draw(dt, dpr, vs) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
     const sd = fx && sp.flipShadow ? sp.flipShadow : sp;   // a flipped tree's shadow still falls away from the sun
-    ctx.drawImage(sd.shadow, x + sd.sox, y + sd.soy, sd.sw, sd.sh);
+    drawGreen(ctx, o, sd, x, y, sd.shadow, sd.sox, sd.soy, sd.sw, sd.sh);
   }
   ctx.fillStyle = "#1f2b1c";
   for (const o of list) if (o.type === "lamp") { ctx.beginPath(); ctx.moveTo(o.x - 0.6, o.y); ctx.lineTo(o.x + 12, o.y + 1.6); ctx.lineTo(o.x + 12.4, o.y + 0.8); ctx.lineTo(o.x + 0.6, o.y - 0.6); ctx.fill(); ctx.fillRect(o.x + 10.5, o.y + 0.2, 3, 2); }
@@ -3641,8 +3669,7 @@ function draw(dt, dpr, vs) {
     if (o.type === "forest" || o.type === "bush" || o.type === "building" || o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "prop" || o.type === "bridge") {
       const sp = spriteOf(o); if (!sp) continue;
       const [x, y] = at(o, sp);
-      if ((o.type === "forest" || o.type === "bush") && o.flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sp.c, sp.ox, sp.oy, sp.w, sp.h); ctx.restore(); }
-      else ctx.drawImage(sp.c, x + sp.ox, y + sp.oy, sp.w, sp.h);
+      drawGreen(ctx, o, sp, x, y);
     } else if (o.type === "lamp") {
       drawLamp(ctx, o, ss);
     } else if (o.type === "campfire") {
