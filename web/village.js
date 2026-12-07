@@ -3187,38 +3187,53 @@ function placeVillages(list) {
 // down to the river past the far-west town instead of looping back.
 const HAND = {
   main: [[-1817, -2084], [-1558, -1825], [-1252, -1543], [-970, -1284], [-758, -1049], [-570, -813], [-429, -555], [-287, -343], [-52, -225], [207, -108], [371, 128], [419, 434], [348, 810], [183, 1139], [19, 1375], [42, 1704], [230, 2034], [513, 2339], [771, 2575], [866, 2716]],
-  fall: [[-3299, -1213], [-3064, -1049], [-2734, -931], [-2405, -837], [-2146, -696], [-1991, -484], [-1916, -249], [-1916, -13], [-1981, 245], [-2146, 481], [-2405, 692], [-2664, 834], [-2898, 905],
-    [-2879, 953], [-2860, 1015], [-2892, 1079], [-2908, 1144], [-2913, 1209], [-2944, 1273], [-2988, 1324], [-3030, 1380], [-3053, 1444], [-3021, 1508], [-2973, 1552], [-2924, 1602], [-2883, 1659], [-2842, 1719], [-2792, 1769], [-2756, 1831], [-2737, 1896], [-2746, 1962], [-2771, 2027], [-2802, 2091], [-2836, 2150], [-2885, 2205], [-2936, 2247], [-2975, 2308], [-2945, 2366], [-2894, 2408], [-2847, 2468], [-2829, 2534], [-2787, 2592], [-2748, 2653], [-2713, 2716], [-2733, 2781], [-2742, 2794]],
+  fall: [[-3299, -1213], [-3064, -1049], [-2734, -931], [-2405, -837], [-2146, -696], [-1991, -484], [-1916, -249], [-1916, -13], [-1981, 245], [-2146, 481], [-2400, 690], [-2620, 860], [-2790, 1020], [-2880, 1150],
+    [-2913, 1209], [-2944, 1273], [-2988, 1324], [-3030, 1380], [-3053, 1444], [-3021, 1508], [-2973, 1552], [-2924, 1602], [-2883, 1659], [-2842, 1719], [-2792, 1769], [-2756, 1831], [-2737, 1896], [-2746, 1962], [-2771, 2027], [-2802, 2091], [-2836, 2150], [-2885, 2205], [-2936, 2247], [-2975, 2308], [-2945, 2366], [-2894, 2408], [-2847, 2468], [-2829, 2534], [-2787, 2592], [-2748, 2653], [-2713, 2716], [-2733, 2781], [-2742, 2794]],
   west: [[-4711, -837], [-4429, -743], [-4170, -578], [-3981, -366], [-3873, -131], [-3826, 57]],
   streams: [
     [[-358, -1778], [-476, -1590], [-593, -1402], [-687, -1213], [-760, -1049]],   // the north-east branch
     [[-2876, -1449], [-2640, -1378], [-2358, -1284], [-1981, -1166], [-1558, -1082], [-1134, -1025], [-770, -1040]],   // from the hill north-west of the west town
     [[-1252, -343], [-1040, -310], [-805, -333], [-570, -329], [-400, -338]],   // from the hill east of the west town
-    [[-1629, -202], [-1723, -61], [-1840, 81], [-1972, 227]],   // into the west town's river
+    [[-1540, -250], [-1660, -90], [-1800, 70], [-1972, 227]],   // into the west town's river
   ],
 };
 let HANDW = null;
 function landWaters(L) {
   if (HANDW && HANDW.L === L) return HANDW;
   // a smooth course through the drawn points (Catmull-Rom), a point every 36 or so
-  const cr = (P) => {
+  const cr = (P, amp = 0, seed = 1, keep = 0) => {
     const Q = P.map(([x, y]) => V(x, y)), out = [Q[0]];
+    let m = 0;
     for (let i = 0; i < Q.length - 1; i++) {
+      if (i === Q.length - 1 - keep) m = out.length;
       const p0 = Q[Math.max(0, i - 1)], p1 = Q[i], p2 = Q[i + 1], p3 = Q[Math.min(Q.length - 1, i + 2)], n = Math.max(1, Math.round(dist(p1, p2) / 36));
       for (let k = 1; k <= n; k++) { const t = k / n, t2 = t * t, t3 = t2 * t; out.push(V(Math.round(0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3)), Math.round(0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3)))); }
+    }
+    if (!amp) return out;
+    // and it meanders: a slow sway either way of the drawn line (on the ground), dying away to nothing at its ends so
+    // it still rises and joins where drawn; the last `keep` drawn points (a course carried on from the land's own) stay as they are
+    const G = out.map(GP), sl = [0]; if (!keep) m = G.length;
+    for (let i = 1; i < m; i++) sl.push(sl[i - 1] + Math.hypot(G[i].x - G[i - 1].x, G[i].y - G[i - 1].y));
+    const S = sl[m - 1] || 1, r = rngOf(seed), l1 = r.range(700, 950), l2 = r.range(300, 420), f1 = r.range(0, 6.3), f2 = r.range(0, 6.3);
+    for (let i = 1; i < m - 1; i++) {
+      const a2 = G[i - 1], b2 = G[i + 1], tx = b2.x - a2.x, ty = b2.y - a2.y, tl = Math.hypot(tx, ty) || 1;
+      const e = Math.min(1, sl[i] / 500, (S - sl[i]) / 500), env = e * e * (3 - 2 * e);
+      const off = amp * env * (Math.sin(2 * Math.PI * sl[i] / l1 + f1) + 0.45 * Math.sin(2 * Math.PI * sl[i] / l2 + f2));
+      out[i] = SP(V(G[i].x - ty / tl * off, G[i].y + tx / tl * off));
+      out[i] = V(Math.round(out[i].x), Math.round(out[i].y));
     }
     return out;
   };
   const near = (pts, [x, y]) => { let bi = 0, bd = Infinity; pts.forEach((p, i) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; bi = i; } }); return [bi, bd]; };
   const rivers = L.rivers.map((r) => ({ ...r })), gone = new Set();
   const big = rivers.find((r) => near(r.pts, HAND.main[0])[1] < 300);
-  if (big) { big.pts = cr(HAND.main); gone.add(L.rivers[rivers.indexOf(big)]); }
-  rivers.push({ pts: cr(HAND.fall), k: "fall" });
+  if (big) { big.pts = cr(HAND.main, 120, 11); gone.add(L.rivers[rivers.indexOf(big)]); }
+  rivers.push({ pts: cr(HAND.fall, 110, 23, 28), k: "fall" });   // (its lower course, from the south-west town to the sea, is the land's own)
   // the generated streams of the great river, and the one that looped round the west river's bend, are replaced
   const tribs = L.tribs.filter((t) => !gone.has(L.rivers[t.river]) && dist(t.pts[0], V(-3550, -1154)) > 250)
-    .concat(HAND.streams.map((s) => ({ pts: cr(s) })));
+    .concat(HAND.streams.map((s, i) => ({ pts: cr(s, 55, 40 + i) })));
   // the west river's new stretch goes in once it has been bent through the towns on it (see buildOverview)
-  const westCut = (pts) => { const [a, da] = near(pts, HAND.west[0]), [b, db] = near(pts, HAND.west[HAND.west.length - 1]); return da < 250 && db < 250 && b > a ? pts.slice(0, a).concat(cr(HAND.west), pts.slice(b + 1)) : pts; };
+  const westCut = (pts) => { const [a, da] = near(pts, HAND.west[0]), [b, db] = near(pts, HAND.west[HAND.west.length - 1]); return da < 250 && db < 250 && b > a ? pts.slice(0, a).concat(cr(HAND.west, 90, 31), pts.slice(b + 1)) : pts; };
   return (HANDW = { L, rivers, tribs, westCut });
 }
 function buildOverview(list) {
