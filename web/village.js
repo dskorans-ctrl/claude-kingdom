@@ -3180,13 +3180,56 @@ function placeVillages(list) {
   return map;
 }
 
+// The land's rivers round the towns as the owner laid them out (land coordinates): there the generated courses give
+// way to these. The great river comes down from the mountains between the two northern towns and on to the sea
+// east of the south town, a branch from the north-east joining it; a river rises north-west of the west town and runs
+// round its east side down to the south-west town and on to the sea; streams join them; and the west river runs straight
+// down to the river past the far-west town instead of looping back.
+const HAND = {
+  main: [[-1817, -2084], [-1558, -1825], [-1252, -1543], [-970, -1284], [-758, -1049], [-570, -813], [-429, -555], [-287, -343], [-52, -225], [207, -108], [371, 128], [419, 434], [348, 810], [183, 1139], [19, 1375], [42, 1704], [230, 2034], [513, 2339], [771, 2575], [866, 2716]],
+  fall: [[-3299, -1213], [-3064, -1049], [-2734, -931], [-2405, -837], [-2146, -696], [-1991, -484], [-1916, -249], [-1916, -13], [-1981, 245], [-2146, 481], [-2405, 692], [-2664, 834], [-2898, 905],
+    [-2879, 953], [-2860, 1015], [-2892, 1079], [-2908, 1144], [-2913, 1209], [-2944, 1273], [-2988, 1324], [-3030, 1380], [-3053, 1444], [-3021, 1508], [-2973, 1552], [-2924, 1602], [-2883, 1659], [-2842, 1719], [-2792, 1769], [-2756, 1831], [-2737, 1896], [-2746, 1962], [-2771, 2027], [-2802, 2091], [-2836, 2150], [-2885, 2205], [-2936, 2247], [-2975, 2308], [-2945, 2366], [-2894, 2408], [-2847, 2468], [-2829, 2534], [-2787, 2592], [-2748, 2653], [-2713, 2716], [-2733, 2781], [-2742, 2794]],
+  west: [[-4711, -837], [-4429, -743], [-4170, -578], [-3981, -366], [-3873, -131], [-3826, 57]],
+  streams: [
+    [[-358, -1778], [-476, -1590], [-593, -1402], [-687, -1213], [-760, -1049]],   // the north-east branch
+    [[-2876, -1449], [-2640, -1378], [-2358, -1284], [-1981, -1166], [-1558, -1082], [-1134, -1025], [-770, -1040]],   // from the hill north-west of the west town
+    [[-1252, -343], [-1040, -310], [-805, -333], [-570, -329], [-400, -338]],   // from the hill east of the west town
+    [[-1629, -202], [-1723, -61], [-1840, 81], [-1972, 227]],   // into the west town's river
+  ],
+};
+let HANDW = null;
+function landWaters(L) {
+  if (HANDW && HANDW.L === L) return HANDW;
+  // a smooth course through the drawn points (Catmull-Rom), a point every 36 or so
+  const cr = (P) => {
+    const Q = P.map(([x, y]) => V(x, y)), out = [Q[0]];
+    for (let i = 0; i < Q.length - 1; i++) {
+      const p0 = Q[Math.max(0, i - 1)], p1 = Q[i], p2 = Q[i + 1], p3 = Q[Math.min(Q.length - 1, i + 2)], n = Math.max(1, Math.round(dist(p1, p2) / 36));
+      for (let k = 1; k <= n; k++) { const t = k / n, t2 = t * t, t3 = t2 * t; out.push(V(Math.round(0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3)), Math.round(0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3)))); }
+    }
+    return out;
+  };
+  const near = (pts, [x, y]) => { let bi = 0, bd = Infinity; pts.forEach((p, i) => { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; bi = i; } }); return [bi, bd]; };
+  const rivers = L.rivers.map((r) => ({ ...r })), gone = new Set();
+  const big = rivers.find((r) => near(r.pts, HAND.main[0])[1] < 300);
+  if (big) { big.pts = cr(HAND.main); gone.add(L.rivers[rivers.indexOf(big)]); }
+  rivers.push({ pts: cr(HAND.fall), k: "fall" });
+  // the generated streams of the great river, and the one that looped round the west river's bend, are replaced
+  const tribs = L.tribs.filter((t) => !gone.has(L.rivers[t.river]) && dist(t.pts[0], V(-3550, -1154)) > 250)
+    .concat(HAND.streams.map((s) => ({ pts: cr(s) })));
+  // the west river's new stretch goes in once it has been bent through the towns on it (see buildOverview)
+  const westCut = (pts) => { const [a, da] = near(pts, HAND.west[0]), [b, db] = near(pts, HAND.west[HAND.west.length - 1]); return da < 250 && db < 250 && b > a ? pts.slice(0, a).concat(cr(HAND.west), pts.slice(b + 1)) : pts; };
+  return (HANDW = { L, rivers, tribs, westCut });
+}
 function buildOverview(list) {
   const rng = rngOf(20261204), L = landscape(), place = placeVillages(list);
   list = list.filter((v) => place.has(v.key));
-  const n = list.length, towns = [], radii = [], big = [], at = list.map((v) => place.get(v.key).p);
+  const n = list.length, towns = [], radii = [], big = [], at = list.map((v) => place.get(v.key).p), LW = landWaters(L);
+  // a river town only where one of the land's rivers still runs (its channel is no use with the river laid elsewhere)
+  const onRiver = (v) => place.get(v.key).river && LW.rivers.some((r) => polyDist(place.get(v.key).p, r.pts) < 200);
   list.forEach((v) => {
     const plan = planBuildings(v), k = plan.length, o = townOpts(v, plan);   // every town whole: zooming in on the map shows the town itself
-    const t = layoutTown(plan.slice(0, k), hashStr(v.key), { ...o, plaza: !v.outskirts && k >= 4, river: place.get(v.key).river ? "town" : false });
+    const t = layoutTown(plan.slice(0, k), hashStr(v.key), { ...o, plaza: !v.outskirts && k >= 4, river: onRiver(v) ? "town" : false });
     towns.push(t); big.push(o.city); radii.push(Math.max(...t.poly.concat(t.outer || [], Object.values(t.exits)).map((p) => Math.hypot(p.x / 1.2, p.y / 0.72))));
   });
   // the part of the land on show: round the villages, from the mountains in the north down into the sea
@@ -3230,7 +3273,7 @@ function buildOverview(list) {
   // a point out ahead of a channel, on its line, so the river lines up with it instead of hooking round
   const leadIn = (seg, Ld = 260) => { const a = GP(seg[0]), b = GP(seg[Math.min(3, seg.length - 1)]), l = Math.hypot(a.x - b.x, a.y - b.y) || 1; return SP(V(a.x + (a.x - b.x) / l * Ld, a.y + (a.y - b.y) / l * Ld)); };
   const nearestIdx = (pts, p) => { let bi = 0, bd = Infinity; pts.forEach((q, j) => { const d = dist(q, p); if (d < bd) { bd = d; bi = j; } }); return bi; };
-  const rtowns = list.map((v, i) => (place.get(v.key).river && towns[i].river ? i : -1)).filter((i) => i >= 0);
+  const rtowns = list.map((v, i) => (onRiver(v) && towns[i].river ? i : -1)).filter((i) => i >= 0);
   const townObst = (skip) => at.map((c, j) => (j === skip ? null : { c, r: 1.25 * radii[j] + 200 })).filter(Boolean);
   const bentNear = [], finals = [];
   // a river that only runs past a town swings clear of its walls (outer ring and all), so no wall is ever built
@@ -3255,7 +3298,7 @@ function buildOverview(list) {
     }
     return pts;
   };
-  for (const R of L.rivers) {
+  for (const R of LW.rivers) {
     let pts = R.pts.slice();
     const r2 = rngOf(hashInt(R.k + 31337)), wide = [];
     const on = rtowns.filter((i) => polyDist(at[i], pts) < 200).sort((a, b) => nearestIdx(pts, at[a]) - nearestIdx(pts, at[b]));
@@ -3313,7 +3356,7 @@ function buildOverview(list) {
       pts = head.concat(seg.slice(1), tail);
       bentNear.push(i);
     }
-    pts = skirt(pts, (k) => 12 + 12 * k / pts.length, new Set(on));
+    pts = skirt(LW.westCut(pts), (k) => 12 + 12 * k / pts.length, new Set(on));
     let cur = 0;
     const ws = pts.map((_, k) => { for (const [s, wv] of wide) if (k >= s) cur = Math.max(cur, wv); return Math.max(12 + 24 * k / pts.length, cur); });
     let [up, uw] = on.length ? unloop(pts, ws) : [pts, ws];
@@ -3323,7 +3366,7 @@ function buildOverview(list) {
     if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
   const streams = [];
-  for (const T of L.tribs) {
+  for (const T of LW.tribs) {
     let tp = T.pts;
     const end = tp[tp.length - 1];
     if (bentNear.some((i) => landGd(end, at[i]) < radii[i] + 520)) continue;   // its river was moved over to run through a town
@@ -3349,6 +3392,8 @@ function buildOverview(list) {
     { const others = finals.concat(streams), gap = (q) => Math.min(...others.filter((c) => Math.abs(c[0].x - q.x) < 1e4).map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
     if (tp.length < 10) continue;
     tp = despike(skirt(tp, () => 10, new Set()));
+    // and runs right into it: on to the middle of the river it joins, so the two channels meet with no gap
+    { const e = tp[tp.length - 1]; let bq = null, bd = 80; for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const a2 = c[j], b2 = c[j + 1], dx = b2.x - a2.x, dy = b2.y - a2.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((e.x - a2.x) * dx + (e.y - a2.y) * dy) / l2)), q = V(a2.x + dx * t, a2.y + dy * t), d = dist(q, e); if (d < bd) { bd = d; bq = q; } } } if (bq && bd > 1) tp = tp.concat([V(Math.round(bq.x), Math.round(bq.y))]); }
     streams.push(tp);
     const p = tp.map(loc), [cp, cw] = clip(p, p.map((_, i) => 10 + 12 * i / p.length));
     if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
