@@ -2623,7 +2623,12 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     const p0 = pts[i], p1 = pts[i + 1], x = segX(p0, p1, water.pts[j], water.pts[j + 1]); if (!x) continue;
     // one bridge to a crossing: none where another already spans the water close by (a fork in the road, or where two
     // waters meet)
-    if (world.objects.some((o) => o.type === "bridge" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < (o.len + water.w * 1.6 + 40) / 2 + 10)) continue;
+    const by = world.objects.find((o) => o.type === "bridge" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < (o.len + water.w * 1.6 + 40) / 2 + 10);
+    if (by) {   // where the road crosses a second water right by the bridge (just above a confluence), the bridge reaches over both
+      const g = GP(V(x.x - by.x, x.y - by.y)), along = g.x * by.dx + g.y * by.dy, perp = Math.abs(g.x * by.dy - g.y * by.dx);
+      if (perp < 30 && Math.abs(along) > by.len / 2 - water.w * 0.8 - 10) by.len = Math.round(Math.max(by.len, 2 * Math.abs(along) + water.w * 1.6 + 30));
+      continue;
+    }
     // the bridge spans the river square to its banks: the river's course here (averaged over its neighbouring bends), turned a right angle
     const wa = water.pts[Math.max(0, j - 1)], wb = water.pts[Math.min(water.pts.length - 1, j + 2)];
     const t = GP(V(wb.x - wa.x, wb.y - wa.y)), tl = Math.hypot(t.x, t.y) || 1, rd = GP(V(p1.x - p0.x, p1.y - p0.y));
@@ -3264,7 +3269,7 @@ function landWaters(L) {
     // it still rises and joins where drawn; the last `keep` drawn points (a course carried on from the land's own) stay as they are
     const G = out.map(GP), sl = [0]; if (!keep) m = G.length;
     for (let i = 1; i < m; i++) sl.push(sl[i - 1] + Math.hypot(G[i].x - G[i - 1].x, G[i].y - G[i - 1].y));
-    const S = sl[m - 1] || 1, r = rngOf(seed), l1 = r.range(700, 950), l2 = r.range(300, 420), f1 = r.range(0, 6.3), f2 = r.range(0, 6.3);
+    const S = sl[m - 1] || 1, r = rngOf(seed), l1 = r.range(1000, 1400), l2 = r.range(1800, 2500), f1 = r.range(0, 6.3), f2 = r.range(0, 6.3);
     for (let i = 1; i < m - 1; i++) {
       const a2 = G[i - 1], b2 = G[i + 1], tx = b2.x - a2.x, ty = b2.y - a2.y, tl = Math.hypot(tx, ty) || 1;
       const e = Math.min(1, sl[i] / 500, (S - sl[i]) / 500), env = e * e * (3 - 2 * e);
@@ -3344,6 +3349,30 @@ function buildOverview(list) {
   // a river that only runs past a town swings clear of its walls (outer ring and all), so no wall is ever built
   // across it for a strip of bank; the town a river was bent through keeps it, crossing its wall by water gates
   const ringOf = towns.map((t, i) => { const q = (t.outer || t.poly).map((p) => V(p.x + at[i].x, p.y + at[i].y)); return t.walled ? q.concat([q[0]]) : null; });
+  // a course eased into long, smooth curves: walked at an even pace on the ground and averaged over a few hundred
+  // paces either way, so no short wiggle or corner survives. Its ends, and wherever pin() holds (a town's channel), stay
+  // put, the smoothing fading in over the next stretch.
+  const ease = (pts, sig, pin = () => false) => {
+    if (pts.length < 3) return pts;
+    const G = pts.map(GP), R = [G[0]], step = 30;
+    for (let i = 1, carry = 0; i < G.length; i++) {
+      const a = G[i - 1], b = G[i], l = Math.hypot(b.x - a.x, b.y - a.y);
+      let t = step - carry; while (t < l) { R.push(V(a.x + (b.x - a.x) * t / l, a.y + (b.y - a.y) * t / l)); t += step; }
+      carry = l - (t - step);
+    }
+    R.push(G[G.length - 1]);
+    const n = R.length, held = R.map((g, i) => i === 0 || i === n - 1 || pin(SP(g))), near = new Array(n).fill(1e9);
+    for (let i = 0, d = 1e9; i < n; i++) { d = held[i] ? 0 : d + step; near[i] = d; }
+    for (let i = n - 1, d = 1e9; i >= 0; i--) { d = held[i] ? 0 : d + step; near[i] = Math.min(near[i], d); }
+    const s = sig / step, h = Math.ceil(s * 3), kern = []; for (let k = -h; k <= h; k++) kern.push(Math.exp(-k * k / (2 * s * s)));
+    return R.map((g, i) => {
+      const e = Math.min(1, near[i] / (sig * 2.5)), w = e * e * (3 - 2 * e);
+      if (!w) return SP(g);
+      let x = 0, y = 0, t = 0;
+      for (let k = -h; k <= h; k++) { const q = R[Math.max(0, Math.min(n - 1, i + k))], kw = kern[k + h]; x += q.x * kw; y += q.y * kw; t += kw; }
+      return SP(V(g.x + (x / t - g.x) * w, g.y + (y / t - g.y) * w));
+    });
+  };
   const skirt = (pts, hw, skip) => {
     pts = pts.slice();
     for (let pass = 0; pass < 3; pass++) {
@@ -3420,7 +3449,8 @@ function buildOverview(list) {
       pts = head.concat(seg.slice(1), tail);
       bentNear.push(i);
     }
-    pts = skirt(LW.westCut(pts), (k) => 12 + 12 * k / pts.length, new Set(on));
+    pts = ease(LW.westCut(pts), 140, (p) => on.some((i) => landGd(p, at[i]) < radii[i] + 200));
+    pts = skirt(pts, (k) => 12 + 12 * k / pts.length, new Set(on));
     let [up] = on.length ? unloop(pts, pts.map(() => 0)) : [pts];
     const keep = despike(up, true); up = keep.map((k) => up[k]);
     finals.push(up);
@@ -3444,6 +3474,7 @@ function buildOverview(list) {
       if (!f.ok) continue;
       tp = smoothCourse(tp.concat(f.pts.slice(1)), tp.concat(f.pts.slice(1)).map(() => 0))[0];
     }
+    tp = ease(tp, 110);
     // a stream ends where it first comes near a river: it never runs on alongside it, nor leaves a river and comes back
     // to it (a loop round an island of land), and one that starts on a river is no stream at all
     const meets = (k) => finals.concat(streams).some((c) => Math.abs(c[0].x - tp[k].x) < 1e4 && (polyDist(tp[k], c) < 60 || (k > 0 && c.some((q, j) => j > 0 && segX(tp[k - 1], tp[k], c[j - 1], q)))));
@@ -3453,7 +3484,11 @@ function buildOverview(list) {
     if (tp.length < 10) continue;
     tp = despike(skirt(tp, () => 10, new Set()));
     // and runs right into it: on to the middle of the river it joins, so the two channels meet with no gap
-    { const e = tp[tp.length - 1]; let bq = null, bd = 80; for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const a2 = c[j], b2 = c[j + 1], dx = b2.x - a2.x, dy = b2.y - a2.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((e.x - a2.x) * dx + (e.y - a2.y) * dy) / l2)), q = V(a2.x + dx * t, a2.y + dy * t), d = dist(q, e); if (d < bd) { bd = d; bq = q; } } } if (bq && bd > 1) tp = tp.concat([V(Math.round(bq.x), Math.round(bq.y))]); }
+    { const e = tp[tp.length - 1]; let bq = null, bd = 80;
+      // straight on the way it is flowing, if that meets the river within a short reach (no hook back to the nearest bank)
+      { const b0 = tp[Math.max(0, tp.length - 5)], ge = GP(e), gb = GP(b0), l = Math.hypot(ge.x - gb.x, ge.y - gb.y) || 1, f = SP(V(ge.x + (ge.x - gb.x) / l * 220, ge.y + (ge.y - gb.y) / l * 220));
+        let bt = Infinity; for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const x = segX(e, f, c[j], c[j + 1]); if (x && dist(e, x) < bt) { bt = dist(e, x); bq = V(x.x, x.y); } } }
+        if (bq) { const dx = bq.x - e.x, dy = bq.y - e.y; tp = tp.concat([V(Math.round(e.x + dx * 0.5), Math.round(e.y + dy * 0.5)), V(Math.round(bq.x), Math.round(bq.y))]); bq = null; bd = 0; } } for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const a2 = c[j], b2 = c[j + 1], dx = b2.x - a2.x, dy = b2.y - a2.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((e.x - a2.x) * dx + (e.y - a2.y) * dy) / l2)), q = V(a2.x + dx * t, a2.y + dy * t), d = dist(q, e); if (d < bd) { bd = d; bq = q; } } } if (bq && bd > 1) tp = tp.concat([V(Math.round(bq.x), Math.round(bq.y))]); }
     streams.push(tp);
   }
   // Every river and stream rises narrow and widens steadily on its way down to the sea, never narrowing again; below
