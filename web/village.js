@@ -480,7 +480,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex34" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex35" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -2459,29 +2459,44 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     if (built) { const rl = Math.hypot(rd.x, rd.y) || 1; world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: rd.x / rl, dy: rd.y / rl, ww: water.w }); continue; }
     world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: n.x, dy: n.y, ww: water.w });
     // and the road is bent to meet it head on: a straight run onto each end of the bridge
-    const reach = len / 2 + 56, A = SP(V(gx.x - n.x * reach, gx.y - n.y * reach)), B = SP(V(gx.x + n.x * reach, gx.y + n.y * reach));
+    const reach = len / 2 + 56, ends = len / 2 + 26, A = SP(V(gx.x - n.x * ends, gx.y - n.y * ends)), B = SP(V(gx.x + n.x * ends, gx.y + n.y * ends));
     const far = (q) => Math.hypot(GP(q).x - gx.x, GP(q).y - gx.y) > reach * 2.6;   // the road rejoins its old course well back, so the turn onto the bridge is gentle
     let W0 = null;
     const arrs = new Set([pts]); for (const [gp] of world.ground.paths) arrs.add(gp);
     // the painted track is the road rounded off (see addPath), so its points are not the road's own: find it by where it crosses this water
     const crosses = (arr, k) => { for (let jj = Math.max(0, j - 3); jj < Math.min(water.pts.length - 1, j + 4); jj++) { const y = segX(arr[k], arr[k + 1], water.pts[jj], water.pts[jj + 1]); if (y && Math.abs(y.x - x.x) < 24 && Math.abs(y.y - x.y) < 14) return true; } return false; };
     for (const arr of arrs) for (let k = 0; k < arr.length - 1; k++) if ((same(arr[k], p0) && same(arr[k + 1], p1)) || (arr !== pts && crosses(arr, k))) {
-      let lo = k, hi = k + 1;   // every point of the road too close to the crossing gives way to the straight run
-      while (lo > 0 && !far(arr[lo])) lo--;
-      while (hi < arr.length - 1 && !far(arr[hi])) hi++;
-      const s0 = far(arr[lo]) ? lo + 1 : lo, s1 = far(arr[hi]) ? hi : hi + 1;
-      // round each turn onto the straight with a short curve that stays clear of the bridge, and keep the points close together (trees keep off road points)
-      const U = s0 > 0 ? arr[s0 - 1] : null, W = s1 < arr.length ? arr[s1] : null, cap = reach - len / 2 - 4;
-      const bend = (U, P, Wp) => {
-        if (!U || !Wp) return [P];
-        const gu = GP(U), gp = GP(P), gw = GP(Wp), du = Math.hypot(gu.x - gp.x, gu.y - gp.y) || 1, dw = Math.hypot(gw.x - gp.x, gw.y - gp.y) || 1, d = Math.min(du * 0.7, dw * 0.7, cap);
-        const p1 = V(gp.x + (gu.x - gp.x) * d / du, gp.y + (gu.y - gp.y) * d / du), p2 = V(gp.x + (gw.x - gp.x) * d / dw, gp.y + (gw.y - gp.y) * d / dw), out = [];
-        for (let k = 0; k <= 10; k++) { const t = k / 10, a = (1 - t) ** 2, b = 2 * t * (1 - t), c = t * t; out.push(SP(V(a * p1.x + b * gp.x + c * p2.x, a * p1.y + b * gp.y + c * p2.y))); }
+      let lo = k, hi = k + 1;   // every point of the road too close to the crossing gives way to the run onto the bridge
+      while (lo > 0 && !far(arr[lo]) && !arr[lo].brEnd) lo--;
+      while (hi < arr.length - 1 && !far(arr[hi]) && !arr[hi].brEnd) hi++;
+      // where the road has just come off another bridge, run straight from that bridge's end to this one, in one sweep
+      for (let q = lo, n2 = 0; q > 0 && n2 < 80 && arr[q].br && !arr[q].brEnd; q--, n2++) if (arr[q - 1].brEnd) { lo = q - 1; break; }
+      for (let q = hi, n2 = 0; q < arr.length - 1 && n2 < 80 && arr[q].br && !arr[q].brEnd; q++, n2++) if (arr[q + 1].brEnd) { hi = q + 1; break; }
+      const s0 = far(arr[lo]) || arr[lo].brEnd || lo === 0 ? lo + 1 : lo, s1 = far(arr[hi]) || arr[hi].brEnd || hi === arr.length - 1 ? hi : hi + 1;   // a road that starts or ends near the bridge (at a town gate, say) keeps its end
+      const U = s0 > 0 ? arr[s0 - 1] : null, W = s1 < arr.length ? arr[s1] : null;
+      // the way the road runs at each end of the new stretch: along its old course, or straight off the other bridge
+      const unit = (v) => { const l = Math.hypot(v.x, v.y) || 1; return V(v.x / l, v.y / l); };
+      const tU = U && (U.brEnd ? U.brEnd : unit(V(GP(arr[s0]).x - GP(U).x, GP(arr[s0]).y - GP(U).y)));
+      const tW = W && (W.brEnd ? V(-W.brEnd.x, -W.brEnd.y) : unit(V(GP(W).x - GP(arr[s1 - 1]).x, GP(W).y - GP(arr[s1 - 1]).y)));
+      const gA = GP(A), gB = GP(B);
+      // a long smooth curve (Hermite) from the old road onto the straight end of the bridge, leaving the bridge head on
+      const sweep = (P0, t0, P1, t1) => {
+        const d = Math.hypot(P1.x - P0.x, P1.y - P0.y), m = d * 0.85, k = Math.max(4, Math.ceil(d / 14)), out = [];
+        for (let q = 1; q < k; q++) {
+          const t = q / k, t2 = t * t, t3 = t2 * t, h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+          out.push(SP(V(h00 * P0.x + h10 * m * t0.x + h01 * P1.x + h11 * m * t1.x, h00 * P0.y + h10 * m * t0.y + h01 * P1.y + h11 * m * t1.y)));
+        }
         return out;
       };
-      let run = [...(U ? [U] : []), ...bend(U, A, B), ...bend(A, B, W), ...(W ? [W] : [])], dense = [run[0]];
-      for (let k = 1; k < run.length; k++) { const a = run[k - 1], b = run[k], g = Math.hypot(b.x - a.x, (b.y - a.y) * 2), m = Math.floor(g / 14); for (let q = 1; q < m; q++) dense.push(V(Math.round(a.x + (b.x - a.x) * q / m), Math.round(a.y + (b.y - a.y) * q / m))); dense.push(b); }
-      if (U) dense.shift(); if (W) dense.pop();
+      const outA = V(-n.x, -n.y), outB = n, tagged = (p, end) => { p.br = true; if (end) p.brEnd = end; return p; };
+      let run = [];
+      if (U) run.push(...sweep(GP(U), tU, gA, n).map((p) => tagged(p)));
+      run.push(tagged(V(A.x, A.y), outA));
+      const steps = Math.max(2, Math.ceil(Math.hypot(gB.x - gA.x, gB.y - gA.y) / 14));
+      for (let q = 1; q < steps; q++) run.push(SP(V(gA.x + (gB.x - gA.x) * q / steps, gA.y + (gB.y - gA.y) * q / steps)));
+      run.push(tagged(V(B.x, B.y), outB));
+      if (W) run.push(...sweep(gB, n, GP(W), tW).map((p) => tagged(p)));
+      const dense = run.map((p) => { const r = V(Math.round(p.x), Math.round(p.y)); if (p.br) r.br = true; if (p.brEnd) r.brEnd = p.brEnd; return r; });
       arr.splice(s0, s1 - s0, ...dense);
       if (bridgeRP) bridgeRP.push(...dense);
       if (arr === pts) W0 = W;
