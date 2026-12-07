@@ -3194,7 +3194,8 @@ const HAND = {
     [[-358, -1778], [-476, -1590], [-593, -1402], [-687, -1213], [-760, -1049]],   // the north-east branch
     [[-2876, -1449], [-2640, -1378], [-2358, -1284], [-1981, -1166], [-1558, -1082], [-1134, -1025], [-770, -1040]],   // from the hill north-west of the west town
     [[-1252, -343], [-1040, -310], [-805, -333], [-570, -329], [-400, -338]],   // from the hill east of the west town
-    [[-1540, -250], [-1660, -90], [-1800, 70], [-1972, 227]],   // into the west town's river
+    [[-1450, -215], [-1570, -120], [-1700, -20], [-1840, 90], [-1972, 227]],   // from the same hill, south-west into the west town's river
+    [[-1464, 1714], [-1700, 1700], [-1923, 1695], [-2150, 1705], [-2363, 1723], [-2584, 1803], [-2737, 1900]],   // from the woods south of Kingdom Village, west into it
   ],
 };
 let HANDW = null;
