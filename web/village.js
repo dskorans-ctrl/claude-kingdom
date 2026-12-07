@@ -2408,7 +2408,9 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     const far = (q) => Math.hypot(GP(q).x - gx.x, GP(q).y - gx.y) > reach * 1.9;   // the road rejoins its old course well back, so the turn onto the bridge is gentle
     let W0 = null;
     const arrs = new Set([pts]); for (const [gp] of world.ground.paths) arrs.add(gp);
-    for (const arr of arrs) for (let k = 0; k < arr.length - 1; k++) if (same(arr[k], p0) && same(arr[k + 1], p1)) {
+    // the painted track is the road rounded off (see addPath), so its points are not the road's own: find it by where it crosses this water
+    const crosses = (arr, k) => { for (let jj = Math.max(0, j - 3); jj < Math.min(water.pts.length - 1, j + 4); jj++) { const y = segX(arr[k], arr[k + 1], water.pts[jj], water.pts[jj + 1]); if (y && Math.abs(y.x - x.x) < 24 && Math.abs(y.y - x.y) < 14) return true; } return false; };
+    for (const arr of arrs) for (let k = 0; k < arr.length - 1; k++) if ((same(arr[k], p0) && same(arr[k + 1], p1)) || (arr !== pts && crosses(arr, k))) {
       let lo = k, hi = k + 1;   // every point of the road too close to the crossing gives way to the straight run
       while (lo > 0 && !far(arr[lo])) lo--;
       while (hi < arr.length - 1 && !far(arr[hi])) hi++;
