@@ -2359,7 +2359,9 @@ function addTracks(world, rng, S, waters, roadPts) {
     && !(world.onMountain && world.onMountain(p))
     && !world.blockers.some((b) => !b.peak && p.x > b.x - 6 && p.x < b.x + b.w + 6 && p.y > b.y - 4 && p.y < b.y + b.h + 4);
   const dense = (pts) => { const out = [pts[0]]; for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], n = Math.ceil(dist(GP(a), GP(b)) / 12); for (let t = 1; t <= n; t++) out.push(V(a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n)); } return out; };
-  const lineOk = (pts, skip = 1, wpad) => dense(pts).slice(skip * 2, -2).every((p) => ok(p, wpad));
+  const wallBits = world.objects.filter((o) => o.type === "wall");
+  const throughWall = (pts) => pts.some((a, k) => k > 0 && wallBits.some((o) => Math.max(a.x, pts[k - 1].x) > Math.min(o.pa.x, o.pb.x) && Math.min(a.x, pts[k - 1].x) < Math.max(o.pa.x, o.pb.x) && segX(pts[k - 1], a, o.pa, o.pb)));
+  const lineOk = (pts, skip = 1, wpad) => dense(pts).slice(skip * 2, -2).every((p) => ok(p, wpad)) && !throughWall(dense(pts));   // never through a town wall
   const outside = roadPts.filter((p) => !S.some((st) => insideTown(st, p, -60)));
   const nearestOn = (list, q, lo, hi) => { let best = null, bd = hi; for (const p of list) { const d = dist(GP(p), GP(q)); if (d > lo && d < bd) { bd = d; best = p; } } return best && [best, bd]; };
   const tracks = [], foot = [];
@@ -2570,7 +2572,9 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
   const same = (a, b) => Math.abs(a.x - b.x) < 1.5 && Math.abs(a.y - b.y) < 1.5;
   for (const pts of roads) for (let i = 0; i < pts.length - 1; i++) for (let j = 0; j < water.pts.length - 1; j++) {
     const p0 = pts[i], p1 = pts[i + 1], x = segX(p0, p1, water.pts[j], water.pts[j + 1]); if (!x) continue;
-    if (world.objects.some((o) => o.type === "bridge" && Math.abs(o.x - x.x) < 14 && Math.abs(o.y - x.y) < 14)) continue;
+    // one bridge to a crossing: none where another already spans the water close by (a fork in the road, or where two
+    // waters meet)
+    if (world.objects.some((o) => o.type === "bridge" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < (o.len + water.w * 1.6 + 40) / 2 + 10)) continue;
     // the bridge spans the river square to its banks: the river's course here (averaged over its neighbouring bends), turned a right angle
     const wa = water.pts[Math.max(0, j - 1)], wb = water.pts[Math.min(water.pts.length - 1, j + 2)];
     const t = GP(V(wb.x - wa.x, wb.y - wa.y)), tl = Math.hypot(t.x, t.y) || 1, rd = GP(V(p1.x - p0.x, p1.y - p0.y));
@@ -3318,6 +3322,7 @@ function buildOverview(list) {
     finals.push(up);
     if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
+  const streams = [];
   for (const T of L.tribs) {
     let tp = T.pts;
     const end = tp[tp.length - 1];
@@ -3336,7 +3341,15 @@ function buildOverview(list) {
       if (!f.ok) continue;
       tp = smoothCourse(tp.concat(f.pts.slice(1)), tp.concat(f.pts.slice(1)).map(() => 0))[0];
     }
+    // a stream ends where it first meets a river: it never leaves a river and comes back to it (a loop round an island
+    // of land), and one that starts on a river is no stream at all
+    const meets = (k) => finals.concat(streams).some((c) => Math.abs(c[0].x - tp[k].x) < 1e4 && (polyDist(tp[k], c) < 18 || (k > 0 && c.some((q, j) => j > 0 && segX(tp[k - 1], tp[k], c[j - 1], q)))));
+    { let k = 0; while (k < tp.length - 1 && !meets(k)) k++; tp = tp.slice(0, k + 1); }
+    // and it rises well away from any other water, so it never looks like a branch leaving a river
+    { const others = finals.concat(streams), gap = (q) => Math.min(...others.filter((c) => Math.abs(c[0].x - q.x) < 1e4).map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
+    if (tp.length < 10) continue;
     tp = despike(skirt(tp, () => 10, new Set()));
+    streams.push(tp);
     const p = tp.map(loc), [cp, cw] = clip(p, p.map((_, i) => 10 + 12 * i / p.length));
     if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
