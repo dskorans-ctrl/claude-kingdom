@@ -10,7 +10,9 @@
   body { font-family: Palatino, "Palatino Linotype", Georgia, serif; color: var(--ink); }
   #stage { position: fixed; inset: 0; touch-action: none; cursor: grab; overflow: hidden; }
   #stage.dragging { cursor: grabbing; }
-  #pic { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; image-rendering: auto; }
+  #land { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #land img { position: absolute; user-select: none; -webkit-user-drag: none; opacity: 0; transition: opacity .35s; }
+  #land img.on { opacity: 1; }
   .panel { position: fixed; background: var(--parch); border: 2px solid var(--edge); border-radius: 3px; padding: 8px 14px; }
   #title { top: 14px; left: 16px; }
   #title h1 { margin: 0; font-size: 26px; font-weight: normal; color: var(--gold); }
@@ -22,7 +24,7 @@
   #live3d { bottom: 16px; right: 16px; font-size: 14px; }
   #labels { position: fixed; inset: 0; pointer-events: none; }
   .tag { position: absolute; transform: translate(-50%, -100%); background: var(--parch); border: 2px solid var(--edge); pointer-events: auto; cursor: pointer;
-         border-radius: 3px; padding: 2px 10px 3px; text-align: center; white-space: nowrap; }
+         border-radius: 3px; padding: 2px 10px 3px; text-align: center; white-space: nowrap; transition: opacity .25s; }
   .tag:hover { border-color: var(--gold); }
   .tag b { display: block; font-weight: normal; font-size: 16px; color: var(--gold); }
   .tag span { font-size: 12px; }
@@ -32,112 +34,174 @@
 </style>
 </head>
 <body>
-<div id="stage"><img id="pic" alt="" draggable="false"></div>
+<div id="stage"><div id="land"></div></div>
 <div id="labels"></div>
 <div id="msg">Unrolling the map</div>
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
 <button id="back" class="panel btn">&#9664;&nbsp; Kingdom map</button>
 <a id="live3d" class="panel btn" href="/live">Explore in 3D</a>
 <script>
-// Shows the pictures the render service keeps of the village (web/render.mjs): nothing is built on this device.
+// Shows the pictures the render service keeps of the kingdom (web/render.mjs): nothing is built on this device. They
+// are all parts of one map, each laid where it lies on the land (land units): the whole map, small; the countryside in
+// squares at half size; and each town at full size. Zooming in brings the closer ones in over the map, so a town opens
+// where it stands. v: what is on screen (screen = (land - v) * v.k).
 const $ = (id) => document.getElementById(id);
-const stage = $("stage"), pic = $("pic"), labels = $("labels");
-let idx = null, shown = "", cur = null;              // cur: { img, w, h, tags } on show
-const v = { x: 0, y: 0, k: 1 };                      // picture position and scale on screen
+const stage = $("stage"), land = $("land"), labels = $("labels");
+let idx = null, focus = "";
+const v = { x: 0, y: 0, k: 0.2 };
+const MID_K = 0.3, TOWN_K = 0.6, MAX_K = 2.5;   // closer than this, the countryside squares / the towns come in
 const want = () => decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");
+const W = () => innerWidth, H = () => innerHeight;
 
-function fit() {
-  if (!cur) return;
-  const W = innerWidth, H = innerHeight;
-  v.k = Math.max(W / cur.w, H / cur.h);              // fill the screen, as the 3D page does
-  const [cx, cy] = cur.ctr || [cur.w / 2, cur.h / 2];   // a village opens on its town, as the 3D page does
-  if (cur.ctr) v.k = Math.max(v.k, 0.5);   // close-ups are drawn at twice the 3D page's scale: open at its usual size
-  v.x = W / 2 - cx * v.k; v.y = H / 2 - cy * v.k;
+// ---- the pictures: one <img> each, made when first wanted and kept, swapped for a newer one once it has loaded
+const imgs = new Map();   // slot ("map", "m3", "v:<key>") -> { el, src, next }
+function put(slot, p, z) {
+  let it = imgs.get(slot);
+  if (!it) { it = { el: null, src: "" }; imgs.set(slot, it); }
+  if (it.src === p.img || it.next === p.img) return;
+  it.next = p.img;
+  const el = new Image(); el.alt = ""; el.draggable = false;
+  el.onload = () => {
+    if (it.next !== p.img) return;
+    Object.assign(el.style, { left: p.x + "px", top: p.y + "px", width: p.w + "px", height: p.h + "px", zIndex: z });
+    land.appendChild(el); requestAnimationFrame(() => el.classList.add("on"));
+    const old = it.el; it.el = el; it.src = p.img; it.next = "";
+    if (old) setTimeout(() => old.remove(), 400);
+  };
+  el.src = "/view/" + p.img;
 }
+const meets = (r, x0, y0, x1, y1) => r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0;
+// what the view wants loaded: the closer pictures only once zoomed in that far, and only those on screen
+function load() {
+  if (!idx || !idx.map) return;
+  put("map", idx.map, 1);
+  const x0 = v.x, y0 = v.y, x1 = v.x + W() / v.k, y1 = v.y + H() / v.k;
+  if (v.k >= MID_K) for (const m of idx.mid || []) if (meets(m, x0, y0, x1, y1)) put("m" + m.k, m, 2);
+  if (v.k >= TOWN_K) for (const [key, t] of Object.entries(idx.villages || {})) if (meets(t, x0, y0, x1, y1)) put("v:" + key, t, 3);
+  for (const [slot, it] of imgs) if (it.el) {   // a closer picture not wanted at this scale is hidden (kept for zooming back)
+    const show = slot === "map" || (slot[0] === "m" && v.k >= MID_K * 0.85) || (slot.startsWith("v:") && v.k >= TOWN_K * 0.85);
+    it.el.style.display = show ? "" : "none";
+  }
+}
+
+// ---- the view
+function bounds() { const m = idx.map; return { kMin: Math.max(W() / m.w, H() / m.h), m }; }
 function clamp() {
-  if (!cur) return;
-  const W = innerWidth, H = innerHeight, kMin = Math.max(W / cur.w, H / cur.h);
-  v.k = Math.min(Math.max(v.k, kMin), Math.max(kMin, 2.5));
-  v.x = Math.min(0, Math.max(W - cur.w * v.k, v.x)); v.y = Math.min(0, Math.max(H - cur.h * v.k, v.y));
+  if (!idx || !idx.map) return;
+  const { kMin, m } = bounds();
+  v.k = Math.min(Math.max(v.k, kMin), MAX_K);
+  v.x = Math.min(Math.max(v.x, m.x), m.x + m.w - W() / v.k); v.y = Math.min(Math.max(v.y, m.y), m.y + m.h - H() / v.k);
 }
 function place() {
   clamp();
-  pic.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`;
-  for (const el of labels.children) { el.style.left = (v.x + el._x * v.k) + "px"; el.style.top = (v.y + el._y * v.k) + "px"; }
+  land.style.transform = `scale(${v.k}) translate(${-v.x}px, ${-v.y}px)`;
+  const show = v.k < TOWN_K;
+  for (const el of labels.children) { el.style.left = ((el._x - v.x) * v.k) + "px"; el.style.top = ((el._y - v.y) * v.k) + "px"; el.style.opacity = show ? 1 : 0; el.style.pointerEvents = show ? "auto" : "none"; }
+  load(); track();
+}
+function lookAt(x, y, k) { v.k = k; v.x = x - W() / 2 / k; v.y = y - H() / 2 / k; place(); }
+let anim = 0;
+function flyTo(x, y, k) {   // a short glide, so you see where you are going
+  const a = { x: v.x + W() / 2 / v.k, y: v.y + H() / 2 / v.k, k: v.k }, t0 = performance.now(), id = ++anim;
+  const step = (now) => {
+    if (id !== anim) return;
+    const t = Math.min(1, (now - t0) / 650), e = t * t * (3 - 2 * t), k1 = Math.exp(Math.log(a.k) + (Math.log(k) - Math.log(a.k)) * e);
+    lookAt(a.x + (x - a.x) * e, a.y + (y - a.y) * e, k1);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 function zoomAt(sx, sy, f) {
-  const k0 = v.k; v.k *= f; clamp(); const r = v.k / k0;
-  v.x = sx - (sx - v.x) * r; v.y = sy - (sy - v.y) * r; place();
+  anim++;
+  const lx = v.x + sx / v.k, ly = v.y + sy / v.k;
+  v.k *= f; clamp(); v.x = lx - sx / v.k; v.y = ly - sy / v.k; place();
 }
-function ago(t) { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
+function overview() { const { kMin, m } = bounds(); flyTo(m.x + m.w / 2, m.y + m.h / 2, kMin); }
+function enter(key) {
+  const t = (idx.map.tags || []).find((t) => t.key === key); if (!t) return;
+  flyTo(t.cx, t.cy - 30, Math.max(1, v.k));
+}
 
-function show() {
-  if (!idx || !idx.map) return;
-  const key = want(), vil = key && idx.villages[key];
-  const next = vil ? { ...vil, tags: [] } : idx.map;
-  $("back").style.display = key ? "block" : "none";
-  $("live3d").href = key ? "/live#v=" + encodeURIComponent(key) : "/live";
-  const tags = idx.map.tags || [], live = tags.reduce((s, t) => s + t.live, 0);
-  if (key) { const t = tags.find((t) => t.key === key) || {}; $("t1").textContent = t.name || (vil && vil.name) || "The village"; $("t2").textContent = t.live ? `${t.live} live session${t.live === 1 ? "" : "s"}` : "quiet"; $("t2").className = t.live ? "live" : ""; }
-  else { $("t1").textContent = "The Kingdom of Claude"; $("t2").textContent = `${tags.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}`; $("t2").className = live ? "live" : ""; }
-  $("clock").textContent = "picture from " + ago(next.t);
-  $("msg").textContent = key && !vil ? "This village is still being drawn" : "";
-  if (key && !vil) { pic.style.display = "none"; labels.innerHTML = ""; shown = ""; return; }
-  if (next.img === shown) return;
-  const im = new Image();
-  im.onload = () => {
-    const same = cur && (cur.w === next.w && cur.h === next.h) && (!!key === !!cur.village);
-    pic.src = im.src; pic.style.display = "block"; pic.width = next.w; pic.height = next.h;
-    cur = { ...next, village: !!key }; shown = next.img;
-    if (!same) fit();
-    labels.innerHTML = "";
-    for (const t of next.tags || []) {
-      const el = document.createElement("div"); el.className = "tag"; el._x = t.x; el._y = t.y;
-      el.innerHTML = `<b></b><span class="${t.live ? "live" : ""}"></span>`;
-      el.querySelector("b").textContent = t.name; el.querySelector("span").textContent = t.live ? `${t.live} live` : "";
-      if (!t.live) el.querySelector("span").remove();
-      el.onclick = () => { location.hash = "v=" + encodeURIComponent(t.key); };
-      labels.appendChild(el);
-    }
-    place();
-  };
-  im.src = "/view/" + next.img;
+// ---- which town is in the middle of the screen, once you are close: the panel and the address name it
+function ago(t) { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
+function track() {
+  let k = "";
+  if (idx && v.k >= TOWN_K * 0.85) {
+    const cx = v.x + W() / 2 / v.k, cy = v.y + H() / 2 / v.k;
+    let bd = Infinity;
+    for (const t of idx.map.tags || []) { const r = t.r; if (cx > r.x && cx < r.x + r.w && cy > r.y && cy < r.y + r.h) { const d = Math.hypot(cx - t.cx, cy - t.cy); if (d < bd) { bd = d; k = t.key; } } }
+  }
+  if (k === focus) return;
+  focus = k;
+  const h0 = k ? "#v=" + encodeURIComponent(k) : "";
+  if ((location.hash || "") !== h0) history.replaceState(null, "", location.pathname + location.search + h0);
+  panel();
 }
+function panel() {
+  if (!idx || !idx.map) return;
+  const tags = idx.map.tags || [], live = tags.reduce((s, t) => s + t.live, 0), vil = focus && idx.villages[focus];
+  $("back").style.display = focus ? "block" : "none";
+  $("live3d").href = focus ? "/live#v=" + encodeURIComponent(focus) : "/live";
+  if (focus) { const t = tags.find((t) => t.key === focus) || {}; $("t1").textContent = t.name || "The village"; $("t2").textContent = t.live ? `${t.live} live session${t.live === 1 ? "" : "s"}` : "quiet"; $("t2").className = t.live ? "live" : ""; }
+  else { $("t1").textContent = "The Kingdom of Claude"; $("t2").textContent = `${tags.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}`; $("t2").className = live ? "live" : ""; }
+  $("clock").textContent = "picture from " + ago((vil || idx.map).t);
+}
+function tagsUp() {
+  labels.innerHTML = "";
+  for (const t of idx.map.tags || []) {
+    const el = document.createElement("div"); el.className = "tag"; el._x = t.x; el._y = t.y;
+    el.innerHTML = `<b></b><span class="${t.live ? "live" : ""}"></span>`;
+    el.querySelector("b").textContent = t.name; el.querySelector("span").textContent = t.live ? `${t.live} live` : "";
+    if (!t.live) el.querySelector("span").remove();
+    el.onclick = () => enter(t.key);
+    labels.appendChild(el);
+  }
+}
+
+let first = true, tagSig = "";
 async function poll() {
   try {
     const r = await fetch("/view/index.json", { cache: "no-store" });
     if (!r.ok) throw 0;
-    idx = await r.json();
-    if (!idx.map) throw 0;
-    show();
+    const n = await r.json();
+    if (!n.map || n.v !== 2) throw 0;
+    idx = n;
+    const ts = JSON.stringify(idx.map.tags); if (ts !== tagSig) { tagSig = ts; tagsUp(); }
+    $("msg").textContent = "";
+    if (first) {   // the address may name a town: open on it, else on the whole map
+      first = false;
+      const t = (idx.map.tags || []).find((t) => t.key === want());
+      if (t) lookAt(t.cx, t.cy - 30, 1); else { const { kMin, m } = bounds(); lookAt(m.x + m.w / 2, m.y + m.h / 2, kMin); }
+    }
+    place(); panel();
   } catch { if (!idx) location.replace("/live"); }   // no pictures yet (the service is not running): the full page
 }
-addEventListener("hashchange", () => { shown = ""; cur = null; show(); });
-$("back").onclick = () => { location.hash = ""; };
-addEventListener("resize", () => { fit(); place(); });
+$("back").onclick = overview;
+addEventListener("resize", () => place());
+addEventListener("keydown", (e) => { if (e.key === "Escape" && focus) overview(); });
 
 // drag, wheel and pinch
 const pts = new Map(); let pinch = null, moved = 0;
-stage.addEventListener("pointerdown", (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; stage.classList.add("dragging"); });
+stage.addEventListener("pointerdown", (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; anim++; stage.classList.add("dragging"); });
 stage.addEventListener("pointermove", (e) => {
   if (!pts.has(e.pointerId)) return;
   const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
   if (pts.size === 2) {
     const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-    if (pinch) { v.x += mx - pinch.mx; v.y += my - pinch.my; zoomAt(mx, my, d / pinch.d); }
-    pinch = { d, mx, my };
-  } else { v.x += e.clientX - px; v.y += e.clientY - py; moved += Math.abs(e.clientX - px) + Math.abs(e.clientY - py); place(); }
+    if (pinch) { v.x -= (mx - pinch.mx) / v.k; v.y -= (my - pinch.my) / v.k; zoomAt(mx, my, d / pinch.d); }
+    pinch = { d, mx, my }; moved += 99;
+  } else { v.x -= (e.clientX - px) / v.k; v.y -= (e.clientY - py) / v.k; moved += Math.abs(e.clientX - px) + Math.abs(e.clientY - py); place(); }
 });
 const up = (e) => { pts.delete(e.pointerId); pinch = null; if (!pts.size) stage.classList.remove("dragging"); };
 stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
 stage.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
-// a click on the map near a village opens it
+// a click on the map near a town, from afar, flies in to it
 stage.addEventListener("click", (e) => {
-  if (moved > 6 || !cur || cur.village) return;
-  const x = (e.clientX - v.x) / v.k, y = (e.clientY - v.y) / v.k;
-  let best = null, bd = 90 / Math.max(0.3, v.k);
-  for (const t of cur.tags || []) { const d = Math.hypot(t.cx - x, t.cy - y); if (d < bd) { bd = d; best = t; } }
-  if (best) location.hash = "v=" + encodeURIComponent(best.key);
+  if (moved > 6 || !idx || v.k >= TOWN_K) return;
+  const x = v.x + e.clientX / v.k, y = v.y + e.clientY / v.k;
+  let best = null, bd = 90 / v.k;
+  for (const t of idx.map.tags || []) { const d = Math.hypot(t.cx - x, t.cy - y); if (d < bd) { bd = d; best = t; } }
+  if (best) enter(best.key);
 });
 poll(); setInterval(poll, 5000);
 </script>

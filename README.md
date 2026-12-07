@@ -45,8 +45,8 @@ seconds, so villages update live while you work in Claude Code.
 - **Painted art.** Ground, crops, cobbles, roof tiles, walls and trees use tileable textures and tree cutouts
   in `assets/gen/`, in a painted style. Without those files the page falls back to its code-drawn art.
 
-Controls: drag to pan, scroll or pinch to zoom, arrow keys to pan. Click a village to enter it and press Esc or
-**Kingdom map** to go back.
+Controls: drag to pan, scroll or pinch to zoom, arrow keys to pan. It is all one map: zoom in on a village (or click
+it) to come into the town itself, and press Esc or **Kingdom map** to zoom back out.
 
 ### Start at login (macOS, optional)
 
@@ -66,9 +66,10 @@ launchctl bootout gui/$(id -u)/com.kingdomvillage.web && rm ~/Library/LaunchAgen
 
 The full page builds the whole scene on each device, which takes several seconds. To let phones and other computers
 just look, run the picture service on the machine that serves the site. It keeps the village loaded in a hidden Chrome
-and saves pictures to `data/view/`: the whole map every 15 seconds, a close-up of each village with live work every
-minute, and of each quiet one every 20 minutes or as soon as it changes. The front address then shows those pictures
-at once (drag, scroll or pinch to zoom, click a village for its close-up), and the full page moves to **`/live`**.
+and saves pictures to `data/view/`: the whole map every 15 seconds, the map in squares at half size every 10 minutes,
+and each town at full size (every minute while it has live work, else every 20 minutes or as soon as it changes). The
+front address then shows those pictures at once as one map: zooming in brings the closer pictures in over it, so you
+zoom straight into a town (drag, scroll or pinch to zoom, click a village to fly in), and the full page moves to **`/live`**.
 Without the service the front address goes straight to `/live`. Needs Google Chrome and Node 22 or newer.
 
 ```bash
@@ -149,7 +150,7 @@ cut from a painted kingdom; the web page draws all of its own art in code and is
   - **Forest** covers the land on a fixed lattice, so each tree keeps its place. Villages, their farms and the roads between them clear it. Each town's fields and each road's course are seeded by the towns themselves, so they stay put when villages are added elsewhere.
   - **River towns:** a plot right on a river makes a river town. The river is bent locally to run in through the town's channel: it lines up with the channel before it flows in, so it never hooks back round the walls, and it rejoins its old course only out ahead of the town (or makes its own way to the sea).
   - The land is worked out once and kept in the browser's local storage, under a hash of the code that makes it.
-  - **Zoom in to enter:** zooming in close on a village on the map opens its full village view, with the same spot staying under the cursor; zooming out of a village returns to the map. Clicking a village still works too.
+  - **One map:** the map holds every town whole, so zooming in on a village simply comes close to it: no separate village view is loaded. Towns are spaced on the land by their full size. Once you are close, the ground on screen is painted again at full sharpness, square by square, and kept in the browser.
   Winding roads run gate to gate. Rivers wind in long, easy meanders with no sharp kinks. Every road that
   crosses water gets a bridge, in stone on paved roads. A road never crosses a river only to cross straight back: it follows the near bank instead. Where a road runs beside a river, its verge keeps clear of the water, so roads only meet rivers on bridges. Roads never cross each other: where a second road leaves the same gate it forks off the first a little way out, and a road that would cross another tries other courses and gates. Towns that stand close together get a road of their own, even where the network already joins them the long way round, unless it could only get there by crossing another road.
   Mountains are real low-poly terrain: each range is a heightfield of ridged noise, drawn as flat-shaded facets on the land's own grid, so a mountain looks the same however the map is cut. Snow lies on the gentler slopes, dark rock shows on the steep faces, the west faces catch the sun, and the peaks cast shadows across the slopes and the ground below. In summer the snow stays on the summits and grass covers the foothills. In winter the snow comes down to the valleys. Valleys are carved out where roads and rivers pass through, and around towns. Forest grows up the foothills to where the rock begins. Zoom goes out to 0.125× to see the whole kingdom.
