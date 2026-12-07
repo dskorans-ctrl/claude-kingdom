@@ -314,7 +314,7 @@ class Graph {
 const Store = (() => {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res) => {
-    try { const r = indexedDB.open("kingdom-village", 1); r.onupgradeneeded = () => r.result.createObjectStore("layers"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }
+    try { const r = indexedDB.open("kingdom-village", 1); r.onupgradeneeded = () => r.result.createObjectStore("layers"); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }   // never held up by a store that will not open
     catch (e) { res(null); }
   }));
   const run = async (mode, fn) => {
@@ -534,9 +534,9 @@ class Ground {
   }
   render(seasonName) { for (const _ of this.steps(seasonName)); }
   // the same painting a few rows at a time, giving the page back between slices; false if alive() said to stop
-  async renderAsync(seasonName, alive) {
+  async renderAsync(seasonName, alive, slice = 12, tick) {
     let t = performance.now();
-    for (const _ of this.steps(seasonName)) if (performance.now() - t > 12) { await pause(); if (!alive()) return false; t = performance.now(); }
+    for (const _ of this.steps(seasonName)) if (performance.now() - t > slice) { if (tick) tick(); await pause(); if (!alive()) return false; t = performance.now(); }
     return true;
   }
   // the same ground over one part of it (x0, y0, w, h in its own units) at a finer cell, for painting sharp where you
@@ -3694,7 +3694,12 @@ async function buildScene(m, k, progress) {
   // the ground: from the store if it was painted before; else a quick coarse coat now, and the real one in the background
   if (!(await W.ground.restore(ss))) {
     if (params.has("still")) W.ground.render(ss);   // a still for a screenshot: paint the real ground now, not the quick coat
-    else { W.fullGround = W.ground; W.ground = W.fullGround.lowCopy(3); W.ground.render(ss); }
+    else if (progress) {   // the first scene, behind the loading screen: the real ground before anything is shown, so the
+      // page never opens on a rough coat that is still being painted over (which is what made the first half-minute choppy)
+      let k = 0;
+      await W.ground.renderAsync(ss, () => true, 60, () => progress(0.22 + 0.2 * (1 - Math.exp(-++k / 40)), "Painting the ground"));
+      W.ground.save();
+    } else { W.fullGround = W.ground; W.ground = W.fullGround.lowCopy(3); W.ground.render(ss); }
   }
   for (const t of W.terrain || []) t.render(ss);
   mark("ground");
@@ -3763,9 +3768,15 @@ async function goTo(m, k, how = {}) {
   building = first;
   const W = await sceneFor(m, k, first ? (p, t) => loader(true, p, t) : null);
   if (token !== navToken) return;
-  building = false; loader(false);
-  if (!W) return;
+  building = false;
+  if (!W) { loader(false); return; }
   swapTo(W, m, k, { fade: !first, place: how.place, reset: how.reset });
+  if (first) {   // the loading screen stays until the scene has been drawn (its tiles painted) and the frames come quick
+    loader(true, 1, "Lighting the lamps");
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+    for (let i = 0, t = performance.now(), quick = 0; i < 120 && quick < 3; i++) { await raf(); const n = performance.now(); quick = n - t < 40 ? quick + 1 : 0; t = n; }
+  }
+  loader(false);
 }
 // the scene on show has changed (new data, or the season): build it again in the background and swap it in in place
 async function rebuild(opts = {}) {
@@ -4170,7 +4181,7 @@ function draw(dt, dpr, vs) {
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
-  A3.frameStart(window.kvFull ? 1e9 : 30);   // kvFull: the picture service wants every sprite in this frame
+  A3.frameStart(window.kvFull ? 1e9 : 10);   // a few sprites a frame, so moving stays smooth while detail fills in; kvFull: the picture service wants every sprite in this frame
   const sharp = s > 1.2;   // more than one screen pixel per world unit: the quick sprites would look soft
   const spriteOf0 = (o) => {
     if (sharp) { A3.detail("hi"); const sp = spriteFor(o, ss); if (sp) return sp; }

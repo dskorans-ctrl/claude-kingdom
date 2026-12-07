@@ -66,9 +66,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         p = path.split("?", 1)[0].split("#", 1)[0]
-        if p in ("/", "/view.html"):   # the pictures the render service keeps (web/render.mjs); the page falls back to /live without them
+        if p == "/view.html":   # the pictures the render service keeps (web/render.mjs), and its streamed live view
             return os.path.join(ROOT, "web", "view.html")
-        if p in ("/live", "/index.html"):   # the full page, drawn on the device itself
+        if p in ("/", "/live", "/index.html"):   # the full page, drawn on the device itself
             return os.path.join(ROOT, "web", "index.html")
         if p.startswith("/view/") and "/" not in p[6:] and not p[6:].startswith("."):
             return os.path.join(ROOT, "data", "view", p[6:])
