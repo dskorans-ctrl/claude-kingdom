@@ -487,8 +487,15 @@ const A3 = (() => {
       m.prism(0, 0, 10, 9.4, 0, H, 12, { k: "stone", c: mix(C.stone, [140, 128, 110], r(2)) });
       m.face([[2.6, 9.15, 0], [6.2, 7.4, 0], [6.2, 7.4, 6.5], [2.6, 9.15, 6.5]], { k: "flat", c: [58, 44, 32] }, [0, 0, 3]);
       m.cone(0, 0, 11.5, H, 11 + r(4) * 3, 12, { k: "thatch", c: mix(C.thatch, [150, 132, 96], r(5) * 0.6) });
+    } else if (id === "barn") {   // a big plank barn by the fields: tall double doors, a loft hatch, a steep roof, often a lean-to
+      U = 48 + Math.round(r(3) * 10); V = 30 + Math.round(r(11) * 4); const H = 14 + r(4) * 3;
+      const walls = r(6) < 0.22 ? { k: "stone", c: mix(C.stone, [150, 138, 118], r(12)) } : { k: "planks", c: mix([124, 92, 62], [100, 88, 76], r(5)), plinth: 2.5, pc: C.dstone };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(U / 2 - 7, 0, 13, 12.5, [84, 62, 42]), win(5, 7, 3, 3)], u: [door(V / 2 - 3, H - 6, 5, 4.5, [68, 52, 36])] } });
+      const q = r(7), rf = q < 0.45 ? { k: "thatch", c: mix(C.thatch, [150, 132, 98], r(13)), moss: r(14) < 0.4 } : q < 0.75 ? { k: "shingle", c: [98, 82, 66] } : { k: "tile", c: mix(C.tile, [150, 96, 70], 0.5) };
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 16 + r(8) * 6, "u", rf, 3, walls.k === "stone" ? walls : { k: "planks", c: walls.c });
+      if (r(9) < 0.6) leanTo(m, U / 2, V, r(10));
     } else if (id.startsWith("cottage")) {
-      U = 42; V = 28; const H = 18;
+      U = 38 + Math.round(r(30) * 10); V = 26 + Math.round(r(31) * 4); const H = 16 + Math.round(r(32) * 4);   // no two quite the same size
       const wv = r(10);   // the same plan in brick, painted boards or render, so a street is never all one wall
       const rend = { k: "plaster", c: RENDER[Math.floor(r(11) * RENDER.length)], plinth: 3.5, pc: C.dstone, fresh: true };
       const walls = id === "cottage_red" ? (wv < 0.6 ? rend : wv < 0.85 ? { k: "brick", plinth: 2.5, pc: C.dstone } : { k: "stone" }) : id === "cottage_moss" ? (wv < 0.5 ? { k: "siding", c: [[118, 134, 150], [150, 140, 112], [126, 140, 118]][Math.floor(r(11) * 3)], plinth: 3 } : { k: "planks", plinth: 3 }) : wv < 0.2 ? { k: "siding", c: [[118, 134, 150], [168, 156, 120]][Math.floor(r(11) * 2)], plinth: 3.5 } : wv < 0.32 ? { k: "brick", plinth: 3.5, pc: C.dstone } : rend;
@@ -891,11 +898,13 @@ const A3 = (() => {
     const placed = [];
     if (useImg) for (const t of trees) {
       const base = proj([t.u, t.v, 0]), set = t.pine ? TEX.img.spruce : t.bush ? TEX.img.bush : (rng(120 + t.k) < 0.28 && TEX.img.birch.length ? TEX.img.birch : TEX.img.broad);
-      const im = set[Math.floor(rng(130 + t.k) * set.length)], H = t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3, Wd = H * im.width / im.height;
+      const sq = t.pine ? 1 : t.bush ? 0.78 + 0.55 * rng(160 + t.k) : 0.88 + 0.26 * rng(160 + t.k);   // squat and spreading or tall and narrow: the same painting stretched, so no two shrubs share a shape
+      const im = set[Math.floor(rng(130 + t.k) * set.length)], H = (t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3) * (t.bush ? 1.12 - 0.3 * (sq - 0.78) : 1), Wd = H * im.width / im.height * sq;
       placed.push({ im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H, pine: t.pine, bush: t.bush, vb: rng(140 + t.k), vh: rng(150 + t.k) });
       x0 = Math.min(x0, base[0] - Wd / 2); x1 = Math.max(x1, base[0] + Wd / 2); y0 = Math.min(y0, base[1] - H); y1 = Math.max(y1, base[1] + 2);
     }
     x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2; x1 = Math.ceil(x1) + 2; y1 = Math.ceil(y1) + 2;
+    if (useImg && season !== "winter") { x0 -= 7; x1 += 7; y1 += 3; }   // room for the undergrowth round the feet
     let c, w, h;
     if (useImg) {
       w = x1 - x0; h = y1 - y0; c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
@@ -905,6 +914,36 @@ const A3 = (() => {
         const vb = p.pine ? 0 : (p.vb - 0.5) * (p.bush ? 0.2 : 0.12), vh = p.pine ? 0 : (p.vh - 0.5) * (p.bush ? 26 : 16);
         g.filter = season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
         g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
+      }
+      g.filter = "none";
+      if (bush && (season === "summer" || season === "spring") && rng(300) < 0.3) {   // a flowering shrub: elder, dog rose, broom or lilac, in bloom over its outer leaves
+        const FL = [[238, 236, 222], [236, 172, 196], [240, 208, 88], [196, 156, 222]][Math.floor(rng(301) * 4)];
+        g.globalCompositeOperation = "source-atop";
+        for (let k = 0; k < 70; k++) {
+          const fx = rng(400 + k), fy = rng(500 + k), px = fx * w, py = fy * h * 0.85;
+          g.fillStyle = `rgba(${FL[0]},${FL[1]},${FL[2]},${0.55 + 0.4 * rng(600 + k)})`;
+          g.beginPath(); g.arc(px * OUT, py * OUT, (0.55 + 0.5 * rng(700 + k)) * OUT, 0, Math.PI * 2); g.fill();
+        }
+        g.globalCompositeOperation = "source-over";
+      }
+      if (season !== "winter") {   // undergrowth at every foot: fern fronds and tufts of rank grass, so nothing stands on bare lawn
+        const G1 = season === "autumn" ? [[104, 84, 42], [150, 120, 60], [176, 140, 70]] : [[50, 70, 34], [76, 96, 46], [104, 114, 60]];
+        g.lineCap = "round";
+        placed.forEach((p, pi) => {
+          const bx = p.x + p.w / 2 - x0, by = p.y + p.h * 0.98 - y0, nT = p.bush ? 2 + Math.floor(rng(800 + pi) * 2) : 3 + Math.floor(rng(800 + pi) * 3);
+          for (let k = 0; k < nT; k++) {
+            const ox = bx + (rng(810 + pi * 13 + k) - 0.5) * (p.w * (p.bush ? 1.1 : 0.7) + 8), oy = by - 0.5 + rng(820 + pi * 13 + k) * 3.4, fern = rng(830 + pi * 13 + k) < 0.45, sz = (fern ? 3.6 : 3.4) + rng(840 + pi * 13 + k) * 2.6;
+            const nb = fern ? 7 : 9;
+            for (let b = 0; b < nb; b++) {
+              const a = -Math.PI / 2 + (b / (nb - 1) - 0.5) * (fern ? 2.0 : 1.1) + (rng(850 + b + k * 9 + pi) - 0.5) * 0.3, l = sz * (fern ? 0.7 + 0.3 * Math.cos((b / (nb - 1) - 0.5) * 2.4) : 0.6 + 0.4 * rng(860 + b + k * 9));
+              g.strokeStyle = `rgb(${G1[(b + k) % 3].join(",")})`; g.globalAlpha = 0.85; g.lineWidth = (fern ? 0.8 : 0.45) * OUT;
+              g.beginPath(); g.moveTo(ox * OUT, oy * OUT);
+              g.quadraticCurveTo((ox + Math.cos(a) * l * 0.6) * OUT, (oy + Math.sin(a) * l * 0.75) * OUT, (ox + Math.cos(a) * l + (fern ? Math.cos(a) * 0.6 : 0)) * OUT, (oy + Math.sin(a) * l * (fern ? 0.8 : 1) + (fern ? 0.4 : 0)) * OUT);
+              g.stroke();
+            }
+          }
+        });
+        g.globalAlpha = 1;
       }
     } else {
     const S = OUT * SS, W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3), ab = new Uint8Array(W * H);

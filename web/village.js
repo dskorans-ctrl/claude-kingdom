@@ -1660,7 +1660,7 @@ function addFarms(world, rng, st, roads, want, water, mills, back = 2) {
     const [p, q] = pts[rng.int(pts.length)], gp = GP(V(p.x - c.x, p.y - c.y)), dg = Math.hypot(gp.x, gp.y);
     if (insideTown(st, p, -90) || dg > 1500) continue;
     const d = GP(V(q.x - p.x, q.y - p.y)), l = Math.hypot(d.x, d.y) || 1, nx = -d.y / l, ny = d.x / l, side = rng() < 0.5 ? -1 : 1;
-    const gap = rng.range(34, 60), du = rng.range(110, 200), dv = rng.range(80, 150);   // broad fields, as a farm would sow
+    const gap = rng.range(34, 60), du = rng.range(200, 360), dv = rng.range(150, 260);   // broad fields, as a farm would sow
     const gc = GP(p), fc = SP(V(gc.x + nx * side * (gap + dv), gc.y + ny * side * (gap + dv)));
     // a field (a uv box du x dv round fc) if it fits: on open land, off the roads, the water, the town and everything else
     const fieldAt = (fc, du, dv) => {
@@ -1677,23 +1677,23 @@ function addFarms(world, rng, st, roads, want, water, mills, back = 2) {
       if (placed.some((o) => rectsHit(grow(box, 24), o.box)) || world.blockers.some((b) => rectsHit(grow(box, 10), b))) return null;
       return { quad, box };
     };
-    const f0 = fieldAt(fc, du, dv) || fieldAt(fc, du * 0.68, dv * 0.68); if (!f0) continue;   // a smaller one where a broad field won't fit
+    const f0 = fieldAt(fc, du, dv) || fieldAt(fc, du * 0.7, dv * 0.7) || fieldAt(fc, du * 0.45, dv * 0.45); if (!f0) continue;   // a smaller one where a broad field won't fit
     const { quad, box } = f0;
     world.ground.addField(quad); placed.push({ box });
     // more fields behind and beside it, a patchwork worked from the same farm
     for (let k = 0; k < (back || 0); k++) {
-      const du2 = rng.range(95, 180), dv2 = rng.range(70, 140), along = rng.range(-1, 1) * 70, out = gap + dv + 34 + Math.max(du2, dv2) * 0.75 + (k > 0 ? rng.range(0, 90) : 0);
+      const du2 = rng.range(170, 300), dv2 = rng.range(120, 220), along = rng.range(-1, 1) * 70, out = gap + dv + 34 + Math.max(du2, dv2) * 0.75 + (k > 0 ? rng.range(0, 90) : 0);
       const tx = d.x / l, ty = d.y / l, c2 = SP(V(gc.x + nx * side * out + tx * (along + (k - 0.5) * 150), gc.y + ny * side * out + ty * (along + (k - 0.5) * 150)));
-      const f2 = fieldAt(c2, du2, dv2) || fieldAt(c2, du2 * 0.68, dv2 * 0.68);
+      const f2 = fieldAt(c2, du2, dv2) || fieldAt(c2, du2 * 0.68, dv2 * 0.68) || fieldAt(c2, du2 * 0.45, dv2 * 0.45);
       if (f2) { world.ground.addField(f2.quad); placed.push({ box: f2.box }); world.blockers.push(f2.box); }
     }
     // farmhouse by the corner nearest the road, with a track to the road
-    const corner = quad.slice().sort((a, b) => dist(a, p) - dist(b, p))[0], fq = rng(), id = fq < 0.6 ? ["hut", "cabin", "hut", "bothy", "cabin"][Math.floor(fq / 0.6 * 5)] : COTTAGES[rng.int(3)];
+    const corner = quad.slice().sort((a, b) => dist(a, p) - dist(b, p))[0], fq = rng(), id = fq < 0.3 ? ["hut", "cabin", "bothy"][Math.floor(fq / 0.3 * 3)] : fq < 0.65 ? "barn" : COTTAGES[rng.int(3)];   // a farm is most often a barn by its fields
     const m = spriteMeta({ id }), hpos = V(Math.round(corner.x + (corner.x < fc.x ? -m.w * 0.55 : m.w * 0.55)), Math.round(corner.y + 4));
     const hb = { x: hpos.x - m.w * 0.45, y: hpos.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 };
     const offRoad = !roads.some((r) => r.some((p2) => p2.x > hb.x - 20 && p2.x < hb.x + hb.w + 20 && p2.y > hb.y - 18 && p2.y < hb.y + hb.h + 18));
     if (offRoad && !waters.some((wt) => polyDist(V(hpos.x, hpos.y), wt.pts) < wt.w / 2 + m.w * 0.6) && !world.blockers.some((b) => rectsHit(hb, b))) {
-      world.objects.push({ type: "building", id, stage: 0, x: hpos.x, y: hpos.y, m, variant: hashInt(Math.round(hpos.x) * 7919 + Math.round(hpos.y)) % 6, face: hpos.x < fc.x ? "u" : "v" });
+      world.objects.push({ type: "building", id, stage: 0, x: hpos.x, y: hpos.y, m, variant: hashInt(Math.round(hpos.x) * 7919 + Math.round(hpos.y)) % 12, face: hpos.x < fc.x ? "u" : "v" });
       world.ground.addPath([V(hpos.x, hpos.y + 4), V(Math.round((hpos.x + p.x) / 2), Math.round((hpos.y + p.y) / 2 + 6)), p], 8);
       world.glows.push({ x: hpos.x, y: hpos.y - m.h * 0.3, s: 0.5 });
       world.blockers.push(hb);
@@ -1742,7 +1742,7 @@ function emitTown(world, town, cx, cy, key) {
   let idx = 0;
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
-    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 6, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key });
+    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key });
     const tv = findVillage(key) || {};
     if (b.id === "tent" && ((+tv.tokens || 0) >= 1.5e6 || tv.live > 0)) world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
     top = Math.min(top, pos.y - m.ay);
@@ -2102,7 +2102,17 @@ function addYards(world, rng, waters) {
     L.fields = []; L.waters = allWaters.map(([wt]) => wt); L.walls = walls; L.houses = houses.filter((h2) => Math.abs(h2.o.x - c.x) < 500 && Math.abs(h2.o.y - c.y) < 400); L.taken = taken.slice();
     for (let k = 0; k < f.length; k++) {
       const a = f[k], b = f[(k + 1) % f.length], mid = V((a.x + b.x) / 2, (a.y + b.y) / 2);
-      if (mid.y > c.y) continue;   // back edges only, so the crops stay in view
+      if (mid.y > c.y) {   // the front edges: a split-rail fence, with a gap left for the gate, on most fields
+        if (sd % 5 === 4) continue;
+        const len = Math.hypot(b.x - a.x, b.y - a.y), n = Math.floor(len / 27), gate = 1 + ((sd >>> 3) + k) % Math.max(1, n - 1), out = V(mid.x - c.x, mid.y - c.y), ol = Math.hypot(out.x, out.y) || 1;
+        for (let j = 0; j < n; j++) {
+          if (j === gate) continue;
+          const t = (j + 0.5) / n, p = V(Math.round(a.x + (b.x - a.x) * t + out.x / ol * 5), Math.round(a.y + (b.y - a.y) * t + out.y / ol * 3)), uv = UVOF(p), r = [uv.u - 3, uv.u + 3, uv.v - 3, uv.v + 3];
+          if (!clear(...r)) continue;
+          world.objects.push({ type: "prop", kind: "fence", seed: (sd + j * 7 + k) % 97, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: k % 2 ? "v" : "", nowear: true }); take(r);
+        }
+        continue;
+      }
       const len = Math.hypot(b.x - a.x, b.y - a.y), n = Math.floor(len / 13);
       for (let j = 1; j < n; j++) {
         if (hh(sd + k * 31, j) < 0.3) continue;   // gaps in the hedge
@@ -2127,7 +2137,7 @@ function addYards(world, rng, waters) {
   // the ground where people work is worn bare: a scuffed patch of earth under the woodpile, the cart, the stacked goods
   const WORN = { woodpile: 1.1, logpile: 1.2, cart: 1.2, cartload: 1.2, handcart: 1, goods: 1, barrels: 0.9, crates: 0.9, sacks: 0.8, debris: 1, trough: 1, laundry: 0.8, stocks: 0.8, hens: 0.9, haystack: 0.9, bench: 0.7, baskets: 0.8, pots: 0.7, well: 1.3 };
   for (const o of world.objects) {
-    if (o.type !== "prop" || o.yard || !WORN[o.kind] || o.px == null) continue;
+    if (o.type !== "prop" || o.yard || o.nowear || !WORN[o.kind] || o.px == null) continue;
     const sd = hashInt(Math.round(o.px) * 3 + Math.round(o.py) * 5), k = WORN[o.kind] * (0.8 + (sd % 5) / 10);
     if (o.kind === "haystack" && sd % 3) continue;   // most meadow haystacks stand in the grass
     world.ground.addWear(V(o.px + ((sd >>> 4) % 5) - 2, o.py + 1), 19 * k, 9.5 * k);
