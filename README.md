@@ -64,19 +64,18 @@ launchctl bootout gui/$(id -u)/com.kingdomvillage.web && rm ~/Library/LaunchAgen
 
 ### Pictures for other devices (optional)
 
-The full page builds the whole scene on each device, which takes several seconds. To let phones and other computers
-just look, run the picture service on the machine that serves the site. It keeps the village loaded in a hidden Chrome
-and saves pictures to `data/view/`: the whole map every 15 seconds, the map in squares at half size every 10 minutes,
-and each town at full size (every minute while it has live work, else every 20 minutes or as soon as it changes). The
-front address then shows those pictures at once as one map: zooming in brings the closer pictures in over it, so you
-zoom straight into a town (drag, scroll or pinch to zoom, click a village to fly in), and the full page moves to **`/live`**.
-Without the service the front address goes straight to `/live`. Needs Google Chrome and Node 22 or newer.
+The front address opens the full page, which builds the whole scene on each device. Its loading screen stays up
+until the map is built, the ground fully painted and the first frames drawn (about 12 seconds on a recent Mac); the
+close-up detail keeps loading as you zoom in. For devices that should just look, run the picture service on the
+machine that serves the site. It keeps the village loaded in a hidden Chrome and saves pictures to `data/view/`: the
+whole map every 15 seconds, the map in squares at half size every 10 minutes, and each town at full size (every
+minute while it has live work, else every 20 minutes or as soon as it changes). **`/view.html`** shows those pictures
+at once as one map: zooming in brings the closer pictures in over it (drag, scroll or pinch to zoom, click a village
+to fly in). Needs Google Chrome and Node 22 or newer.
 
-The service also gives live views: a device showing the front address asks for one, and the service opens the full
-page for that screen in a hidden tab and streams it back as moving pictures, while the device's drags, clicks and zooms
-are played into it. People walk and water flows on any device without it building anything. It takes about a minute
-to start (the pictures show meanwhile, and again if it drops); at most 2 run at once, each about 1.5 GB of memory, two
-cores and 13 Mbit/s on the serving machine.
+`/view.html` also asks the service for a live view: the full page streamed from a hidden tab, with the device's
+drags, clicks and zooms played into it. It lags, takes about a minute to start and needs about 1.5 GB of memory and
+two cores per view on the serving machine (at most 2 at once), which is why the front address draws on the device.
 
 ```bash
 node web/render.mjs

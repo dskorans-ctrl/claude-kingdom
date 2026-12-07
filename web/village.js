@@ -1389,7 +1389,13 @@ function layoutTown(plan, seed, opts) {
     ends.ne = Math.min(ends.ne, one - 60); ends.sw = Math.max(ends.sw, osw + 60); ends.nw = Math.min(ends.nw, onw - 60); ends.se = Math.max(ends.se, ose + 60);
   }
   const exits = { ne: H(ends.ne), sw: H(ends.sw), nw: S(0, ends.nw), se: S(0, ends.se) };
-  if (river) river.span = Math.max(Math.abs(ends.nw), Math.abs(ends.se), 300) + 220;
+  if (river) {
+    // on the map the land's river is laid along this channel only over the span: it must take in the whole of the walls,
+    // or beyond the span the real river wanders off and runs under the wall
+    let wu = 0;
+    if (river.inTown) for (const q of poly.concat(outer || [])) { let bj = 0, bd = Infinity; river.pts.forEach((r, j) => { const d = dist(r, q); if (d < bd) { bd = d; bj = j; } }); wu = Math.max(wu, Math.abs(river.us[bj])); }
+    river.span = Math.max(Math.abs(ends.nw), Math.abs(ends.se), 300, wu + 140) + 220;
+  }
 
   // ---- streets
   const paths = [], extra = {};
@@ -1814,7 +1820,16 @@ function emitTown(world, town, cx, cy, key) {
   // within the walls the ground is all worked: setts from wall to wall in a busy, built-up town, beaten earth (with old
   // setts showing) in the rest; never meadow
   if (town.walled && town.poly) world.ground.addPaved(town.poly.map(off), town.paved && town.density >= 0.5 ? 0 : 3);
+  // a street that runs a few paces on through a wall where it has no gate stops at the wall instead
+  const rings = town.walled ? [town.poly, town.outer].filter(Boolean).map((r) => r.concat([r[0]])) : [], tgates = (town.gates || []).concat(town.outerGates || []);
+  const stopShort = (pts, e, b) => {
+    for (const R of rings) for (let j = 0; j < R.length - 1; j++) {
+      const x = segX(pts[b], pts[e], R[j], R[j + 1]); if (!x || dist(x, pts[e]) > 16 || tgates.some((gq) => dist(gq, x) < 30)) continue;
+      const l = dist(pts[b], x) || 1, k = Math.max(0, l - 8) / l; pts[e] = V(Math.round(pts[b].x + (x.x - pts[b].x) * k), Math.round(pts[b].y + (x.y - pts[b].y) * k)); return;
+    }
+  };
   for (const p of town.paths) {
+    if (rings.length && p.pts.length > 1) { p.pts = p.pts.slice(); stopShort(p.pts, p.pts.length - 1, p.pts.length - 2); stopShort(p.pts, 0, 1); }
     const pts = p.pts.map(off); if (!p.hidden) world.ground.addPath(pts, p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
     let prev = -1;
     pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
@@ -1843,7 +1858,9 @@ function emitTown(world, town, cx, cy, key) {
   if (town.plaza) for (const a of [0.25, 0.75, 1.25, 1.75]) world.glows.push({ x: cx + Math.cos(a * Math.PI) * town.plaza.rx * 0.85, y: cy + Math.sin(a * Math.PI) * town.plaza.ry * 0.85, s: 0.8 });
   const poly = town.poly.map(off);
   const riv = town.river && town.river.inTown ? { pts: town.river.pts.map(off), w: town.river.w } : null;
-  if (riv) for (const p of town.paths) if (!p.hidden && p.width >= SW) addBridges(world, [p.pts.map(off)], riv, p.width / 2 + 2, !!p.paved);
+  // (on the map the town's streets are bridged later, over the rivers actually drawn: a town laid out round a river
+  // channel that no river was bent into gets no bridges over dry ground)
+  if (riv && world.kind !== "overview") for (const p of town.paths) if (!p.hidden && p.width >= SW) addBridges(world, [p.pts.map(off)], riv, p.width / 2 + 2, !!p.paved);
   const wallGates = [];
   const emitWall = (poly, local, gates) => {
     const GAP = 26;
@@ -2626,8 +2643,9 @@ function addGatehouses(world, waters) {
     const { b, al } = best, sg = Math.sign(al) || 1, nearEnd = al - sg * 16;
     // reach from the gate across the water along the road, however slanting the crossing
     const bx = b.x, by = b.y, at = (a) => V(bx + b.dx * a, by + b.dy * a / 2), wet = (p) => waters.some((wt) => polyDist(p, wt.pts) < wt.w / 2 + 4);
-    let a = nearEnd, seen = false, dry = 0;
-    for (let k = 0; k < 120 && dry < 3; k++, a -= sg * 6) { if (wet(at(a))) { seen = true; dry = 0; } else if (seen) dry++; }
+    let a = nearEnd, seen = false, dry = 0, gap = 0;
+    for (let k = 0; k < 120 && dry < 3; k++, a -= sg * 6) { if (wet(at(a))) { seen = true; dry = 0; } else if (seen) dry++; else gap++; }
+    if (!seen || gap > 6) continue;   // the water does not come up to the gate: an ordinary bridge out on the road, no drawbridge
     const farEnd = seen ? a + sg * 6 : -sg * b.len / 2, mid = (farEnd + nearEnd) / 2;
     b.x = Math.round(b.x + b.dx * mid); b.y = Math.round(b.y + b.dy * mid / 2); b.sort = b.y - 400;
     b.len = Math.round(Math.abs(nearEnd - farEnd)); b.draw = true; b.gateEnd = sg; b.stone = false;
@@ -2813,6 +2831,8 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
         const bw = sg * Math.min(60, qd * 0.12);
         for (let k = 0; k <= n; k++) { const t = k / n, w = Math.sin(t * Math.PI) * bw; lane.push(V(Math.round(gate.x + (q.x - gate.x) * t - (q.y - gate.y) / qd * w), Math.round(gate.y + (q.y - gate.y) * t + (q.x - gate.x) / qd * w))); }
         for (let k = 0; k < lane.length - 1 && ok; k++) for (let f = 0; f < 1; f += 0.25) if (walled(V(lane[k].x + (lane[k + 1].x - lane[k].x) * f, lane[k].y + (lane[k + 1].y - lane[k].y) * f))) { ok = false; break; }
+        // nor across a river (the bridges are already built by now)
+        for (let k = 0; k < lane.length - 1 && ok; k++) if (waters.some((wt) => wt.pts.some((_, j) => j < wt.pts.length - 1 && segX(lane[k], lane[k + 1], wt.pts[j], wt.pts[j + 1])))) ok = false;
         if (ok) break;
       }
       if (!ok) continue;
@@ -2928,7 +2948,10 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
   // from the gate: into the town's streets, or out to the nearest road
   const gate = w.gate, outside = SP(V(GP(gate).x + gd.x * 30, GP(gate).y + gd.y * 30));
   const pool = walled ? ownRoads : roadPts.filter((r) => !Sx.some((s2) => pointInPoly(r, s2.poly)));
-  const near = pool.filter((r) => !inWard(w, r, 10)).map((r) => [dist(r, outside), r]).sort((x, y) => x[0] - y[0])[0];
+  const townWall = world.objects.filter((o) => o.type === "wall" && !o.ward);
+  const walls = (a, b) => townWall.some((o) => Math.max(a.x, b.x) > Math.min(o.pa.x, o.pb.x) && Math.min(a.x, b.x) < Math.max(o.pa.x, o.pb.x) && segX(a, b, o.pa, o.pb));
+  const wet = (a, b) => waters.some((wt) => wt.pts.some((_, j) => j < wt.pts.length - 1 && segX(a, b, wt.pts[j], wt.pts[j + 1])));
+  const near = pool.filter((r) => !inWard(w, r, 10)).map((r) => [dist(r, outside), r]).sort((x, y) => x[0] - y[0]).find(([, r]) => !wet(gate, outside) && !wet(outside, r) && !walls(gate, outside) && !walls(outside, r));   // never across a river or through a wall
   if (near && near[0] < (walled ? 300 : 900)) { const lane = [gate, outside, near[1]]; world.ground.addPath(lane, walled ? SW - 4 : SW - 6, false, 1); roadPts.push(...lane); }
   return true;
 }
@@ -3206,6 +3229,28 @@ function buildOverview(list) {
   const rtowns = list.map((v, i) => (place.get(v.key).river && towns[i].river ? i : -1)).filter((i) => i >= 0);
   const townObst = (skip) => at.map((c, j) => (j === skip ? null : { c, r: 1.25 * radii[j] + 200 })).filter(Boolean);
   const bentNear = [], finals = [];
+  // a river that only runs past a town swings clear of its walls (outer ring and all), so no wall is ever built
+  // across it for a strip of bank; the town a river was bent through keeps it, crossing its wall by water gates
+  const ringOf = towns.map((t, i) => { const q = (t.outer || t.poly).map((p) => V(p.x + at[i].x, p.y + at[i].y)); return t.walled ? q.concat([q[0]]) : null; });
+  const skirt = (pts, hw, skip) => {
+    pts = pts.slice();
+    for (let pass = 0; pass < 3; pass++) {
+      const moved = new Uint8Array(pts.length);
+      pts.forEach((p, k) => {
+        for (let i = 0; i < towns.length; i++) {
+          const Q = ringOf[i]; if (!Q || skip.has(i) || landGd(p, at[i]) > radii[i] + 600) continue;
+          const bad = (q) => pointInPoly(q, Q) || polyDist(q, Q) < hw(k) + 50;
+          if (!bad(pts[k])) continue;
+          const g = GP(V(pts[k].x - at[i].x, pts[k].y - at[i].y)), gl = Math.hypot(g.x, g.y) || 1;
+          for (let d = 10; d <= 500; d += 10) { const o = SP(V(g.x / gl * (gl + d), g.y / gl * (gl + d))), q = V(at[i].x + o.x, at[i].y + o.y); if (!bad(q)) { pts[k] = q; moved[k] = 1; break; } }
+        }
+      });
+      if (!moved.some((m) => m)) break;
+      // ease the bend in and out over the neighbouring points
+      for (let it = 0; it < 6; it++) for (let k = 1; k < pts.length - 1; k++) { let near = 0; for (let d = -8; d <= 8; d++) if (moved[k + d]) near = 1; if (near && !moved[k]) pts[k] = V((pts[k - 1].x + pts[k].x * 2 + pts[k + 1].x) / 4, (pts[k - 1].y + pts[k].y * 2 + pts[k + 1].y) / 4); }
+    }
+    return pts;
+  };
   for (const R of L.rivers) {
     let pts = R.pts.slice();
     const r2 = rngOf(hashInt(R.k + 31337)), wide = [];
@@ -3264,6 +3309,7 @@ function buildOverview(list) {
       pts = head.concat(seg.slice(1), tail);
       bentNear.push(i);
     }
+    pts = skirt(pts, (k) => 12 + 12 * k / pts.length, new Set(on));
     let cur = 0;
     const ws = pts.map((_, k) => { for (const [s, wv] of wide) if (k >= s) cur = Math.max(cur, wv); return Math.max(12 + 24 * k / pts.length, cur); });
     let [up, uw] = on.length ? unloop(pts, ws) : [pts, ws];
@@ -3290,7 +3336,7 @@ function buildOverview(list) {
       if (!f.ok) continue;
       tp = smoothCourse(tp.concat(f.pts.slice(1)), tp.concat(f.pts.slice(1)).map(() => 0))[0];
     }
-    tp = despike(tp);
+    tp = despike(skirt(tp, () => 10, new Set()));
     const p = tp.map(loc), [cp, cw] = clip(p, p.map((_, i) => 10 + 12 * i / p.length));
     if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
@@ -3451,7 +3497,7 @@ function buildOverview(list) {
   bridgeRP = roadPts;
   roads.forEach((r, i) => { for (const wt of waters) addBridges(world, [r], wt, roadW[i] / 2 + 2, roadW[i] >= 30); });
   S.forEach((st, i) => { for (const p of towns[i].paths) if (!p.hidden && p.width >= SW) for (const wt of waters) addBridges(world, [p.pts.map((q) => V(q.x + st.center.x, q.y + st.center.y))], wt, p.width / 2 + 2, !!p.paved); });
-  for (const st of S) for (const wt of waters) addBridges(world, Object.values(st.exits).map((e) => { const d = GP(V(e.x - st.center.x, e.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return [e, SP(V(GP(e).x + d.x / l * 160, GP(e).y + d.y / l * 160))]; }), wt, 13);
+  // (no stubs out of the gates: a stub ran straight out where the road itself turned aside, and bridged water no road crosses)
   addGatehouses(world, waters);
 
   // ---- the mountains themselves: one terrain per range, with valleys carved wherever a road or river runs through
