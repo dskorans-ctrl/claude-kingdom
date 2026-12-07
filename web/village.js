@@ -605,7 +605,8 @@ class Ground {
     const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data, mim = new ImageData(cw, ch), mpx = mim.data, cim = new ImageData(cw, ch), cpx = cim.data, bim = new ImageData(cw, ch), bpx = bim.data, dim = new ImageData(cw, ch), dpx = dim.data;
     const SHALLOW = [76, 112, 132], DEEP = [38, 70, 100], GLINT = [196, 212, 204], STREAK = [64, 94, 122];   // clear blue water, dark in the deeps
     const ICE = [[176, 194, 212], [198, 212, 226], [222, 230, 238]];
-    const sea = this.seaW || this.sea, SEA = winter ? [[104, 128, 142], [76, 100, 116], [52, 72, 88]] : [[78, 112, 112], [50, 84, 92], [30, 54, 68]];
+    const sea = this.seaW || this.sea, SEA = winter ? [[104, 128, 142], [76, 100, 116], [52, 72, 88]] : [[74, 122, 134], [46, 94, 114], [26, 62, 88]];
+    const CREST = winter ? [176, 190, 202] : [150, 186, 192];   // the lit side of a wavelet
     const SAND = winter ? [[196, 200, 204], [170, 176, 182]] : [[184, 168, 128], [150, 136, 104]], FOAM = winter ? [228, 234, 240] : [206, 212, 204];
     const MUD = winter ? [112, 120, 134] : [74, 62, 46], REED = winter ? [[150, 140, 112], [176, 164, 132]] : [[70, 88, 44], [104, 116, 58]];
     const flowers = !winter && seasonName !== "autumn";
@@ -949,13 +950,21 @@ class Ground {
             col = lerp(col, f > -12 ? SAND[1] : SAND[0], t * (0.75 + 0.25 * vn(X / 6, Y / 6)));
             if (riv > 0) col = lerp(col, SEA[0], riv * Math.min(1, (f + 60) / 60) * 0.45);
           } else {
-            const deep = Math.min(1, f / 520), wv2 = vn(X / 36, Y / 12) * 0.6 + vn(X / 8, Y / 4) * 0.4;
+            const deep = Math.min(1, f / 520);
             let sc = lerp(lerp(SEA[0], SEA[1], Math.min(1, f / 90)), SEA[2], deep);
-            sc = lerp(sc, SEA[0], (wv2 - 0.5) * 0.35);
+            // the swell: broad soft patches of light and shade, so open water is never one flat colour
+            const sw = vn(X / 150 + 2, Y / 70) * 0.6 + vn(X / 46, Y / 20 + 4) * 0.4;
+            sc = mulc(sc, 0.86 + 0.26 * sw);
+            // wavelets: short crests, stretched across the view and wandering, lit on their crest, dark in the trough
+            const wq = vn(X / 15 + vn(X / 70, Y / 34) * 2.2, Y / 4.2) * 0.65 + vn(X / 6.5 + 3, Y / 2.1 + 5) * 0.35;
+            if (wq > 0.66) sc = lerp(sc, CREST, Math.min(0.3, (wq - 0.66) * 1.7) * (1 - deep * 0.4));
+            else if (wq < 0.38) sc = mulc(sc, 0.88 + wq * 0.3);
+            if (!winter && wq > 0.62 && h(x * 3 + 5, y * 7 + 1) > 0.9975) sc = lerp(sc, [226, 234, 232], 0.6);   // the odd glint of sun
             const mouth = Math.max(riv, we[i] < 60 ? (1 - we[i] / 60) * Math.max(0, 1 - f / 260) * 0.6 : 0);   // the river's paler water spreads out into the bay
-            const band = (f + 7 * Math.sin(X / 18 + Y / 46)) % 46;   // surf lines along the shore
-            if (f < 150 && band < 4) sc = lerp(sc, FOAM, 0.55 * (1 - f / 150) * (1 - mouth));
-            if (f < 10) sc = lerp(sc, FOAM, 0.6 * (1 - f / 10) * (1 - mouth));
+            // surf: a few broken lines of foam rolling in, wavering and breaking up, fading out to sea
+            const band = (f + 9 * Math.sin(X / 23 + Y / 51) + 8 * vn(X / 40, Y / 20)) % 52, brk = vn(X / 28 + 7, Y / 12);
+            if (f < 130 && brk > 0.38 && band < 2.5 + 3 * brk) sc = lerp(sc, FOAM, Math.min(0.5, (brk - 0.38) * 1.8) * (1 - f / 130) * (1 - mouth));
+            if (f < 14) sc = lerp(sc, FOAM, 0.6 * (1 - f / 14) * (0.6 + 0.4 * vn(X / 9, Y / 5)) * (1 - mouth));
             col = riv > 0 ? lerp(col, sc, Math.min(1, f / 120 + (we0 > -5 ? 0.55 + f / 60 : 0))) : lerp(sc, lerp(SHALLOW, SEA[0], 0.5), mouth * 0.5);
           }
         }
@@ -964,7 +973,7 @@ class Ground {
       col = sat(col, winter ? 0.9 : 0.92);   // a little muted, like a hazy day
       px[i * 4] = col[0]; px[i * 4 + 1] = col[1]; px[i * 4 + 2] = col[2]; px[i * 4 + 3] = 255;
       if (!winter) {   // how much of this is open meadow, for the fine grass laid over it at screen resolution (see grassDetail)
-        const m = fK || rm[i] || (ze[i] && ze[i] < 1.2) ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
+        const m = fK || rm[i] || (ze[i] && ze[i] < 1.2) || f > -40 ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
         mpx[i * 4 + 3] = m * 255;
         const fk = fK ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
         if ((fk === 0 || fk === 3) && !fEdge) cpx[i * 4 + 3] = 255;
