@@ -1456,15 +1456,16 @@ const A3 = (() => {
   let deadline = Infinity;   // sprites are built a few at a time, so a new view never stalls a frame for long
   const get = (key, make) => { key = OUT + key; let v = cache.get(key); if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); } return v; };
   const metaCache = new Map();
-  function meta(id, stage) {
-    const key = id + (stage || 0);
+  function meta(id, stage, variant = 0) {
+    const key = id + (stage || 0) + "|" + variant;
     if (metaCache.has(key)) return metaCache.get(key);
     const r = (() => {
-      const m = modelOf(id, stage, 0);
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      const m = modelOf(id, stage, variant);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, eu = 0, ev = 0;
+      for (const f of m.f) for (const p of f.pts) if (p[2] < 1.5) { eu = Math.max(eu, Math.abs(p[0])); ev = Math.max(ev, Math.abs(p[1])); }   // the real footprint, wings and lean-tos included
       for (const f of m.f) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
       const an = m.anchor;
-      return { w: Math.round(x1 - x0), h: Math.round(y1 - y0), ax: Math.round(an[0] - x0), ay: Math.round(an[1] - y0), U: m.U, V: m.V };
+      return { w: Math.round(x1 - x0), h: Math.round(y1 - y0), ax: Math.round(an[0] - x0), ay: Math.round(an[1] - y0), U: Math.max(m.U || 0, Math.ceil(eu * 2)), V: Math.max(m.V || 0, Math.ceil(ev * 2)) };
     })();
     metaCache.set(key, r); return r;
   }
