@@ -816,7 +816,8 @@ class Ground {
       }
       // rivers (they widen into a mouth as they reach the sea)
       const f = sea ? seaF(sea, V(X, Y)) : -1e9;
-      const we0 = (we[i] < 16 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(12, wr[i] * 0.55) : 0);   // the river swells into pools and narrows into runs
+      const we0 = (we[i] < 16 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(12, wr[i] * 0.55) : 0)   // the river swells into pools and narrows into runs
+        - (we[i] < 22 ? (vn(ws[i] / 48 + (wx[i] > 0 ? 31 : 0), 4.3) - 0.5) * Math.min(10, wr[i] * 0.5) + (vn(ws[i] / 13 + (wx[i] > 0 ? 7 : 0), 8.1) - 0.5) * Math.min(3, wr[i] * 0.14) : 0);   // and each bank wanders on its own, so the two are never parallel
       if (we0 < 16) {
         const rr = wr[i];
         if (we0 >= 0) {   // the bank: wet mud at the water, then reeds
@@ -827,13 +828,16 @@ class Ground {
             if (we0 < 5 && r > 0.93) col = ramp(STN, 0.5 + r * 0.4);
             if (we0 > 1.5 && we0 < 13 && vn(X / 7, Y / 7) > 0.56 && vn(X / 1.1, Y / 6) > 0.5) col = lerp(REED[0], REED[1], vn(X / 2, Y / 9));
           } else {   // the shore: dark wet mud at the water, a strip of pale gravel and sand that comes and goes, then lush grass down to it
-            const sw = 4 + vn(X / 34, Y / 26) * 8, wet = Math.min(1, Math.max(0, we0 - 0.6) / 3.2);   // a broad margin of wet mud before the gravel
+            // the bank changes along the river: turf right down to the water, a strip of mud and gravel, or a broad shingle beach
+            const bt = we[i] < 22 ? vn(ws[i] / 110 + (wx[i] > 0 ? 9 : 0), 6.2) : 0.5;
+            const sw = bt < 0.42 ? 0.6 + vn(X / 9, Y / 7) * 1.6 : bt > 0.6 ? 7 + Math.min(12, (bt - 0.6) * 60) + vn(X / 34, Y / 26) * 4 : 3 + vn(X / 34, Y / 26) * 6, wet = Math.min(1, Math.max(0, we0 - 0.6) / 3.2);
             if (we0 < sw + 0.8) {
               let sc = lerp([84, 72, 50], lerp(SAND[0], [158, 148, 118], 0.5 + 0.3 * vn(X / 6, Y / 5)), wet);
               if (TXD) sc = lerp(dirtAt(X, Y, sc), sc, 0.4);
-              if (r > 0.9) sc = ramp(STN, 0.45 + r * 0.4);                                             // pebbles
+              if (r > (bt > 0.6 ? 0.82 : 0.9)) sc = ramp(STN, 0.45 + r * 0.4);                                             // pebbles, thick on the beaches
               col = lerp(col, sc, 0.95 * smooth(sw + 0.8, sw - 1.6, we0));                             // the gravel fades into the grass, never a stepped line
             } else col = lerp(col, mulc(lerp(G[0], G[1], 0.4), 0.9), 0.4 * Math.max(0, 1 - (we0 - sw) / 9));   // the grass grows rank by the water
+            if (bt < 0.42 && we0 < 2.2) col = lerp(col, [40, 44, 28], 0.55 * smooth(2.2, 0.4, we0));   // turf overhanging the water: a dark undercut lip
             if (we0 > sw - 1 && we0 < sw + 7 && vn(X / 13, Y / 9) > 0.6 && vn(X / 1.1, Y / 5) > 0.45) col = lerp(REED[0], REED[1], vn(X / 2, Y / 9));   // clumps of rushes
           }
         } else {
@@ -1992,14 +1996,17 @@ function addYards(world, rng, waters) {
     for (let k = 0; k < pts.length - 1; k++) {
       const a = pts[k], b = pts[k + 1], L0 = Math.hypot(b.x - a.x, b.y - a.y); if (L0 < 1) continue;
       const nx = -(b.y - a.y) / L0, ny = (b.x - a.x) / L0;
-      for (let s = 0; s < L0; s += 22) {
+      for (let s = 0; s < L0; s += 7) {
         const sd = hashInt(Math.round(a.x + s) * 7 + Math.round(a.y) * 13 + k);
-        if (sd % 100 > 52) continue;
-        const side = sd & 1 ? 1 : -1, off = wt.w / 2 + 2 + ((sd >> 4) % 5), p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off);
+        const qx = a.x + (b.x - a.x) * s / L0, qy = a.y + (b.y - a.y) * s / L0, cl = 0.5 + 0.25 * Math.sin(qx / 53 + qy / 91) + 0.25 * Math.sin(qx / 37 - qy / 61 + 2);   // rushes grow in beds, with long open stretches between
+        const rock = sd % 1000 < 22;
+        if (!rock && (cl < 0.56 || sd % 100 > 45 + (cl - 0.56) * 160)) continue;
+        const side = sd & 1 ? 1 : -1, off = rock ? wt.w / 2 - 1 + ((sd >> 4) % 4) : wt.w / 2 + 1 + ((sd >> 4) % 7), p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off);
         if (p.x < 20 || p.y < 20 || p.x > world.w - 20 || p.y > world.h - 20) continue;
         if (world.sea && seaF(world.sea, p) > -80) continue;
         if (world.objects.some((o) => o.type === "bridge" && Math.hypot(o.x - p.x, o.y - p.y) < o.len * 0.6 + 20)) continue;
         if (world.ground.paths.some(([pp, w]) => polyDist(p, pp) < w / 2 + 6)) continue;
+        if (rock) { if (!waters.some((w2) => w2 !== wt && polyDist(p, w2.pts) < w2.w / 2 + 6)) world.objects.push({ type: "prop", kind: "rocks", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" }); continue; }   // a boulder at the water's edge
         if (waters.some((w2) => polyDist(p, w2.pts) < w2.w / 2 + 1)) continue;   // not in this or another stream
         world.objects.push({ type: "prop", kind: "reeds", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: (sd >> 2) & 1 ? "v" : "" });
       }

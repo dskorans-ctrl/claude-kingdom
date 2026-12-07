@@ -235,6 +235,10 @@ const A3 = (() => {
         if (y > d.h * 0.45 && ((x - 1.2) % 1.9 < 0.5 || y % 2.3 < 0.5)) return [62, 58, 54];
         return y > d.h * 0.45 ? [26, 24, 24] : [34, 30, 28];
       }
+      if (d.k === "slit") {   // an arrow slit: a dark slot in a dressed stone surround
+        if (x < 0.55 || x > d.w - 0.55 || y < 0.6 || y > d.h - 0.6) return mul([164, 156, 140], 0.9 + 0.15 * hash(Math.floor(y * 2), 6));
+        return [28, 26, 26];
+      }
       const fw = 0.85, edge = x < fw || x > d.w - fw || y < fw || (!d.arch && y > d.h - fw);
       if (d.k === "door") {
         if (edge) return C.dtimber;
@@ -1063,10 +1067,10 @@ const A3 = (() => {
     // built from the segment's start, so every equal segment of a wall shares one sprite
     const m = new Model(Math.round((pb.x - pa.x) * 3 + (pb.y - pa.y))), A = [0, 0], B = UV({ x: pb.x - pa.x, y: pb.y - pa.y }), du = B[0] - A[0], dv = B[1] - A[1], L = Math.hypot(du, dv) || 1;
     const ex = [du / L, dv / L], nx = [-dv / L, du / L], T = kind === "wood" ? 2.2 : 3.4, Hh = kind === "wood" ? 20 : 24;
-    const quad = (s0, s1, o0, o1, z0, z1, mat, top) => {
+    const quad = (s0, s1, o0, o1, z0, z1, mat, top, dec) => {
       const P = (s, o, z) => [A[0] + ex[0] * s + nx[0] * o, A[1] + ex[1] * s + nx[1] * o, z], c = P((s0 + s1) / 2, (o0 + o1) / 2, (z0 + z1) / 2);
-      m.face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o0, z1), P(s0, o0, z1)], mat, c, { zb: z0, eave: false });
-      m.face([P(s0, o1, z0), P(s1, o1, z0), P(s1, o1, z1), P(s0, o1, z1)], mat, c, { zb: z0, eave: false });
+      m.face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o0, z1), P(s0, o0, z1)], mat, c, { zb: z0, eave: false, dec });
+      m.face([P(s0, o1, z0), P(s1, o1, z0), P(s1, o1, z1), P(s0, o1, z1)], mat, c, { zb: z0, eave: false, dec });
       m.face([P(s0, o0, z0), P(s0, o1, z0), P(s0, o1, z1), P(s0, o0, z1)], mat, c, { zb: z0, eave: false });
       m.face([P(s1, o0, z0), P(s1, o1, z0), P(s1, o1, z1), P(s1, o0, z1)], mat, c, { zb: z0, eave: false });
       if (top) m.face([P(s0, o0, z1), P(s1, o0, z1), P(s1, o1, z1), P(s0, o1, z1)], top, c);
@@ -1082,9 +1086,16 @@ const A3 = (() => {
         m.face([P(s1, -T / 2, h), P(s1, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
       }
     } else {   // stone curtain wall with a walkway and merlons
-      quad(0, L, -T, T, 0, Hh, { k: "stone" }, { k: "stone", c: C.dstone });
-      for (let s = 1; s < L - 2; s += 6) quad(s, Math.min(L, s + 3.2), -T, -T + 1.6, Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
-      for (let s = 1; s < L - 2; s += 6) quad(s, Math.min(L, s + 3.2), T - 1.6, T, Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
+      // weathered ashlar in a warm grey, a sloping plinth at the foot, a dripstone under the battlements, arrow slits and the odd buttress
+      const sc = mix([150, 142, 126], [158, 146, 122], hash(Math.round(L), 3)), st = { k: "stone", c: sc }, dk = { k: "stone", c: mul(sc, 0.78) };
+      const slits = L > 8 ? [{ k: "slit", s: L / 2 - 0.9, t: Hh - 12, w: 1.8, h: 6.5 }] : [];
+      quad(0, L, -T, T, 0, Hh, st, { k: "stone", c: C.dstone }, slits);
+      quad(0, L, -T - 2, T + 2, 0, 3.2, dk, { k: "stone", c: mul(sc, 0.72) });            // the plinth, stepped out
+      quad(0, L, -T - 1, T + 1, 3.2, 5, dk, { k: "stone", c: mul(sc, 0.8) });
+      quad(0, L, -T - 0.9, T + 0.9, Hh - 1.6, Hh, dk, { k: "stone", c: C.dstone });          // the dripstone course
+      for (const sd of [-1, 1]) quad(0, 3, sd > 0 ? T : -T - 2.2, sd > 0 ? T + 2.2 : -T, 0, Hh - 4, st, { k: "stone", c: mul(sc, 0.9) });   // a pilaster buttress at every joint, both faces
+      for (let s = 1; s < L - 2; s += 6) quad(s, Math.min(L, s + 3.2), -T, -T + 1.6, Hh, Hh + 4.5, st, { k: "stone", c: mul(sc, 1.04) });
+      for (let s = 1; s < L - 2; s += 6) quad(s, Math.min(L, s + 3.2), T - 1.6, T, Hh, Hh + 4.5, st, { k: "stone", c: mul(sc, 1.04) });
     }
     return m;
   }
@@ -1096,10 +1107,12 @@ const A3 = (() => {
       m.box(-r - 1, r + 1, -r - 1, r + 1, top - 10, top, { k: "planks" }, { top: null, dec: { v: [win(r - 2, top - 7, 4, 4)], u: [win(r - 2, top - 7, 4, 4)] } });
       m.pyramid(-r - 1, r + 1, -r - 1, r + 1, top, 12, { k: "thatch" }, 2.5);
     } else {   // a round stone tower with a conical roof
-      const r = 8.5, top = tall ? 46 : 36;
-      m.prism(0, 0, r, r * 0.94, 0, top, 10, { k: "stone" }, { decSide: 2, dec: [awin(2, top - 14, 3, 5)] });
-      m.prism(0, 0, r + 1.3, r + 1.3, top - 3, top + 3, 10, { k: "stone", c: C.dstone });
-      m.cone(0, 0, r + 2.2, top + 3, tall ? 24 : 18, 10, { k: "slate", c: [120, 72, 58] });
+      const r = 8.5, top = tall ? 46 : 36, sc = [150, 142, 126];
+      m.prism(0, 0, r + 1.8, r + 0.2, 0, 6, 12, { k: "stone", c: mul(sc, 0.82) });             // a battered base
+      m.prism(0, 0, r, r * 0.94, 6, top, 12, { k: "stone", c: sc }, { decSide: 2, dec: [{ k: "slit", s: 2.5, t: top - 16, w: 1.6, h: 5.5 }, { k: "slit", s: 2.5, t: 13, w: 1.6, h: 5 }] });
+      m.prism(0, 0, r * 0.97, r * 0.97, top - 6, top - 4.8, 12, { k: "stone", c: mul(sc, 0.75) });
+      m.prism(0, 0, r + 1.4, r + 1.4, top - 3, top + 3, 12, { k: "stone", c: C.dstone });   // the corbelled fighting gallery
+      m.cone(0, 0, r + 2.4, top + 3, tall ? 24 : 18, 12, tall ? { k: "slate", c: [92, 92, 98] } : { k: "slate", c: [120, 72, 58] });
     }
     m.anchor = [0, 0];
     return m;
