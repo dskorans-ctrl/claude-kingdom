@@ -1405,7 +1405,7 @@ function layoutTown(plan, seed, opts) {
     paths.push({ pts: [V(0, 0)].concat(hs.filter((p) => p.y > 0 && !inPlaza(p, 0.4))), width: SW + 4, paved });
   } else paths.push({ pts: hs, width: SW + 4, paved });
 
-  return { lots, terraces, paths, plaza, poly, outer, outerGates, fill, outside, walled, wallKind: opts.stone ? "stone" : "wood", gates, exits, river, rows, seed, paved, density: opts.density || 0 };
+  return { lots, terraces, paths, plaza, poly, outer, outerGates, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", gates, exits, river, rows, seed, paved, density: opts.density || 0 };
 }
 
 // Where a river only cuts across the edge of a town's wall (no houses stand beyond it), the wall is pulled back to the
@@ -2505,7 +2505,10 @@ function townOpts(v, plan) {
   const city = plan.some((b) => b.kind === "town_hall") || plan.length >= 26;
   // how built-up the centre is: nothing below 100M tokens, packed terraces and blocks by about 1.5B
   const density = v.outskirts ? 0 : Math.max(0, Math.min(1, (Math.log10(Math.max(1, +v.tokens || 0)) - 8) / 1.2));
-  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10, stone: city || plan.length >= 22, paved: city || plan.length >= 22, city, density };
+  const stone = city || plan.length >= 22;
+  // the town walls itself in timber until its keep is built in stone: never a stone town round a palisaded keep
+  const wallStone = stone && (+v.tokens || 0) >= KEEP_AT[0];
+  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10, stone, wallStone, paved: stone, city, density };
 }
 
 // how high a bridge deck lifts a walker standing at (x, y)
