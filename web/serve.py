@@ -11,6 +11,7 @@ Serves web/index.html, the art kit in assets/, and the live activity feed at
 / shows the pictures that web/render.mjs keeps of the village (nothing to build on the device); /live is the full page.
 """
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -23,6 +24,7 @@ sys.path.insert(0, os.path.join(ROOT, "collector"))
 import collect  # noqa: E402
 
 COLLECT_EVERY = 15
+LIVE_PORT = 8771
 KINGDOMS = os.path.join(ROOT, "data", "kingdoms.json")
 COUNTERS = ("tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens")
 _klock = threading.Lock()
@@ -81,17 +83,51 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?", 1)[0] == "/kingdoms.json":
             return self._json(load_kingdoms())
+        if self.path.startswith("/stream/"):
+            return self._stream("GET")
         return super().do_GET()
 
+    def _stream(self, method):
+        """Live views come from the picture service (web/render.mjs) on 127.0.0.1:8771: passed straight through,
+        the picture stream piece by piece as it comes."""
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(min(n, 100000)) if n else None
+        try:
+            up = http.client.HTTPConnection("127.0.0.1", LIVE_PORT, timeout=330)
+            up.request(method, self.path.split("?", 1)[0], body=body, headers={"Content-Type": "application/json"} if body else {})
+            r = up.getresponse()
+        except OSError:
+            return self._json({"error": "no live service"}, 503)
+        self.send_response(r.status)
+        for k in ("Content-Type", "Content-Length"):
+            if r.getheader(k):
+                self.send_header(k, r.getheader(k))
+        self.send_header("Cache-Control", "no-store")
+        self._nocache = True
+        self.end_headers()
+        try:
+            while True:
+                chunk = r.read1(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except OSError:
+            pass  # the device went away
+        finally:
+            up.close()
+
     def do_POST(self):
+        if self.path.startswith("/stream/"):
+            return self._stream("POST")
         if self.path.split("?", 1)[0] == "/kingdoms/new":
             ks, nid = new_kingdom()
             return self._json({**ks, "new": nid})
         self.send_error(404)
 
-    def _json(self, obj):
+    def _json(self, obj, code=200):
         body = json.dumps(obj).encode()
-        self.send_response(200)
+        self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -99,7 +135,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         p = self.path.split("?", 1)[0]
-        if p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/view.html", "/live", "/index.html", "/village.js", "/art3d.js", "/view/index.json"):
+        if getattr(self, "_nocache", False):
+            pass  # set already
+        elif p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/view.html", "/live", "/index.html", "/village.js", "/art3d.js", "/view/index.json"):
             self.send_header("Cache-Control", "no-store")
         else:
             self.send_header("Cache-Control", "max-age=3600")

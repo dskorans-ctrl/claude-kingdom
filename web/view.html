@@ -29,6 +29,10 @@
   .tag b { display: block; font-weight: normal; font-size: 16px; color: var(--gold); }
   .tag span { font-size: 12px; }
   .live { color: var(--live); }
+  #live { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; z-index: 5; background: #1f2a1a; }
+  #livepad { position: fixed; inset: 0; z-index: 6; display: none; touch-action: none; cursor: grab; }
+  body.live #live, body.live #livepad { display: block; }
+  body.live .panel, body.live #labels { display: none; }
   #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 22px; color: var(--gold); font-style: italic; pointer-events: none; }
   @media (max-width: 640px) { #title h1 { font-size: 20px; } .tag b { font-size: 13px; } .tag span { display: none; } }
 </style>
@@ -40,6 +44,7 @@
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
 <button id="back" class="panel btn">&#9664;&nbsp; Kingdom map</button>
 <a id="live3d" class="panel btn" href="/live">Explore in 3D</a>
+<img id="live" alt=""><div id="livepad"></div>
 <script>
 // Shows the pictures the render service keeps of the kingdom (web/render.mjs): nothing is built on this device. They
 // are all parts of one map, each laid where it lies on the land (land units): the whole map, small; the countryside in
@@ -178,7 +183,7 @@ async function poll() {
 }
 $("back").onclick = overview;
 addEventListener("resize", () => place());
-addEventListener("keydown", (e) => { if (e.key === "Escape" && focus) overview(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && focus && !(live && live.on)) overview(); });
 
 // drag, wheel and pinch
 const pts = new Map(); let pinch = null, moved = 0;
@@ -204,6 +209,70 @@ stage.addEventListener("click", (e) => {
   if (best) enter(best.key);
 });
 poll(); setInterval(poll, 5000);
+
+// ---- the live view: the Mac that serves the site runs the full page for this screen and sends it as moving
+// pictures; this page only shows them and sends back drags, clicks and zooms. The still pictures above show at once
+// and stay as the fallback: while the live view loads, if the Mac is busy with other viewers, or if it drops.
+let live = null, liveTry = 0;
+const liveImg = $("live"), pad = $("livepad");
+async function startLive() {
+  if (live || !idx || Date.now() - liveTry < 60e3 || document.hidden) return;
+  liveTry = Date.now();
+  const at = { x: v.x + W() / 2 / v.k, y: v.y + H() / 2 / v.k, k: v.k, key: focus };
+  let id;
+  try {
+    const r = await fetch("/stream/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ w: W(), h: H(), dpr: devicePixelRatio || 1, at }) });
+    if (!r.ok) return; id = (await r.json()).id; if (!id) return;
+  } catch { return; }
+  live = { id, q: [], on: false };
+  for (let i = 0; i < 300 && live && live.id === id; i++) {   // the page takes a few seconds to build on the Mac
+    try { const st = await (await fetch(`/stream/${id}/state`, { cache: "no-store" })).json(); if (st.ready && st.frames > 0) break; if (st.error) { stopLive(); return; } } catch { stopLive(); return; }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!live || live.id !== id) return;
+  // where you have got to on the pictures meanwhile, so the live view opens just there
+  live.q.push({ t: "size", w: W(), h: H(), dpr: devicePixelRatio || 1 });
+  liveImg.onload = () => { if (live && !live.on) { live.on = true; document.body.classList.add("live"); } };
+  liveImg.onerror = () => stopLive();
+  liveImg.src = `/stream/${id}/mjpeg`;
+}
+function stopLive() {
+  if (!live) return;
+  const id = live.id; live = null;
+  document.body.classList.remove("live"); liveImg.removeAttribute("src");
+  navigator.sendBeacon && navigator.sendBeacon(`/stream/${id}/close`, "");
+}
+// input: gathered and sent a few dozen times a second
+function send(e) { if (live && live.on) live.q.push(e); }
+setInterval(() => {
+  if (!live || !live.q.length) return;
+  const ev = live.q.splice(0); fetch(`/stream/${live.id}/in`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ev }) }).catch(() => {});
+}, 33);
+const lp = new Map(); let lpinch = null;
+pad.addEventListener("pointerdown", (e) => { pad.setPointerCapture(e.pointerId); lp.set(e.pointerId, [e.clientX, e.clientY]); if (lp.size === 1) send({ t: "down", x: e.clientX, y: e.clientY }); else { send({ t: "up", x: e.clientX, y: e.clientY }); lpinch = null; } });
+pad.addEventListener("pointermove", (e) => {
+  if (!lp.has(e.pointerId)) { if (e.pointerType === "mouse") send({ t: "move", x: e.clientX, y: e.clientY, b: 0 }); return; }
+  lp.set(e.pointerId, [e.clientX, e.clientY]);
+  if (lp.size === 2) {   // a pinch: a zoom step in or out each time the fingers spread or close by a quarter
+    const [a, b] = [...lp.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (!lpinch) lpinch = d; else if (d / lpinch > 1.25 || d / lpinch < 0.8) { send({ t: "wheel", x: mx, y: my, dy: d > lpinch ? -1 : 1 }); lpinch = d; }
+  } else send({ t: "move", x: e.clientX, y: e.clientY, b: 1 });
+});
+const lup = (e) => { if (!lp.has(e.pointerId)) return; lp.delete(e.pointerId); if (!lp.size) send({ t: "up", x: e.clientX, y: e.clientY }); lpinch = null; };
+pad.addEventListener("pointerup", lup); pad.addEventListener("pointercancel", lup);
+let lwheel = 0;
+pad.addEventListener("wheel", (e) => { e.preventDefault(); const now = performance.now(); if (now - lwheel < 150 || Math.abs(e.deltaY) < 2) return; lwheel = now; send({ t: "wheel", x: e.clientX, y: e.clientY, dy: e.deltaY }); }, { passive: false });
+addEventListener("keydown", (e) => { if (live && live.on && ["Escape", "F5", "F6"].includes(e.key)) { e.preventDefault(); send({ t: "key", key: e.key }); } });
+addEventListener("resize", () => send({ t: "size", w: W(), h: H(), dpr: devicePixelRatio || 1 }));
+addEventListener("pagehide", stopLive);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopLive(); });
+// a live view that has ended on the Mac (restarted, or closed) gives way to the pictures, and a new one is asked for
+setInterval(async () => {
+  if (!live || !live.on) return;
+  const id = live.id;
+  try { const st = await (await fetch(`/stream/${id}/state`, { cache: "no-store" })).json(); if (st.error && live && live.id === id) { stopLive(); liveTry = 0; } } catch { /* the server restarting */ }
+}, 5000);
+setInterval(startLive, 5000); setTimeout(startLive, 800);
 </script>
 </body>
 </html>

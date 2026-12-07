@@ -13,6 +13,7 @@
 //   index.json         which pictures are current, and where each lies on the land (x, y, w, h in land units).
 // Only pictures and the village names and numbers the site already shows; nothing else.
 import { spawn } from "node:child_process";
+import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -37,16 +38,21 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // ---- a minimal DevTools client (Node's own WebSocket)
 class CDP {
-  constructor(url) { this.id = 0; this.wait = new Map(); this.ws = new WebSocket(url); }
+  constructor(url) { this.id = 0; this.wait = new Map(); this.on = new Map(); this.ws = new WebSocket(url); }
   open() {
     return new Promise((res, rej) => {
       this.ws.onopen = res; this.ws.onerror = rej;
-      this.ws.onmessage = (e) => { const m = JSON.parse(e.data); const w = m.id && this.wait.get(m.id); if (w) { this.wait.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); } };
+      this.ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.method) { const f = this.on.get(m.method); if (f) f(m.params); return; }
+        const w = m.id && this.wait.get(m.id); if (w) { this.wait.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); }
+      };
       this.ws.onclose = () => { for (const w of this.wait.values()) w.rej(new Error("closed")); this.wait.clear(); this.closed = true; };
     });
   }
   send(method, params = {}, ms = 120e3) {
     const id = ++this.id;
+    if (this.closed) return Promise.reject(new Error("closed"));
     this.ws.send(JSON.stringify({ id, method, params }));
     return new Promise((res, rej) => { this.wait.set(id, { res, rej }); setTimeout(() => { if (this.wait.delete(id)) rej(new Error(method + " timed out")); }, ms); });
   }
@@ -60,7 +66,9 @@ class CDP {
 async function startChrome() {
   fs.mkdirSync(PROFILE, { recursive: true });
   const ch = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`, "--hide-scrollbars",
-    "--window-size=480,300", "--no-first-run", "--no-default-browser-check", "--mute-audio", "about:blank"], { stdio: "ignore" });
+    "--window-size=480,300", "--no-first-run",
+    // several tabs draw at once (the pictures and the live views): none of them is ever treated as in the background
+    "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--no-default-browser-check", "--mute-audio", "about:blank"], { stdio: "ignore" });
   for (let i = 0; i < 60; i++) {
     await sleep(500);
     try {
@@ -85,7 +93,7 @@ async function shoot(c, r, z, sharpen) {
   const W = Math.max(16, Math.floor(r.w * z)), H = Math.max(16, Math.floor(r.h * z));
   await size(c, W, H);
   if (sharpen) await c.eval(`kvSharpen(${JSON.stringify(r)})`, 600e3);
-  const at = await c.eval(`(() => { cam.x = ${r.x + r.w / 2}; cam.y = ${r.y + r.h / 2}; cam.zoom = cam.target = ${z}; clampCam(); window.kvFull = true;
+  const at = await c.eval(`(() => { cam.x = ${r.x + r.w / 2}; cam.y = ${r.y + r.h / 2}; cam.zoom = cam.target = ${z}; clampCam(); window.kvFull = true; window.kvPlain = true;
       return { x: cam.x - ${W / 2 / z} + world.origin.x, y: cam.y - ${H / 2 / z} + world.origin.y }; })()`);
   await frames(c); await frames(c);
   await c.eval("window.kvFull = false");
@@ -93,6 +101,94 @@ async function shoot(c, r, z, sharpen) {
   const shot = await c.send("Page.captureScreenshot", { format: "jpeg", quality: 84 }, 120e3);
   await size(c, 480, 300);   // small between pictures: little to paint while it waits
   return { jpg: Buffer.from(shot.data, "base64"), pw: W, ph: H, x: at.x, y: at.y, w: W / z, h: H / z };
+}
+
+// ---- live views: a device that wants to watch the village moving gets a tab of its own in this Chrome, running the
+// full page at the device's screen size; its frames are sent to the device as a stream of JPEGs (through the web
+// server, /stream/...), and the device's drags, clicks and zooms are played into the tab. A tab is opened only while
+// someone watches (it takes the page's usual load time) and closed soon after they leave; LIVE_MAX at once.
+const LIVE_MAX = 2, LIVE_PORT = 8771, LIVE_IDLE = 20e3, LIVE_PX = 1.2e6, LIVE_GAP = 40;   // LIVE_GAP: at most 25 frames a second
+const streams = new Map();   // id -> { c, targetId, w, h, frame, clients, last, ready }
+let liveKid = 1;
+async function openStream(w, h, dpr, at) {
+  const sc = Math.max(1, Math.min(2, dpr, Math.sqrt(LIVE_PX / (w * h))));   // sharp, but never more than LIVE_PX pixels
+  const id = crypto.randomBytes(9).toString("hex");
+  const S = { id, w, h, sc, frame: null, seq: 0, clients: new Set(), last: Date.now(), ready: false, c: null, targetId: null };
+  streams.set(id, S);
+  const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
+  S.targetId = t.id; S.c = new CDP(t.webSocketDebuggerUrl); await S.c.open();
+  const c = S.c;
+  await c.send("Page.enable");
+  await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: sc, mobile: false });
+  await c.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+  await c.send("Page.setWebLifecycleState", { state: "active" }).catch(() => {});
+  const hash = at && at.key ? "#v=" + encodeURIComponent(at.key) : "";
+  await c.send("Page.navigate", { url: `${SITE}/live?k=${liveKid}${hash}` });
+  c.on.set("Page.screencastFrame", (p) => {
+    c.send("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {});
+    S.frame = Buffer.from(p.data, "base64"); S.seq++;
+    const now = Date.now(); if (now - (S.sent || 0) < LIVE_GAP) return; S.sent = now;
+    for (const res of S.clients) sendFrame(res, S.frame);
+  });
+  (async () => {
+    if (!(await until(() => c.eval(`(() => typeof world !== "undefined" && !!world && !building)()`).catch(() => false), 300e3))) return closeStream(S);
+    if (at && at.x != null) await c.eval(`(() => { cam.x = ${+at.x} - world.origin.x; cam.y = ${+at.y} - world.origin.y; cam.zoom = cam.target = ${+at.k}; clampCam(); return 1; })()`).catch(() => {});
+    await c.send("Page.startScreencast", { format: "jpeg", quality: 58, everyNthFrame: 1 });
+    S.ready = true; log(`live view opened (${streams.size} watching)`);
+  })().catch(() => closeStream(S));
+  return S;
+}
+function closeStream(S) {
+  if (!streams.has(S.id)) return;
+  streams.delete(S.id);
+  for (const res of S.clients) res.end();
+  if (S.targetId) fetch(`http://127.0.0.1:${PORT}/json/close/${S.targetId}`).catch(() => {});
+  log(`live view closed (${streams.size} watching)`);
+}
+function sendFrame(res, buf) {
+  if (res.writableLength > 2 * buf.length) return;   // a slow connection skips frames rather than falling behind
+  res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`); res.write(buf); res.write("\r\n");
+}
+// the device's input, played into its tab: pointer down/move/up, wheel, keys and a new screen size
+async function input(S, evs) {
+  const c = S.c; if (!c || !S.ready) return;
+  for (const e of evs) {
+    const x = Math.max(0, Math.min(S.w - 1, +e.x || 0)), y = Math.max(0, Math.min(S.h - 1, +e.y || 0));
+    if (e.t === "down" || e.t === "up") await c.send("Input.dispatchMouseEvent", { type: e.t === "down" ? "mousePressed" : "mouseReleased", x, y, button: "left", buttons: e.t === "down" ? 1 : 0, clickCount: 1 });
+    else if (e.t === "move") await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: e.b ? "left" : "none", buttons: e.b ? 1 : 0 });
+    else if (e.t === "wheel") await c.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: Math.sign(+e.dy || 0) * 100 });
+    else if (e.t === "key" && ["Escape", "F5", "F6"].includes(e.key)) for (const type of ["rawKeyDown", "keyUp"]) await c.send("Input.dispatchKeyEvent", { type, key: e.key, code: e.key, windowsVirtualKeyCode: { Escape: 27, F5: 116, F6: 117 }[e.key] });
+    else if (e.t === "size") {
+      const w = Math.max(200, Math.min(3000, +e.w | 0)), h = Math.max(200, Math.min(3000, +e.h | 0));
+      S.w = w; S.h = h; S.sc = Math.max(1, Math.min(2, +e.dpr || 1, Math.sqrt(LIVE_PX / (w * h))));
+      await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: S.sc, mobile: false });
+    }
+  }
+}
+function liveServer() {
+  const body = (req) => new Promise((res) => { let b = ""; req.on("data", (d) => { b += d; if (b.length > 1e5) req.destroy(); }); req.on("end", () => { try { res(JSON.parse(b || "{}")); } catch { res({}); } }); });
+  const json = (res, code, o) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(o)); };
+  http.createServer(async (req, res) => {
+    const m = req.url.match(/^\/stream\/(new|([0-9a-f]{18})\/(mjpeg|in|state|close))$/);
+    if (!m) return json(res, 404, {});
+    if (m[1] === "new") {
+      if (req.method !== "POST") return json(res, 405, {});
+      const b = await body(req);
+      if (streams.size >= LIVE_MAX) return json(res, 503, { error: "busy" });
+      const w = Math.max(200, Math.min(3000, +b.w | 0)), h = Math.max(200, Math.min(3000, +b.h | 0));
+      try { const S = await openStream(w, h, +b.dpr || 1, b.at); return json(res, 200, { id: S.id }); } catch (e) { return json(res, 500, { error: "could not open" }); }
+    }
+    const S = streams.get(m[2]); if (!S) return json(res, 404, { error: "gone" });
+    S.last = Date.now();
+    if (m[3] === "state") return json(res, 200, { ready: S.ready, frames: S.seq });
+    if (m[3] === "close") { closeStream(S); return json(res, 200, {}); }
+    if (m[3] === "in") { const b = await body(req); await input(S, Array.isArray(b.ev) ? b.ev.slice(0, 200) : []).catch(() => {}); return json(res, 200, {}); }
+    res.writeHead(200, { "Content-Type": "multipart/x-mixed-replace; boundary=frame", "Cache-Control": "no-store", Connection: "close" });
+    S.clients.add(res); if (S.frame) sendFrame(res, S.frame);
+    req.on("close", () => { S.clients.delete(res); S.last = Date.now(); });
+  }).listen(LIVE_PORT, "127.0.0.1");
+  // a view nobody has watched or touched for a while is closed
+  setInterval(() => { for (const S of [...streams.values()]) if (!S.clients.size && Date.now() - S.last > LIVE_IDLE) closeStream(S); }, 5e3);
 }
 
 // ---- the index other devices read
@@ -120,9 +216,11 @@ async function run() {
   process.on("exit", stop); for (const sg of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sg, () => process.exit(0));
   ch.on("exit", () => { log("Chrome exited"); process.exit(1); });   // launchd starts the service again
   await c.send("Page.enable");
+  await c.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
   await size(c, 480, 300);
   const newest = async () => { try { return Math.max(...(await (await fetch(`${SITE}/kingdoms.json`)).json()).kingdoms.map((k) => k.id)); } catch { return 1; } };
   const kid = await newest();   // the newest kingdom, as the site shows after "found a new kingdom"
+  liveKid = kid; liveServer();
   await c.send("Page.navigate", { url: `${SITE}/live?ui=0&still=1&k=${kid}` });
   if (!(await until(() => ready(c).catch(() => false), 300e3))) throw new Error("the map never finished loading");
   log("map loaded");

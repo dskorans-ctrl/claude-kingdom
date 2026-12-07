@@ -72,6 +72,12 @@ front address then shows those pictures at once as one map: zooming in brings th
 zoom straight into a town (drag, scroll or pinch to zoom, click a village to fly in), and the full page moves to **`/live`**.
 Without the service the front address goes straight to `/live`. Needs Google Chrome and Node 22 or newer.
 
+The service also gives live views: a device showing the front address asks for one, and the service opens the full
+page for that screen in a hidden tab and streams it back as moving pictures, while the device's drags, clicks and zooms
+are played into it. People walk and water flows on any device without it building anything. It takes about a minute
+to start (the pictures show meanwhile, and again if it drops); at most 2 run at once, each about 1.5 GB of memory, two
+cores and 13 Mbit/s on the serving machine.
+
 ```bash
 node web/render.mjs
 ```

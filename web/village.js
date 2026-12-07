@@ -3917,7 +3917,7 @@ cv.addEventListener("wheel", (e) => { e.preventDefault(); if (Math.abs(e.deltaY)
 let wheelLock = 0;
 function stepZoom(dir, sx, sy) {
   const now = performance.now(); if (now - wheelLock < 140) return; wheelLock = now;
-  let i = STEPS.indexOf(cam.target); if (i < 0) i = 3;
+  let i = STEPS.indexOf(cam.target); if (i < 0) { i = 0; STEPS.forEach((z, j) => { if (Math.abs(Math.log(z / cam.target)) < Math.abs(Math.log(STEPS[i] / cam.target))) i = j; }); }   // from a zoom set elsewhere: the nearest step
   i = Math.min(STEPS.length - 1, Math.max(0, i + dir)); if (STEPS[i] === cam.target) return;
   const wpt = screenToWorld(sx, sy);
   cam.target = STEPS[i]; cam.ax = sx; cam.ay = sy; cam.awx = wpt.x; cam.awy = wpt.y;
@@ -4216,7 +4216,7 @@ function draw(dt, dpr, vs) {
   { const f = day > 0.5 ? "sepia(0.1) saturate(1.04) contrast(1.15) brightness(1.04)" : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
   if (day > 0.5) {   // a warm key
     ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = "rgba(255,230,170,0.12)"; ctx.fillRect(0, 0, cv.width, cv.height);
-    { // the light comes from the north-west: a touch warmer and brighter up there, cooler towards the far corner
+    if (!window.kvPlain) { // the light comes from the north-west: a touch warmer and brighter up there, cooler towards the far corner
       const W = cv.width, Hh = cv.height, lg = ctx.createLinearGradient(0, 0, W, Hh);
       lg.addColorStop(0, "rgba(255,236,196,0.16)"); lg.addColorStop(0.55, "rgba(128,128,128,0)"); lg.addColorStop(1, "rgba(70,90,120,0.16)");
       ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = lg; ctx.fillRect(0, 0, W, Hh);
@@ -4244,8 +4244,10 @@ function draw(dt, dpr, vs) {
   ctx.globalCompositeOperation = "source-over";
   const vg = ctx.createRadialGradient(cv.width / 2, cv.height / 2, Math.min(cv.width, cv.height) * 0.35, cv.width / 2, cv.height / 2, Math.max(cv.width, cv.height) * 0.75);
   vg.addColorStop(0, "rgba(20,16,10,0)"); vg.addColorStop(1, `rgba(20,16,10,${0.28 + 0.15 * k})`);
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height);
-  if (ss === "winter") {
+  // the picture service (kvPlain) takes the map in pieces laid side by side: nothing tied to the screen, which would
+  // band where they meet (the corners darkened, the falling snow)
+  if (!window.kvPlain) { ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height); }
+  if (ss === "winter" && !window.kvPlain) {
     ctx.fillStyle = "rgba(255,255,255,0.85)";
     for (const f of flakes) { f.y += f.v * dt; f.x += f.v * 0.15 * dt; if (f.y > 1) { f.y -= 1; f.x = Math.random(); } ctx.fillRect(Math.round((f.x % 1) * cv.width), Math.round(f.y * cv.height), f.s * dpr, f.s * dpr); }
   }
