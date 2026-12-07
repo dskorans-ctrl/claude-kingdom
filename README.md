@@ -39,6 +39,7 @@ seconds, so villages update live while you work in Claude Code.
 - `--lan` opens it to other devices on your network, for example your phone on the same Wi-Fi (`http://<your-mac>.local:8770/`).
   Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this machine.
 - `#v=<project key>` in the URL opens a village directly. The key is the folder name under `~/.claude/projects/`.
+  The `?season`, `?zoom` and other options below are for the full page at `/live`.
 - `?season=summer&hour=21.5` forces a season or time. F5 cycles the season and F6 the time of day.
 - `?zoom=1.3&cx=1354&cy=1000&ui=0` fixes the camera and hides the panels, for repeatable screenshots.
 - **Painted art.** Ground, crops, cobbles, roof tiles, walls and trees use tileable textures and tree cutouts
@@ -60,6 +61,28 @@ The log is `~/Library/Logs/kingdom-village-web.log`. To turn it off:
 ```bash
 launchctl bootout gui/$(id -u)/com.kingdomvillage.web && rm ~/Library/LaunchAgents/com.kingdomvillage.web.plist
 ```
+
+### Pictures for other devices (optional)
+
+The full page builds the whole scene on each device, which takes several seconds. To let phones and other computers
+just look, run the picture service on the machine that serves the site. It keeps the village loaded in a hidden Chrome
+and saves pictures to `data/view/`: the whole map every 15 seconds, a close-up of each village with live work every
+minute, and of each quiet one every 20 minutes or as soon as it changes. The front address then shows those pictures
+at once (drag, scroll or pinch to zoom, click a village for its close-up), and the full page moves to **`/live`**.
+Without the service the front address goes straight to `/live`. Needs Google Chrome and Node 22 or newer.
+
+```bash
+node web/render.mjs
+```
+
+To start it at login, fill in the template as above:
+
+```bash
+sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v node)#g" web/com.kingdomvillage.render.plist > ~/Library/LaunchAgents/com.kingdomvillage.render.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomvillage.render.plist
+```
+
+Idle it uses a few percent of a core and about 1 GB of memory. In the pictures, people, smoke and water only move
+when a new picture arrives. Its log is `~/Library/Logs/kingdom-village-render.log`.
 
 ## What the collector reads (metadata only)
 

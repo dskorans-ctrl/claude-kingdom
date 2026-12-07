@@ -3819,7 +3819,7 @@ class Tiles {
     for (const [lv, tx, ty] of want) {
       const k = lv + ":" + tx + ":" + ty;
       let c = this.map.get(k);
-      if (!c && (performance.now() - t0 < 10 || !missing.length && this.map.size === 0)) { c = this.paint(lv, tx, ty, ss); this.map.set(k, c); }
+      if (!c && (window.kvFull || performance.now() - t0 < 10 || !missing.length && this.map.size === 0)) { c = this.paint(lv, tx, ty, ss); this.map.set(k, c); }
       if (!c) missing.push([lv, tx, ty]);
     }
     // stand-ins first (any cached level over the gaps), then the right tiles on top
@@ -3881,7 +3881,7 @@ function draw(dt, dpr, vs) {
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
-  A3.frameStart(30);
+  A3.frameStart(window.kvFull ? 1e9 : 30);   // kvFull: the picture service wants every sprite in this frame
   const sharp = s > 1.2;   // more than one screen pixel per world unit: the quick sprites would look soft
   const spriteOf0 = (o) => {
     if (sharp) { A3.detail("hi"); const sp = spriteFor(o, ss); if (sp) return sp; }

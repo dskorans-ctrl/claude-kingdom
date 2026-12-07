@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Kingdom Village</title>
+<style>
+  :root { --parch: rgba(42,33,24,.9); --gold: #d9b56a; --ink: #f3e6c8; --edge: #8a6a3a; --live: #8fe07a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1f2a1a; }
+  body { font-family: Palatino, "Palatino Linotype", Georgia, serif; color: var(--ink); }
+  #stage { position: fixed; inset: 0; touch-action: none; cursor: grab; overflow: hidden; }
+  #stage.dragging { cursor: grabbing; }
+  #pic { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; image-rendering: auto; }
+  .panel { position: fixed; background: var(--parch); border: 2px solid var(--edge); border-radius: 3px; padding: 8px 14px; }
+  #title { top: 14px; left: 16px; }
+  #title h1 { margin: 0; font-size: 26px; font-weight: normal; color: var(--gold); }
+  #title div { font-size: 14px; }
+  #clock { color: #c9b48a; }
+  .btn { font: inherit; font-size: 16px; color: var(--ink); cursor: pointer; text-decoration: none; }
+  .btn:hover { color: var(--gold); background: rgba(90,68,38,.95); }
+  #back { bottom: 16px; left: 16px; display: none; }
+  #live3d { bottom: 16px; right: 16px; font-size: 14px; }
+  #labels { position: fixed; inset: 0; pointer-events: none; }
+  .tag { position: absolute; transform: translate(-50%, -100%); background: var(--parch); border: 2px solid var(--edge); pointer-events: auto; cursor: pointer;
+         border-radius: 3px; padding: 2px 10px 3px; text-align: center; white-space: nowrap; }
+  .tag:hover { border-color: var(--gold); }
+  .tag b { display: block; font-weight: normal; font-size: 16px; color: var(--gold); }
+  .tag span { font-size: 12px; }
+  .live { color: var(--live); }
+  #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 22px; color: var(--gold); font-style: italic; pointer-events: none; }
+  @media (max-width: 640px) { #title h1 { font-size: 20px; } .tag b { font-size: 13px; } .tag span { display: none; } }
+</style>
+</head>
+<body>
+<div id="stage"><img id="pic" alt="" draggable="false"></div>
+<div id="labels"></div>
+<div id="msg">Unrolling the map</div>
+<div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
+<button id="back" class="panel btn">&#9664;&nbsp; Kingdom map</button>
+<a id="live3d" class="panel btn" href="/live">Explore in 3D</a>
+<script>
+// Shows the pictures the render service keeps of the village (web/render.mjs): nothing is built on this device.
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), pic = $("pic"), labels = $("labels");
+let idx = null, shown = "", cur = null;              // cur: { img, w, h, tags } on show
+const v = { x: 0, y: 0, k: 1 };                      // picture position and scale on screen
+const want = () => decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");
+
+function fit() {
+  if (!cur) return;
+  const W = innerWidth, H = innerHeight;
+  v.k = Math.max(W / cur.w, H / cur.h);              // fill the screen, as the 3D page does
+  const [cx, cy] = cur.ctr || [cur.w / 2, cur.h / 2];   // a village opens on its town, as the 3D page does
+  if (cur.ctr) v.k = Math.max(v.k, 0.5);   // close-ups are drawn at twice the 3D page's scale: open at its usual size
+  v.x = W / 2 - cx * v.k; v.y = H / 2 - cy * v.k;
+}
+function clamp() {
+  if (!cur) return;
+  const W = innerWidth, H = innerHeight, kMin = Math.max(W / cur.w, H / cur.h);
+  v.k = Math.min(Math.max(v.k, kMin), Math.max(kMin, 2.5));
+  v.x = Math.min(0, Math.max(W - cur.w * v.k, v.x)); v.y = Math.min(0, Math.max(H - cur.h * v.k, v.y));
+}
+function place() {
+  clamp();
+  pic.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`;
+  for (const el of labels.children) { el.style.left = (v.x + el._x * v.k) + "px"; el.style.top = (v.y + el._y * v.k) + "px"; }
+}
+function zoomAt(sx, sy, f) {
+  const k0 = v.k; v.k *= f; clamp(); const r = v.k / k0;
+  v.x = sx - (sx - v.x) * r; v.y = sy - (sy - v.y) * r; place();
+}
+function ago(t) { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
+
+function show() {
+  if (!idx || !idx.map) return;
+  const key = want(), vil = key && idx.villages[key];
+  const next = vil ? { ...vil, tags: [] } : idx.map;
+  $("back").style.display = key ? "block" : "none";
+  $("live3d").href = key ? "/live#v=" + encodeURIComponent(key) : "/live";
+  const tags = idx.map.tags || [], live = tags.reduce((s, t) => s + t.live, 0);
+  if (key) { const t = tags.find((t) => t.key === key) || {}; $("t1").textContent = t.name || (vil && vil.name) || "The village"; $("t2").textContent = t.live ? `${t.live} live session${t.live === 1 ? "" : "s"}` : "quiet"; $("t2").className = t.live ? "live" : ""; }
+  else { $("t1").textContent = "The Kingdom of Claude"; $("t2").textContent = `${tags.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}`; $("t2").className = live ? "live" : ""; }
+  $("clock").textContent = "picture from " + ago(next.t);
+  $("msg").textContent = key && !vil ? "This village is still being drawn" : "";
+  if (key && !vil) { pic.style.display = "none"; labels.innerHTML = ""; shown = ""; return; }
+  if (next.img === shown) return;
+  const im = new Image();
+  im.onload = () => {
+    const same = cur && (cur.w === next.w && cur.h === next.h) && (!!key === !!cur.village);
+    pic.src = im.src; pic.style.display = "block"; pic.width = next.w; pic.height = next.h;
+    cur = { ...next, village: !!key }; shown = next.img;
+    if (!same) fit();
+    labels.innerHTML = "";
+    for (const t of next.tags || []) {
+      const el = document.createElement("div"); el.className = "tag"; el._x = t.x; el._y = t.y;
+      el.innerHTML = `<b></b><span class="${t.live ? "live" : ""}"></span>`;
+      el.querySelector("b").textContent = t.name; el.querySelector("span").textContent = t.live ? `${t.live} live` : "";
+      if (!t.live) el.querySelector("span").remove();
+      el.onclick = () => { location.hash = "v=" + encodeURIComponent(t.key); };
+      labels.appendChild(el);
+    }
+    place();
+  };
+  im.src = "/view/" + next.img;
+}
+async function poll() {
+  try {
+    const r = await fetch("/view/index.json", { cache: "no-store" });
+    if (!r.ok) throw 0;
+    idx = await r.json();
+    if (!idx.map) throw 0;
+    show();
+  } catch { if (!idx) location.replace("/live"); }   // no pictures yet (the service is not running): the full page
+}
+addEventListener("hashchange", () => { shown = ""; cur = null; show(); });
+$("back").onclick = () => { location.hash = ""; };
+addEventListener("resize", () => { fit(); place(); });
+
+// drag, wheel and pinch
+const pts = new Map(); let pinch = null, moved = 0;
+stage.addEventListener("pointerdown", (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; stage.classList.add("dragging"); });
+stage.addEventListener("pointermove", (e) => {
+  if (!pts.has(e.pointerId)) return;
+  const [px, py] = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pts.size === 2) {
+    const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (pinch) { v.x += mx - pinch.mx; v.y += my - pinch.my; zoomAt(mx, my, d / pinch.d); }
+    pinch = { d, mx, my };
+  } else { v.x += e.clientX - px; v.y += e.clientY - py; moved += Math.abs(e.clientX - px) + Math.abs(e.clientY - py); place(); }
+});
+const up = (e) => { pts.delete(e.pointerId); pinch = null; if (!pts.size) stage.classList.remove("dragging"); };
+stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+stage.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+// a click on the map near a village opens it
+stage.addEventListener("click", (e) => {
+  if (moved > 6 || !cur || cur.village) return;
+  const x = (e.clientX - v.x) / v.k, y = (e.clientY - v.y) / v.k;
+  let best = null, bd = 90 / Math.max(0.3, v.k);
+  for (const t of cur.tags || []) { const d = Math.hypot(t.cx - x, t.cy - y); if (d < bd) { bd = d; best = t; } }
+  if (best) location.hash = "v=" + encodeURIComponent(best.key);
+});
+poll(); setInterval(poll, 5000);
+</script>
+</body>
+</html>

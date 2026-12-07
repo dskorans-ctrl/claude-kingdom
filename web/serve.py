@@ -7,6 +7,8 @@ Serves web/index.html, the art kit in assets/, and the live activity feed at
   python3 web/serve.py                 # http://127.0.0.1:8770
   python3 web/serve.py --port 9000
   python3 web/serve.py --lan           # also reachable from other devices on your network
+
+/ shows the pictures that web/render.mjs keeps of the village (nothing to build on the device); /live is the full page.
 """
 import argparse
 import json
@@ -62,8 +64,12 @@ class Handler(SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         p = path.split("?", 1)[0].split("#", 1)[0]
-        if p in ("/", "/index.html"):
+        if p in ("/", "/view.html"):   # the pictures the render service keeps (web/render.mjs); the page falls back to /live without them
+            return os.path.join(ROOT, "web", "view.html")
+        if p in ("/live", "/index.html"):   # the full page, drawn on the device itself
             return os.path.join(ROOT, "web", "index.html")
+        if p.startswith("/view/") and "/" not in p[6:] and not p[6:].startswith("."):
+            return os.path.join(ROOT, "data", "view", p[6:])
         if p in ("/village.js", "/art3d.js"):
             return os.path.join(ROOT, "web", p.lstrip("/"))
         if p == "/activity.json":
@@ -93,7 +99,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         p = self.path.split("?", 1)[0]
-        if p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/index.html", "/village.js", "/art3d.js"):
+        if p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/view.html", "/live", "/index.html", "/village.js", "/art3d.js", "/view/index.json"):
             self.send_header("Cache-Control", "no-store")
         else:
             self.send_header("Cache-Control", "max-age=3600")

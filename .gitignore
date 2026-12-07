@@ -25,6 +25,7 @@ data/activity.json.tmp
 data/collector-state.json
 data/collector-state.json.tmp
 data/view.json
+data/view/
 project.godot.bak
 __pycache__/
 data/remote-*.json
