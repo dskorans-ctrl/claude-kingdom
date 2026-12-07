@@ -18,6 +18,20 @@
   #kingdom { position: fixed; top: 14px; left: 16px; z-index: 2; font: inherit; font-size: 12px; color: var(--ink); background: var(--parch);
              border: 1px solid var(--edge); border-radius: 3px; padding: 1px 4px; cursor: pointer; }
   #title { top: 40px; }
+  #gear { position: fixed; top: 10px; left: 12px; z-index: 12; width: 28px; height: 26px; padding: 0; font-size: 18px; line-height: 22px; color: var(--gold);
+          background: var(--parch); border: 1px solid var(--edge); border-radius: 3px; cursor: pointer; }
+  #gear:hover { background: rgba(90,68,38,.95); }
+  #kingdom { left: 46px; }
+  #settings { top: 42px; left: 12px; z-index: 12; width: 320px; max-width: calc(100vw - 52px); font-size: 14px; }
+  #settings[hidden] { display: none; }
+  #settings h2 { margin: 2px 0 8px; font-weight: normal; font-size: 18px; color: var(--gold); }
+  #settings h3 { margin: 10px 0 4px; font-weight: normal; font-size: 13px; color: #c9b48a; text-transform: uppercase; letter-spacing: .06em; }
+  #settings .row { display: flex; flex-wrap: wrap; gap: 4px; }
+  #settings button { font: inherit; font-size: 13px; color: var(--ink); background: rgba(20,16,10,.6); border: 1px solid var(--edge); border-radius: 3px;
+                     padding: 3px 8px; cursor: pointer; }
+  #settings button:hover { color: var(--gold); }
+  #settings button.on { background: #8a6a3a; color: #fff6dc; border-color: var(--gold); }
+  #setnow { margin-top: 10px; font-size: 12px; color: #c9b48a; font-style: italic; }
   #info { top: 14px; right: 16px; font-size: 15px; white-space: pre; font-variant-numeric: tabular-nums; display: none; }
   #back { bottom: 16px; left: 16px; font: inherit; font-size: 16px; color: var(--ink); cursor: pointer; display: none; }
   #back:hover { color: var(--gold); background: rgba(90,68,38,.95); }
@@ -41,6 +55,17 @@
 <canvas id="c"></canvas>
 <div id="loader"><h1>The Kingdom of Claude</h1><div class="bar"><div id="lbar"></div></div><div id="ltext">Loading</div></div>
 <div id="labels"></div>
+<button id="gear" title="Settings" aria-label="Settings">&#9881;&#xFE0E;</button>
+<div id="settings" class="panel" hidden>
+  <h2>Settings</h2>
+  <h3>Seasons</h3>
+  <div class="row"><button data-k="seasons" data-v="match" title="The season of the real month">Match real month</button><button data-k="seasons" data-v="daily" title="A new season every day">Daily</button><button data-k="seasons" data-v="weekly" title="A new season every week">Weekly</button><button data-k="seasons" data-v="lock" title="Keep one season">Locked</button></div>
+  <div class="row" style="margin-top:4px"><button data-k="seasonLock" data-v="spring">Spring</button><button data-k="seasonLock" data-v="summer">Summer</button><button data-k="seasonLock" data-v="autumn">Autumn</button><button data-k="seasonLock" data-v="winter">Winter</button></div>
+  <h3>Day and night</h3>
+  <div class="row"><button data-k="time" data-v="match" title="The real time of day">Match real time</button><button data-k="time" data-v="cycle" title="A whole day and night every 90 minutes">90-minute cycle</button><button data-k="time" data-v="lock" title="Keep one time of day">Locked</button></div>
+  <div class="row" style="margin-top:4px"><button data-k="timeLock" data-v="morning">Morning</button><button data-k="timeLock" data-v="day">Day</button><button data-k="timeLock" data-v="evening">Evening</button><button data-k="timeLock" data-v="night">Night</button></div>
+  <div id="setnow"></div>
+</div>
 <select id="kingdom" title="Kingdoms: each counts the work from its founding on"></select>
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
 <div id="info" class="panel"></div>

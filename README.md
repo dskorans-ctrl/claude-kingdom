@@ -40,7 +40,10 @@ seconds, so villages update live while you work in Claude Code.
   Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this machine.
 - `#v=<project key>` in the URL opens a village directly. The key is the folder name under `~/.claude/projects/`.
   The `?season`, `?zoom` and other options below are for the full page at `/live`.
-- `?season=summer&hour=21.5` forces a season or time. F5 cycles the season and F6 the time of day.
+- `?season=summer&hour=21.5` forces a season or time. F5 locks the next season and F6 steps through the times of day.
+- The **gear** (top left) opens the settings, kept on each device: seasons match the real month, change daily or weekly,
+  or stay locked on one; the day matches the real time, runs a full day and night every 90 minutes, or stays locked on
+  morning, day, evening or night.
 - `?zoom=1.3&cx=1354&cy=1000&ui=0` fixes the camera and hides the panels, for repeatable screenshots.
 - **Painted art.** Ground, crops, cobbles, roof tiles, walls and trees use tileable textures and tree cutouts
   in `assets/gen/`, in a painted style. Without those files the page falls back to its code-drawn art.

@@ -157,12 +157,31 @@ function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
 const params = new URLSearchParams(location.search);
 if (params.get("ui") === "0") document.head.insertAdjacentHTML("beforeend", "<style>body > :not(canvas){visibility:hidden!important}</style>");   // bare frames for screenshots
 const clock = { forcedSeason: params.get("season") || "", forcedHour: params.has("hour") ? parseFloat(params.get("hour")) : -1 };
+// ---- the settings (the gear, top left), kept on this device: how the seasons turn and how the day runs
+//   seasons: "match" (the real month), "daily" (a new season each day), "weekly" (each week) or "lock" (always settings.seasonLock)
+//   time:    "match" (the real clock), "cycle" (a whole day and night every 90 minutes) or "lock" (always settings.timeLock)
+const SEASONS = ["spring", "summer", "autumn", "winter"];
+const TIMES = { morning: 8, day: 13, evening: 18.6, night: 22 };
+const settings = (() => {
+  const d = { seasons: "match", seasonLock: "summer", time: "match", timeLock: "day" };
+  try { return { ...d, ...JSON.parse(localStorage.getItem("kv-settings") || "{}") }; } catch (e) { return d; }
+})();
+const saveSettings = () => { try { localStorage.setItem("kv-settings", JSON.stringify(settings)); } catch (e) { /* private browsing: kept for this visit */ } };
+const localDay = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60e3) / 864e5); };   // days since 1970, by the local calendar
 function season() {
   if (clock.forcedSeason) return clock.forcedSeason;
+  if (!SIM && settings.seasons === "lock" && SEASONS.includes(settings.seasonLock)) return settings.seasonLock;
+  if (!SIM && settings.seasons === "daily") return SEASONS[localDay() % 4];
+  if (!SIM && settings.seasons === "weekly") return SEASONS[Math.floor((localDay() + 3) / 7) % 4];   // weeks starting on Monday
   const m = SIM ? Math.min(12, Math.floor(simDay() / 30.42) + 1) : new Date().getMonth() + 1;
   return m === 12 || m <= 2 ? "winter" : m <= 5 ? "spring" : m <= 8 ? "summer" : "autumn";
 }
-function hour() { if (clock.forcedHour >= 0) return clock.forcedHour; const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
+function hour() {
+  if (clock.forcedHour >= 0) return clock.forcedHour;
+  if (settings.time === "lock" && TIMES[settings.timeLock] != null) return TIMES[settings.timeLock];
+  if (settings.time === "cycle") return (Date.now() / (90 * 60e3) % 1) * 24;
+  const d = new Date(); return d.getHours() + d.getMinutes() / 60;
+}
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function daylight() { const h = hour(); if (h < 5 || h >= 20) return 0; if (h < 7.5) return smooth(5, 7.5, h); if (h >= 17.5) return 1 - smooth(17.5, 20, h); return 1; }
 function ambient() {
@@ -220,6 +239,34 @@ kingdomEl.addEventListener("change", async () => {
   try { const r = await fetch("kingdoms/new", { method: "POST" }); if (r.ok) { const res = await r.json(); kingdoms = { kingdoms: res.kingdoms }; return setKingdom(res.new); } } catch (e) { /* fall through */ }
   fillKingdoms();
 });
+// ---- the settings panel: the gear opens it; a choice applies at once and is kept on this device
+const gearEl = document.getElementById("gear"), setEl = document.getElementById("settings");
+function fillSettings() {
+  if (!setEl) return;
+  for (const b of setEl.querySelectorAll("button[data-k]")) {
+    const k = b.dataset.k, v = b.dataset.v;
+    b.classList.toggle("on", k === "seasonLock" ? settings.seasons === "lock" && settings.seasonLock === v : k === "timeLock" ? settings.time === "lock" && settings.timeLock === v : settings[k] === v);
+  }
+  const now = setEl.querySelector("#setnow"); if (now) now.textContent = `Now: ${season()}, ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}`;
+}
+function setSettings(ch) {
+  const was = season();
+  Object.assign(settings, ch); clock.forcedSeason = ""; clock.forcedHour = -1;   // a choice here replaces the address's ?season and ?hour
+  saveSettings(); fillSettings(); refreshUI();
+  if (world && season() !== was) rebuild({ overlay: true });
+}
+if (gearEl && setEl) {
+  gearEl.addEventListener("click", (e) => { e.stopPropagation(); setEl.hidden = !setEl.hidden; if (!setEl.hidden) fillSettings(); });
+  setEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("button[data-k]"); if (!b) return;
+    const k = b.dataset.k, v = b.dataset.v;
+    setSettings(k === "seasonLock" ? { seasons: "lock", seasonLock: v } : k === "timeLock" ? { time: "lock", timeLock: v } : k === "seasons" && v === "lock" ? { seasons: "lock", seasonLock: season() } : k === "time" && v === "lock" ? { time: "lock", timeLock: Object.keys(TIMES).reduce((a, t) => Math.abs(TIMES[t] - hour()) < Math.abs(TIMES[a] - hour()) ? t : a, "day") } : { [k]: v });
+  });
+  for (const ev of ["pointerdown", "wheel", "touchstart"]) setEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  document.addEventListener("click", () => { setEl.hidden = true; });
+  setInterval(() => { if (!setEl.hidden) fillSettings(); }, 1000);
+}
 function outskirtsVillage() {
   const o = data.outskirts; if (!o) return null;
   return { key: "__outskirts__", name: "Outskirts", sessions: o.sessions | 0, tokens: +o.tokens || 0, live: o.live | 0,
@@ -4065,8 +4112,8 @@ const keys = new Set();
 addEventListener("keydown", (e) => {
   keys.add(e.key);
   if (e.key === "Escape" && villageKey) showOverview();
-  if (e.key === "F5") { e.preventDefault(); const s = ["spring", "summer", "autumn", "winter"]; clock.forcedSeason = s[(s.indexOf(season()) + 1) % 4]; rebuild({ overlay: true }); }
-  if (e.key === "F6") { e.preventDefault(); const h = [-1, 12, 18.6, 22]; clock.forcedHour = h[(h.indexOf(clock.forcedHour) + 1) % h.length]; refreshUI(); }
+  if (e.key === "F5") { e.preventDefault(); setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings)
+  if (e.key === "F6") { e.preventDefault(); const t = ["morning", "day", "evening", "night"], i = settings.time === "lock" ? t.indexOf(settings.timeLock) : -1; setSettings(i === t.length - 1 ? { time: "match" } : { time: "lock", timeLock: t[i + 1] }); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key));
 
@@ -4404,7 +4451,7 @@ async function poll() {
   if (SIM) {
     data = simData(simDay());
     if (building) return;
-    if (worldSignature("overview") !== sig || !world) rebuild(); else { syncVillagers(); refreshUI(); }
+    if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     return;
   }
   try {
@@ -4412,7 +4459,7 @@ async function poll() {
     if (r.ok) {
       rawData = await r.json(); data = applyKingdom(rawData);
       if (building) return;
-      if (worldSignature("overview") !== sig || !world) rebuild(); else { syncVillagers(); refreshUI(); }
+      if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     }
   } catch (e) { /* server restarting: keep the last data */ }
 }
