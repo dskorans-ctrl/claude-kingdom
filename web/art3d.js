@@ -789,30 +789,145 @@ const A3 = (() => {
     const pts = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; pts.push([u + Math.cos(a) * r, v, r + Math.sin(a) * r]); }
     m.face(pts, mat, [u, v - Math.sign(v) * 3, r]);
   }
-  function cartModel(load) {
-    const m = new Model(1700 + load), horse = { k: "flat", c: load % 2 ? [104, 72, 46] : [70, 52, 40] }, dark = { k: "flat", c: [46, 36, 30] }, wood = { k: "planks", c: [128, 96, 62] };
-    // the horse, out in front
-    m.box(9, 23, -2.6, 2.6, 8, 14, horse);
-    for (const [a, b] of [[10, -1.8], [10, 1.8], [21.5, -1.8], [21.5, 1.8]]) m.box(a - 0.9, a + 0.9, b - 0.9, b + 0.9, 0, 8.5, horse, { top: null });
-    m.face([[21, -1.6, 13], [21, 1.6, 13], [26, 1.6, 20], [26, -1.6, 20]], horse, [22, 0, 10]);   // the neck
-    m.face([[21, -1.6, 13], [26, -1.6, 20], [27.5, -1.6, 17], [23, -1.6, 10]], horse, [24, 3, 15]);
-    m.face([[21, 1.6, 13], [26, 1.6, 20], [27.5, 1.6, 17], [23, 1.6, 10]], horse, [24, -3, 15]);
-    m.box(25.5, 30, -1.4, 1.4, 16, 20, horse);   // the head
-    m.box(24, 26.5, -0.5, 0.5, 18, 21.5, dark);   // the mane
-    m.box(7.5, 9, -0.5, 0.5, 9, 13, dark, { top: null });   // the tail
-    // shafts, the cart and its wheels
-    for (const sd of [-1, 1]) m.box(-2, 20, sd * 3.4 - 0.4, sd * 3.4 + 0.4, 9, 9.8, wood);
-    m.box(-14, 2, -5, 5, 6, 7.5, wood);
-    for (const sd of [-1, 1]) m.box(-14, 2, sd * 5 - 0.6, sd * 5 + 0.6, 7.5, 11, wood, { top: null });
-    m.box(-14, -13, -5, 5, 7.5, 11, wood, { top: null });
-    for (const sd of [-1, 1]) wheel(m, -6, sd * 6.2, 5, { k: "flat", c: [84, 62, 42] });
-    // the load: sacks and barrels, or a canvas tilt
-    if (load % 3 === 0) { m.box(-13, 1, -4.4, 4.4, 7.5, 13, { k: "plaster", c: [214, 204, 180] }, { top: null }); m.gable(-13, 1, -4.4, 4.4, 13, 3.5, "u", { k: "flat", c: [222, 212, 188] }, 0.4, { k: "plaster", c: [214, 204, 180] }); }
-    else if (load % 3 === 1) { for (const [a, b] of [[-10, -2.2], [-10, 2.2], [-4, -2.2], [-4, 2.2]]) m.prism(a, b, 2.2, 2.2, 7.5, 13, 8, { k: "planks", c: [120, 84, 52] }); }
-    else { for (const [a, b, h] of [[-11, -2, 11.5], [-7, 2, 12], [-3, -1.6, 11]]) m.box(a - 2.6, a + 2.6, b - 2.4, b + 2.4, 7.5, h, { k: "flat", c: [176, 156, 118] }); }
+  // ---------------------------------------------------------------- people, horses and wagons
+  // Small painted figures in the same light as the houses: built from rounded solids (blob) and limbs (a squared rod between
+  // two points), lit as cloth and hide rather than walls (no wall-foot or eave shading, no snow on them).
+  const FIG = { eave: false, zb: -9, nosnow: true };
+  function limb(m, a, b, w, mat, w2 = w) {   // a rod from a to b, w across at a and w2 at b
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d) || 1, t = d.map((x) => x / L);
+    let s0 = Math.abs(t[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1];
+    const p = nrm(cross(t, s0)), q = nrm(cross(t, p));
+    const ring = (o, r) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => [o[0] + (p[0] * i + q[0] * j) * r / 2, o[1] + (p[1] * i + q[1] * j) * r / 2, o[2] + (p[2] * i + q[2] * j) * r / 2]);
+    const A = ring(a, w), B = ring(b, w2), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    for (let k = 0; k < 4; k++) m.face([A[k], A[(k + 1) % 4], B[(k + 1) % 4], B[k]], mat, c, FIG);
+    m.face([...A].reverse(), mat, c, FIG); m.face(B, mat, c, FIG);
+  }
+  function blob(m, c, rx, ry, rz, mat, nu = 8, nv = 5, top = mat) {   // a rounded lump (an ellipsoid of quads)
+    const P = (i, j) => { const a = i / nu * Math.PI * 2 + 0.2, b = -Math.PI / 2 + j / nv * Math.PI; return [c[0] + Math.cos(a) * Math.cos(b) * rx, c[1] + Math.sin(a) * Math.cos(b) * ry, c[2] + Math.sin(b) * rz]; };
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+      const pts = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)].filter((p, k, arr) => k === 0 || Math.hypot(p[0] - arr[k - 1][0], p[1] - arr[k - 1][1], p[2] - arr[k - 1][2]) > 1e-6);
+      if (pts.length >= 3) m.face(pts, j >= nv - 1 ? top : mat, c, FIG);
+    }
+  }
+  const CLOTH = [[150, 72, 54], [146, 122, 70], [88, 116, 60], [66, 92, 136], [126, 86, 96], [62, 108, 110]];
+  const SKIN = [[226, 184, 146], [204, 158, 118], [168, 122, 88]], HAIR = [[78, 52, 32], [44, 34, 28], [156, 116, 64], [110, 80, 50]];
+  const fl = (c) => ({ k: "flat", c });
+  // body 0: a man in a belted tunic; 1: a farmhand with a pitchfork; 2: a woman in a long dress and apron, a basket on her head;
+  // 3: a traveller with a pack and a staff. pose: 0, 1 walking; 2 sitting; 3 at work; 4 carrying a log; 5 carrying a stone.
+  function figureModel(body, tone, pose) {
+    const m = new Model(5000 + body * 100 + tone * 10 + pose), cl = fl(CLOTH[tone]), dk = fl(mul(CLOTH[tone], 0.62)), skin = fl(SKIN[(tone + body) % 3]);
+    const hair = fl(HAIR[(tone * 3 + body) % 4]), hose = fl(tone % 2 ? [74, 60, 46] : [96, 84, 66]), shoe = fl([52, 40, 32]), wood = fl([128, 96, 62]), stoneM = { k: "stone", c: [150, 144, 132] };
+    const woman = body === 2, sit = pose === 2, walk = pose === 0 || pose === 1 || pose >= 4, ph = pose === 1 ? -1 : 1, st = walk ? ph * 1.1 : 0;
+    const hip = sit ? 1.6 : 6, dz = hip - 6;   // a seated figure drops onto its haunches
+    // legs
+    if (sit) { for (const sd of [-0.65, 0.65]) { limb(m, [0, sd, 1.4], [3.4, sd, 1.2], 1.15, hose); limb(m, [3.4, sd, 1.2], [3.8, sd, 0.2], 1.1, hose); limb(m, [3.6, sd, 0.3], [4.6, sd, 0.3], 0.9, shoe); } }
+    else if (!woman) for (const [sd, s] of [[-0.65, st], [0.65, -st]]) { limb(m, [0, sd, 6], [s * 0.9, sd, 0.6], 1.15, hose, 1.0); limb(m, [s * 0.9 - 0.2, sd, 0.4], [s * 0.9 + 1.1, sd, 0.4], 0.95, shoe); }
+    else for (const [sd, s] of [[-0.6, st], [0.6, -st]]) limb(m, [s * 0.7 - 0.2, sd, 0.4], [s * 0.7 + 1, sd, 0.4], 0.9, shoe);
+    // body
+    if (woman) {
+      blob(m, [0, 0, (sit ? 1.4 : 3.2) + 0], 2.5, 2.4, sit ? 1.4 : 3.3, cl, 10, 4);   // the skirt
+      limb(m, [0, 0, hip - (sit ? 0 : 0.4)], [0, 0, 9.4 + dz], 2.6, cl, 2.2);   // bodice
+      limb(m, [1.05, 0, 1 + (sit ? 0.5 : 0)], [1.15, 0, 6.8 + dz], 0.3, fl([214, 204, 182]), 0.3);   // (the apron edge)
+      blob(m, [1.0, 0, 3.6 + dz * 0.4], 0.5, 1.6, 2.8, fl([214, 204, 182]), 6, 3);   // apron
+    } else {
+      limb(m, [0, 0, hip - 1.2], [0, 0, 9.6 + dz], 2.9, cl, 2.5);   // tunic
+      limb(m, [0, 0, hip - 0.1], [0, 0, hip + 0.5], 3.0, fl([70, 50, 34]));   // belt
+    }
+    const sh = 9.4 + dz;   // shoulders
+    // arms: swinging as they walk, raised or held out at work
+    const arm = (sd, end, mid) => { const s = [0, sd * 1.5, sh]; limb(m, s, mid || end, 0.95, cl); if (mid) limb(m, mid, end, 0.9, cl); blob(m, end, 0.5, 0.5, 0.5, skin, 5, 3); };
+    if (pose === 3 && body !== 1) {   // swinging a mallet at a block of stone
+      arm(1, [1.4, 1.2, 12.2 + dz], [0.6, 1.8, 10.8 + dz]); limb(m, [1.4, 1.2, 12.2 + dz], [1.6, 1.2, 14.6 + dz], 0.35, wood); limb(m, [1.0, 1.2, 14.8 + dz], [2.2, 1.2, 14.8 + dz], 1.0, fl([92, 84, 76]));
+      arm(-1, [2.0, -0.6, 7.4 + dz], [0.8, -1.4, 8.2 + dz]);
+      m.box(2.6, 6.4, -2.2, 2.2, 0, 3.4, stoneM, { eave: false });
+    } else if (pose === 3) {   // sawing a plank on a trestle
+      arm(1, [2.6, 0.9, 6.6], [1.2, 1.6, 7.8]); arm(-1, [2.6, -0.7, 6.4], [1.2, -1.6, 7.6]);
+      limb(m, [3.2, -4.5, 5.4], [3.2, 4.5, 5.4], 1.4, fl([170, 136, 92])); for (const v of [-3.6, 3.6]) limb(m, [3.2, v, 0], [3.2, v, 4.8], 0.6, wood);
+      limb(m, [2.4, 0.2, 7.2], [4.4, 0.2, 4.4], 0.3, fl([150, 150, 150]));
+    } else if (pose === 4) {   // a log on the shoulder
+      arm(1, [0.6, 1.6, 11.6 + dz], [0.6, 2.0, 10.6]); arm(-1, [-st * 0.6, -1.9, 5.4]);
+      limb(m, [-5.5, 1.4, 11.4], [5.5, 1.4, 11.8], 1.9, { k: "logs", c: [116, 90, 62] });
+    } else if (pose === 5) {   // a stone held to the chest
+      arm(1, [1.8, 0.9, 7.6], [0.9, 1.7, 8.2]); arm(-1, [1.8, -0.9, 7.6], [0.9, -1.7, 8.2]);
+      blob(m, [2.4, 0, 7.4], 1.4, 1.6, 1.2, stoneM, 6, 3);
+    } else if (sit) { arm(1, [2.6, 1.0, 3.0], [1.0, 1.7, 4.2]); arm(-1, [2.6, -1.0, 3.0], [1.0, -1.7, 4.2]); }
+    else {
+      arm(1, [-st * 0.8, 1.8, 5.6]); arm(-1, [st * 0.8, -1.8, 5.6]);
+      if (body === 1) limb(m, [-st * 0.8 + 0.4, 2.4, 0.3], [-st * 0.8 + 0.1, 2.4, 15.5], 0.4, wood);   // the pitchfork, its tines up
+      if (body === 1) for (const v of [-0.5, 0, 0.5]) limb(m, [-st * 0.8 + 0.1, 2.4 + v, 15.4], [-st * 0.8 + 0.1, 2.4 + v, 17.2], 0.22, fl([110, 108, 104]));
+    }
+    // head
+    limb(m, [0, 0, sh - 0.2], [0, 0, sh + 0.8], 0.9, skin);
+    blob(m, [0.15, 0, sh + 2.0], 1.35, 1.25, 1.55, skin, 8, 4, hair);
+    if (woman) { blob(m, [-0.15, 0, sh + 2.4], 1.45, 1.4, 1.3, fl([222, 214, 196]), 8, 3); if (!sit && pose < 3) { limb(m, [0, 0, sh + 3.4], [0, 0, sh + 5.2], 3.6, fl([158, 118, 70]), 4.2); blob(m, [0, 0, sh + 5.2], 1.8, 1.8, 0.7, fl([196, 150, 64]), 8, 3); } }
+    else if (tone % 3 === 0) { limb(m, [-0.2, 0, sh + 2.8], [-0.2, 0, sh + 3.6], 3.2, dk, 2.4); }   // a felt hat
+    else blob(m, [-0.25, 0, sh + 2.35], 1.42, 1.32, 1.3, hair, 8, 3);
+    if (body === 3) { limb(m, [-1.9, 0, 5.6], [-1.9, 0, 9.6], 2.6, fl([120, 96, 66]), 2.3); limb(m, [st * 0.8 + 0.6, -2.1, 0.2], [st * 0.8 + 0.3, -2.1, 13.5], 0.4, wood); }   // a pack and a staff
     m.anchor = [0, 0];
     return m;
   }
+  // a horse (or a grey donkey), standing or in its stride, heading +u; harnessed between shafts when hitched
+  function horseModel(m, u0, coat, step, harness) {
+    const hide = fl(coat), dark = fl(mul(coat, 0.55)), sock = fl([226, 220, 206]), hoof = fl([46, 38, 32]), mane = fl(coat[0] > 180 ? [120, 116, 110] : [40, 30, 26]);
+    const U = (u) => u0 + u;
+    blob(m, [U(0), 0, 11], 6.6, 2.7, 2.9, hide, 10, 5);                // the barrel of the body
+    blob(m, [U(4.6), 0, 11.6], 2.8, 2.5, 3.0, hide, 8, 4);             // chest and shoulder
+    blob(m, [U(-4.6), 0, 11.4], 2.9, 2.6, 2.9, hide, 8, 4);            // the rump
+    const legs = [[4.4, -1.3, step], [4.4, 1.3, -step], [-4.6, -1.3, -step], [-4.6, 1.3, step]];
+    for (const [u, v, s] of legs) {
+      limb(m, [U(u), v, 10], [U(u + s * 0.8), v, 4.8], 1.4, hide, 1.0);
+      limb(m, [U(u + s * 0.8), v, 4.8], [U(u + s * 1.3), v, 1.1], 0.95, u > 0 && coat[0] < 180 ? sock : hide, 0.85);
+      limb(m, [U(u + s * 1.3), v, 1.1], [U(u + s * 1.3 + 0.2), v, 0], 1.0, hoof);
+    }
+    limb(m, [U(5.6), 0, 12.6], [U(8.6), 0, 17.6], 2.6, hide, 1.9);      // the neck, arched up
+    limb(m, [U(5.4), 0, 14.6], [U(8.2), 0, 18.6], 0.7, mane, 0.6);     // its mane
+    limb(m, [U(8.4), 0, 18.4], [U(11.6), 0, 15.6], 2.1, hide, 1.3);    // the head, nose down
+    blob(m, [U(11.6), 0, 15.5], 0.9, 0.85, 0.9, dark, 6, 3);           // the muzzle
+    if (coat[0] < 180) limb(m, [U(9.6), 0, 17.6], [U(11.4), 0, 16.1], 0.5, sock, 0.4);   // a white blaze
+    for (const v of [-0.6, 0.6]) limb(m, [U(8.4), v, 19], [U(8.2), v * 1.3, 20.6], 0.45, hide, 0.2);   // ears
+    limb(m, [U(-7), 0, 12.4], [U(-8.6), 0, 6.4], 1.0, mane, 0.7);       // the tail
+    if (harness) {
+      const tack = fl([44, 36, 52]), strap = fl([70, 50, 34]);
+      blob(m, [U(6.2), 0, 13.6], 1.1, 2.4, 2.2, tack, 8, 3);             // the collar
+      limb(m, [U(1.5), -2.8, 13.4], [U(1.5), 2.8, 13.4], 1.4, strap);   // the saddle pad and girth
+      limb(m, [U(1.5), -2.85, 13.2], [U(1.5), -2.85, 8.4], 0.5, strap); limb(m, [U(1.5), 2.85, 13.2], [U(1.5), 2.85, 8.4], 0.5, strap);
+      limb(m, [U(6.2), -2.6, 12.2], [U(-4.6), -2.8, 11.8], 0.4, strap); limb(m, [U(6.2), 2.6, 12.2], [U(-4.6), 2.8, 11.8], 0.4, strap);
+      limb(m, [U(10.4), -1.05, 17.2], [U(10.4), 1.05, 17.2], 0.4, strap);   // the bridle
+    }
+  }
+  // a four-wheeled farm wagon drawn by a horse or a donkey: a plank bed with low sides, loaded with sacks, hay, barrels or under a canvas tilt
+  function cartModel(load) {
+    const m = new Model(1700 + load), wood = { k: "planks", c: [132, 104, 74] }, dwood = { k: "planks", c: [104, 80, 58] }, iron = fl([58, 50, 44]);
+    const coat = [[120, 74, 44], [92, 60, 38], [214, 208, 196], [70, 52, 40], [150, 104, 62]][load % 5], step = 1.0;
+    horseModel(m, 13, coat, step, true);
+    for (const sd of [-1, 1]) limb(m, [-1, sd * 3.4, 8.2], [19.5, sd * 3.2, 11.6], 0.7, dwood);   // the shafts
+    // the bed
+    m.box(-15, 0, -5, 5, 6.2, 7.4, wood, { eave: false, top: { k: "planks", c: [146, 116, 82] } });
+    for (const sd of [-1, 1]) m.box(-15, 0, sd * 5 - (sd > 0 ? 0.7 : 0), sd * 5 + (sd < 0 ? 0.7 : 0), 7.4, 9.6, dwood, { eave: false });
+    m.box(-15, -14.3, -5, 5, 7.4, 9.6, dwood, { eave: false }); m.box(-0.7, 0, -5, 5, 7.4, 9.6, dwood, { eave: false });
+    limb(m, [-13.5, 0, 5.4], [-1.5, 0, 5.4], 1.2, iron);   // the axle beam
+    // four spoked wheels, iron-shod
+    for (const u of [-11.5, -3]) for (const sd of [-1, 1]) {
+      const r = u < -6 ? 4.4 : 3.8, v = sd * 5.8, pts = [], c = [u, v, r];
+      for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2; pts.push([u + Math.cos(a) * r, v, r + Math.sin(a) * r]); }
+      m.face(pts, fl([66, 50, 38]), [u, v - sd * 3, r], FIG);
+      const pin = []; for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2; pin.push([u + Math.cos(a) * r * 0.8, v + sd * 0.05, r + Math.sin(a) * r * 0.8]); }
+      m.face(pin, fl([112, 88, 62]), [u, v - sd * 3, r], FIG);
+      for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI; limb(m, [u + Math.cos(a) * r * 0.78, v + sd * 0.12, r + Math.sin(a) * r * 0.78], [u - Math.cos(a) * r * 0.78, v + sd * 0.12, r - Math.sin(a) * r * 0.78], 0.32, fl([70, 54, 40])); }
+      blob(m, [u, v + sd * 0.3, r], 0.7, 0.4, 0.7, iron, 6, 3);
+    }
+    // the load
+    const k3 = load % 4;
+    if (k3 === 0) { m.box(-14.6, -0.4, -4.6, 4.6, 7.4, 12.6, { k: "plaster", c: [214, 204, 180] }, { top: null, eave: false }); m.gable(-14.6, -0.4, -4.6, 4.6, 12.6, 3.5, "u", { k: "flat", c: [222, 212, 188] }, 0.4, { k: "plaster", c: [214, 204, 180] }); }
+    else if (k3 === 1) { for (const [a, b] of [[-11.5, -2.2], [-11.5, 2.2], [-4.5, -2.2], [-4.5, 2.2]]) { blob(m, [a, b, 10], 2.1, 2.1, 2.7, fl([124, 88, 56]), 8, 4, fl([150, 112, 72])); limb(m, [a, b, 8.6], [a, b, 8.9], 4.3, fl([60, 52, 46])); limb(m, [a, b, 11.1], [a, b, 11.4], 4.3, fl([60, 52, 46])); } }
+    else if (k3 === 2) { blob(m, [-7.4, 0, 10.4], 8, 5.4, 4.2, fl([184, 160, 88]), 10, 4, fl([206, 184, 106])); }   // a load of hay, heaped
+    else for (const [a, b, h, r] of [[-11.5, -2.2, 3.6, 2.3], [-11, 2.2, 3.2, 2.2], [-5.6, -1.6, 3.8, 2.4], [-5, 2.4, 3, 2.1]]) blob(m, [a, b, 7.4 + h / 2 + 0.6], r, r * 0.9, h / 2 + 0.6, fl([206, 192, 158]), 8, 3);   // sacks
+    // the driver up on the front of the bed
+    const drv = figureModel(0, (load * 7) % 6, 2); for (const f of drv.f) { const pts = f.pts.map((p) => [p[0] - 2.4, p[1], p[2] + 7.2]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length - f.n[0] / pts.length, a[1] + p[1] / pts.length - f.n[1] / pts.length, a[2] + p[2] / pts.length - f.n[2] / pts.length], [0, 0, 0]); m.face(pts, f.mat, c, FIG); }
+    m.anchor = [0, 0];
+    return m;
+  }
+  function horseAlone(coat, step) { const m = new Model(1800 + coat[0] + step); horseModel(m, 0, coat, step, false); m.anchor = [0, 0]; return m; }
 
   // ---------------------------------------------------------------- rowhouses
   // one narrow house of a terrace; neighbours share walls, so each differs in height, colour and roof
@@ -1501,5 +1616,6 @@ const A3 = (() => {
     bridgeDeck: (o, al) => { const B = bridgeShape(o); return B.deck(al / SQ2); },
     mill: (season) => get(`m${season}`, () => render(millModel(), season)),
     cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, () => render(turned(cartModel(load), dir), season)),
+    figure: (body, tone, pose, flip, season) => get(`fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`, () => { let m = figureModel(body, tone, pose); if (flip) m = m.mirror(); return render(m, season); }),
   };
 })();

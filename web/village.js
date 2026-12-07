@@ -126,6 +126,15 @@ function aoSprite() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); aoCanvas = c; return c;
 }
 // a person's shadow: a soft little stroke laid on the ground away from the sun, dark at the feet
+// a person: the painted 3D figure (body from the row, unless given; tone from the row), or the old pixel sheet while it is being made
+function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = pose) {
+  A3.detail(sharp ? "hi" : "lo");
+  const sp = A3.figure(body ?? Math.floor(row / 6) % 3, row % 6, figPose, !!flip, ss);
+  if (sp) { ctx.drawImage(sp.c, x + sp.ox, y + sp.oy, sp.w, sp.h); return; }
+  if (!sheet.complete) return;
+  if (flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
+  else ctx.drawImage(sheet, pose * 34, row * 34, 34, 34, x - 17, y - 32, 34, 34);
+}
 function figShadow(ctx, x, y, day) {
   if (day < 0.15) return;
   const ao = aoSprite(); ctx.save(); ctx.globalAlpha = (0.2 + 0.3 * day); ctx.translate(x, y); ctx.rotate(0.38);
@@ -3878,22 +3887,19 @@ function draw(dt, dpr, vs) {
         A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
         if (sp.shadow) { ctx.globalAlpha = 0.3 + 0.28 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
         ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
-      } else if (sheet.complete) {
+      } else {   // a traveller on foot, a pack on the back and a staff in hand
         figShadow(ctx, x, y, day);
         const pose = t.wait > 0 ? 0 : 4 + (Math.floor(t.anim * 5) % 2), bob = t.wait > 0 ? 0 : (Math.floor(t.anim * 6) % 2 ? 0 : -1);
-        if (t.flip) { ctx.save(); ctx.translate(x, y + bob); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
-        else ctx.drawImage(sheet, pose * 34, t.row * 34, 34, 34, x - 17, y + bob - 32, 34, 34);
+        drawFig(ctx, sheet, t.row, pose, x, y + bob, t.flip, ss, sharp, 3, t.wait > 0 ? 0 : pose - 4);
       }
-    } else if (o.type === "folk" && sheet.complete) {   // market-goers standing about: they turn now and then to talk to someone else
+    } else if (o.type === "folk") {   // market-goers standing about: they turn now and then to talk to someone else
       const x = Math.round(o.x), y = Math.round(o.y), fl = o.flip !== (Math.floor(tnow / (5 + o.seed % 7) + o.seed) % 4 === 0);
       figShadow(ctx, x, y, day);
-      if (fl) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, o.pose * 34, o.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
-      else ctx.drawImage(sheet, o.pose * 34, o.row * 34, 34, 34, x - 17, y - 32, 34, 34);
-    } else if (o.type === "villager" && sheet.complete) {
+      drawFig(ctx, sheet, o.row, o.pose, x, y, fl, ss, sharp);
+    } else if (o.type === "villager") {
       const v = o.vg, x = Math.round(v.x), y = Math.round(v.y + v.bob - bridgeLift(v.x, v.y));
       figShadow(ctx, x, Math.round(v.y - bridgeLift(v.x, v.y)), day);
-      if (v.flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, v.pose * 34, v.row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
-      else ctx.drawImage(sheet, v.pose * 34, v.row * 34, 34, 34, x - 17, y - 32, 34, 34);
+      drawFig(ctx, sheet, v.row, v.pose, x, y, v.flip, ss, sharp);
     }
   }
   // 2b. smoke: from every chimney in winter, and from the campfires all year
