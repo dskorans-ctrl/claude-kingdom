@@ -875,7 +875,7 @@ class Ground {
       }
       // rivers (they widen into a mouth as they reach the sea)
       const f = sea ? seaF(sea, V(X, Y)) : -1e9;
-      const we0 = (we[i] < 16 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(12, wr[i] * 0.55) : 0)   // the river swells into pools and narrows into runs
+      const we0 = (we[i] < 16 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(5, wr[i] * 0.22) : 0)   // the river swells a little into pools and narrows into runs
         - (we[i] < 22 ? (vn(ws[i] / 60 + (wx[i] > 0 ? 31 : 0), 4.3) - 0.5) * Math.min(7, wr[i] * 0.35) : 0);   // and each bank wanders on its own in long smooth curves, so the two are never parallel
       if (we0 < 16) {
         const rr = wr[i];
@@ -1776,9 +1776,11 @@ function addFarms(world, rng, st, roads, want, water, mills, back = 2) {
     const m = spriteMeta({ id }), hpos = V(Math.round(corner.x + (corner.x < fc.x ? -m.w * 0.55 : m.w * 0.55)), Math.round(corner.y + 4));
     const hb = { x: hpos.x - m.w * 0.45, y: hpos.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 };
     const offRoad = !roads.some((r) => r.some((p2) => p2.x > hb.x - 20 && p2.x < hb.x + hb.w + 20 && p2.y > hb.y - 18 && p2.y < hb.y + hb.h + 18));
-    if (offRoad && !waters.some((wt) => polyDist(V(hpos.x, hpos.y), wt.pts) < wt.w / 2 + m.w * 0.6) && !world.blockers.some((b) => rectsHit(hb, b))) {
+    const lane = [V(hpos.x, hpos.y + 4), V(Math.round((hpos.x + p.x) / 2), Math.round((hpos.y + p.y) / 2 + 6)), p];
+    const wetLane = waters.some((wt) => lane.some((a, i) => i > 0 && wt.pts.some((q, j) => j > 0 && segX(lane[i - 1], a, wt.pts[j - 1], q))));   // never a farm track across a river with no bridge
+    if (offRoad && !wetLane && !waters.some((wt) => polyDist(V(hpos.x, hpos.y), wt.pts) < wt.w / 2 + m.w * 0.6) && !world.blockers.some((b) => rectsHit(hb, b))) {
       world.objects.push({ type: "building", id, stage: 0, x: hpos.x, y: hpos.y, m, variant: hashInt(Math.round(hpos.x) * 7919 + Math.round(hpos.y)) % 12, face: hpos.x < fc.x ? "u" : "v" });
-      world.ground.addPath([V(hpos.x, hpos.y + 4), V(Math.round((hpos.x + p.x) / 2), Math.round((hpos.y + p.y) / 2 + 6)), p], 8);
+      world.ground.addPath(lane, 8);
       world.glows.push({ x: hpos.x, y: hpos.y - m.h * 0.3, s: 0.5 });
       world.blockers.push(hb);
     }
@@ -3316,7 +3318,7 @@ function buildOverview(list) {
   };
   for (const R of LW.rivers) {
     let pts = R.pts.slice();
-    const r2 = rngOf(hashInt(R.k + 31337)), wide = [];
+    const r2 = rngOf(hashInt(R.k + 31337));
     const on = rtowns.filter((i) => polyDist(at[i], pts) < 200).sort((a, b) => nearestIdx(pts, at[a]) - nearestIdx(pts, at[b]));
     for (const i of on) {
       const zone = (p) => landGd(p, at[i]) < radii[i] + 260, a = pts.findIndex(zone);
@@ -3366,20 +3368,15 @@ function buildOverview(list) {
       if (hits(inLeg)) { const f1 = flowPath(entry, ld, r2, townObst(i)), f2 = flowPath(ld, seg[0], r2, []); inLeg = f1.pts.concat(f2.pts.slice(1)); }
       if (hits(outLeg)) { const g1 = flowPath(seg[seg.length - 1], lo, r2, []), g2 = flowPath(lo, exit, r2, townObst(i)); outLeg = g1.pts.concat(g2.pts.slice(1)); }
       const head = pts.slice(0, ia).concat(inLeg);
-      wide.push([head.length, towns[i].river.w]);
       let tail = outLeg.slice(1).concat(rest);
       if (!rest.length) { const cut = tail.findIndex((p) => seaF(L.sea, p) > 130); if (cut >= 0) tail = tail.slice(0, cut + 1); }
       pts = head.concat(seg.slice(1), tail);
       bentNear.push(i);
     }
     pts = skirt(LW.westCut(pts), (k) => 12 + 12 * k / pts.length, new Set(on));
-    let cur = 0;
-    const ws = pts.map((_, k) => { for (const [s, wv] of wide) if (k >= s) cur = Math.max(cur, wv); return Math.max(12 + 24 * k / pts.length, cur); });
-    let [up, uw] = on.length ? unloop(pts, ws) : [pts, ws];
-    const keep = despike(up, true); up = keep.map((k) => up[k]); uw = keep.map((k) => uw[k]);
-    const [cp, cw] = clip(up.map(loc), uw);
+    let [up] = on.length ? unloop(pts, pts.map(() => 0)) : [pts];
+    const keep = despike(up, true); up = keep.map((k) => up[k]);
     finals.push(up);
-    if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
   }
   const streams = [];
   for (const T of LW.tribs) {
@@ -3411,8 +3408,19 @@ function buildOverview(list) {
     // and runs right into it: on to the middle of the river it joins, so the two channels meet with no gap
     { const e = tp[tp.length - 1]; let bq = null, bd = 80; for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const a2 = c[j], b2 = c[j + 1], dx = b2.x - a2.x, dy = b2.y - a2.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((e.x - a2.x) * dx + (e.y - a2.y) * dy) / l2)), q = V(a2.x + dx * t, a2.y + dy * t), d = dist(q, e); if (d < bd) { bd = d; bq = q; } } } if (bq && bd > 1) tp = tp.concat([V(Math.round(bq.x), Math.round(bq.y))]); }
     streams.push(tp);
-    const p = tp.map(loc), [cp, cw] = clip(p, p.map((_, i) => 10 + 12 * i / p.length));
-    if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k]));
+  }
+  // Every river and stream rises narrow and widens steadily on its way down to the sea, never narrowing again; below
+  // the place where another joins it, it is at least as wide as the one that joined (a little wider)
+  {
+    const all = finals.concat(streams), ww = all.map((c) => { let s = 0; return c.map((p, k) => { if (k) s += Math.hypot(GP(p).x - GP(c[k - 1]).x, GP(p).y - GP(c[k - 1]).y); return Math.min(46, 10 + s / 220); }); });
+    for (let pass = 0; pass < 4; pass++) all.forEach((c, ci) => {
+      const e = c[c.length - 1], we = ww[ci][c.length - 1];
+      let bj = -1, bk = -1, bd = 90;
+      all.forEach((d, di) => { if (di === ci || Math.abs(d[0].x - e.x) > 1e4) return; for (let j = 0; j < d.length; j++) { const q = dist(d[j], e); if (q < bd) { bd = q; bj = di; bk = j; } } });
+      if (bj < 0) return;
+      const w = ww[bj]; for (let k = Math.max(0, bk - 1); k < w.length; k++) w[k] = Math.max(w[k], Math.min(48, we + 2));
+    });
+    all.forEach((c, ci) => { const [cp, cw] = clip(c.map(loc), ww[ci]); if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k])); });
   }
 
   // whole river courses, from the pieces they were drawn in (each course's pieces share their end points)
