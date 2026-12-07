@@ -65,8 +65,10 @@ function greenShade(g, list, day, spr, k = 1) {
   for (const o of list) if (o.type === "forest") g.drawImage(ao, o.x - 7, o.y - 3.2, 14, 6.4);
   else if (o.type === "bush") g.drawImage(ao, o.x - 8, o.y - 3.6, 16, 7.2);
   else if (o.type === "prop" && o.yard) { const rw = Math.max(5, (o.w + o.d) * 0.45); g.drawImage(ao, o.cx.x - rw, o.cx.y - rw * 0.42, rw * 2, rw * 0.84); }
-  g.globalAlpha = (0.3 + 0.14 * day) * k;   // a house sits in its own soft shade: earth darkened where the walls meet it
+  g.globalAlpha = (0.34 + 0.16 * day) * k;   // a house sits in its own soft shade: earth darkened where the walls meet it
   for (const o of list) if (o.type === "building" || o.type === "mill") { const sp = spr(o); if (!sp) continue; const rw = sp.w * 0.5, rh = rw * 0.4; g.drawImage(ao, o.x - rw, o.y - rh * 1.25, rw * 2, rh * 2); }
+  g.globalAlpha = (0.42 + 0.14 * day) * k;   // and a tight dark line right at the foot of the walls, so it stands on the ground rather than floating over it
+  for (const o of list) if (o.type === "building") { const sp = spr(o); if (!sp) continue; const rw = sp.w * 0.4, rh = rw * 0.26; g.drawImage(ao, o.x - rw, o.y - rh * 1.4, rw * 2, rh * 2); }
 }
 // fine detail at screen resolution: grey grain textures (no colour of their own) laid with "overlay" over the parts of the
 // ground they belong to, so close up the lawn shows its tussocks and the corn its drilled rows instead of a smooth wash.
@@ -203,6 +205,14 @@ function outskirtsVillage() {
   const o = data.outskirts; if (!o) return null;
   return { key: "__outskirts__", name: "Outskirts", sessions: o.sessions | 0, tokens: +o.tokens || 0, live: o.live | 0,
     live_subagents: o.subagents_live | 0, last_active: +o.last_active || 0, subagent_runs: 0, turns: 0, worktrees: 0, folders: o.folders | 0, outskirts: true };
+}
+// how weathered a town's buildings are, 0 to 3: it grows with the town's age and, faster, with the time since it was last
+// worked. A town in use is kept up; one left alone weathers (it is never ruined: see WEAR in art3d.js)
+function wearOf(key) {
+  const v = key && findVillage(key); if (!v) return 0;
+  const now = +data.generated_at || Date.now() / 1000, age = (now - (+v.first_active || now)) / 86400, idle = v.live > 0 ? 0 : (now - (+v.last_active || now)) / 86400;
+  const w = 0.3 * smooth(20, 200, age) + 0.75 * smooth(4, 75, idle);
+  return Math.min(3, Math.round(w * 3));
 }
 function findVillage(key) { if (key === "__outskirts__") return outskirtsVillage(); return data.villages.find((v) => v.key === key) || null; }
 function settlementList() { const l = data.villages.slice(); const o = outskirtsVillage(); if (o && o.sessions > 0) l.push(o); return l; }
@@ -766,6 +776,7 @@ class Ground {
         const rr = wr[i];
         if (we0 >= 0) {   // the bank: wet mud at the water, then reeds
           const t = 1 - we0 / 16;
+          if (!winter && we0 < 4) col = mulc(col, 0.78 + 0.22 * smooth(0, 4, we0));   // the bank dark and wet where the water laps it
           if (winter) {
             col = lerp(col, lerp(MUD, D[1], we0 / 10), Math.pow(t, 1.6) * 0.95);
             if (we0 < 5 && r > 0.93) col = ramp(STN, 0.5 + r * 0.4);
@@ -797,6 +808,12 @@ class Ground {
               if (depth < 0.35) { col = lerp(col, [112, 106, 78], (1 - depth / 0.35) * 0.5); if (depth < 0.2 && h(x * 3 + 5, y * 7 + 3) > 0.9) col = mulc(col, 0.82); }   // silt and stones seen through the shallows
             }
             col = lerp(col, [158, 184, 188], 0.08 + 0.3 * Math.max(0, vn(X / 90, Y / 60) - 0.25));      // the sky in it, in broad pale reaches
+            if (!winter) {   // the channel: deep and dark down the middle of the stream, pale over the shelving sides
+              const cen = 1 - Math.min(1, Math.abs(ac) / Math.max(4, rr));
+              col = lerp(col, mulc(DEEP, 0.7), 0.42 * smooth(0.35, 0.95, cen) * smooth(4, 10, rr));
+              const gl = vn(al / 3.2, ac * 1.1 + 3) * 0.8 + vn(al / 1.4, ac * 2) * 0.2;   // the sun caught on the current: a few soft glints, mid-stream
+              if (gl > 0.8 - 0.04 * cen) col = lerp(col, [226, 232, 222], Math.min(0.4, (gl - 0.8 + 0.04 * cen) * 3));
+            }
             if (!winter && we0 > -12 && we[Math.max(0, i - 5 * cw)] > we[i] + 2) {   // the far bank mirrored: trees and rushes hang upside down in the water, broken by the current
               const rf = vn(X / 7, Y / 22) * 0.7 + vn(al / 3, ac) * 0.3, k = Math.min(1, (12 + we0) / 6);
               if (rf > 0.42) col = lerp(col, [30, 50, 34], Math.min(0.55, (rf - 0.42) * 1.6) * k);
@@ -1693,7 +1710,7 @@ function emitTown(world, town, cx, cy, key) {
   for (const t of town.terraces || []) {
     const U = t.face === "u" ? t.unit.d : t.unit.w, Vd = t.face === "u" ? t.unit.w : t.unit.d, fc = ISO(t.c.u + U / 2, t.c.v + Vd / 2), pos = off(V(fc.x, fc.y));
     const m = A3.rowMeta(t.unit), uh = A3.rowSpec(t.unit).h;
-    world.objects.push({ type: "building", id: "row", unit: t.unit, face: t.face, x: pos.x, y: pos.y, m });
+    world.objects.push({ type: "building", id: "row", unit: t.unit, face: t.face, x: pos.x, y: pos.y, m, town: key });
     if (hashInt(Math.round(pos.x * 13 + pos.y)) % 3) world.glows.push({ x: pos.x - (t.face === "u" ? U * 0.6 : -U * 0.1) - Vd * 0.3, y: pos.y - uh * 0.55 - (U + Vd) / 4, s: 0.42 });
     world.blockers.push({ x: pos.x - (U + Vd) / 2, y: pos.y - (U + Vd) / 2 - uh, w: U + Vd, h: (U + Vd) / 2 + uh });
   }
@@ -3676,7 +3693,7 @@ class Tiles {
 function spriteFor(o, ss) {
   return o.type === "forest" ? (o.lone ? A3.tree(o.n % 12, ss) : A3.grove(o.n % 10, ss))
     : o.type === "bush" ? A3.bush(o.n % 12, ss)
-    : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0))
+    : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss, wearOf(o.town)) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0, o.cons ? 0 : wearOf(o.town)))
     : o.type === "wall" ? A3.wall(o.pa, o.pb, o.kind, ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0)
     : o.type === "tower" ? A3.tower(o.kind, o.tall, ss)
     : o.type === "gatehouse" ? A3.gatehouse(o, ss)

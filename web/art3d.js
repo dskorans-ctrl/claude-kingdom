@@ -70,14 +70,18 @@ const A3 = (() => {
   // ---------------------------------------------------------------- materials: albedo at a point on a face
   // s runs along the face from its left end on screen, t is height (walls) or distance up the slope (roofs)
   // each building is new, middling or old: old ones take the weathered textures, and every roof has its own tint
-  const aged = (seed, k) => hash(seed, 77) < 0.5 && hasTex(k + "_old") ? k + "_old" : k;
+  // WEAR (0 to 1): how long the town has stood, and how long since anyone worked in it. A town left alone does not fall
+  // down, but it goes on weathering: grime and damp climb the walls, ivy takes the corners, render flakes off the stone,
+  // moss spreads over the roofs and tiles slip. Set while a building is drawn (see building and row below).
+  let WEAR = 0;
+  const aged = (seed, k) => (hash(seed, 77) < 0.5 + WEAR * 0.5) && hasTex(k + "_old") ? k + "_old" : k;
   const tintOf = (seed, base, to = [128, 104, 84], lo = 0) => { const a = hash(seed, 91), b = hash(seed, 93); return mul(mix(base, to, lo + b * 0.35), 0.84 + 0.26 * a); };
   // weather on top of every material: damp blotches and rain streaks, mud splashed up the foot and moss in it,
   // patched and lichened roofs. Old buildings (half of them) carry twice as much.
   const WEATHERED = new Set(["plaster", "timber", "brick", "siding", "stone", "planks", "logs"]);
   function matColor(m, s, t, f, seed) {
     let c = matColor0(m, s, t, f, seed);
-    const k = m.k, old = (hash(seed, 77) < 0.5 ? 1 : 0.45) * (m.fresh ? 0.4 : 1);
+    const k = m.k, old = Math.min(2.2, (hash(seed, 77) < 0.5 ? 1 : 0.45) * (m.fresh ? 0.4 + 0.6 * WEAR : 1) * (1 + 1.3 * WEAR));
     if (f.wall && WEATHERED.has(k)) {
       const fz = t - f.zb, tz = f.top != null ? f.top - t : 99;
       const dp = vn(s / 6.5 + seed * 0.31, t / 8.5);                                          // damp: broad dark blotches, greener low down
@@ -88,6 +92,11 @@ const A3 = (() => {
       if (fz < 3.2 && vn(s / 2.6 + 7, t / 1.6) > 0.58) c = mix(c, [84, 100, 56], 0.42 * old * (1 - fz / 3.2));   // moss and weeds in the splash zone
       const fd = vn(s / 11 + 3, t / 13 + seed * 0.2);                                         // sun-faded patches
       if (fd > 0.68) c = mix(c, [196, 186, 164], (fd - 0.68) * 0.6 * old);
+      if (WEAR > 0.2) {
+        if (k === "plaster" && vn(s / 3.2 + seed * 0.7, t / 2.6) > 0.8 - 0.14 * WEAR) c = mix(c, hash(Math.floor(s / 2), Math.floor(t / 1.5) + seed) < 0.5 ? [150, 118, 96] : [132, 126, 116], 0.7);   // render flaked off, the brick and stone showing
+        const iv = vn(s / 4.5 + seed * 1.3, t / 5) + (hash(seed, 55) < 0.25 + 0.5 * WEAR ? 0 : -1);   // ivy up some of the walls, from the ground
+        if (iv > 0.56 && fz < 4 + 16 * WEAR * vn(s / 2 + 5, seed)) c = mix(c, vn(s * 1.7, t * 1.7) > 0.5 ? [58, 82, 40] : [84, 108, 52], Math.min(0.85, (iv - 0.56) * 5));
+      }
     } else if (f.roof && (k === "tile" || k === "slate" || k === "shingle" || k === "thatch")) {
       const pi = Math.floor(s / 6.5), pj = Math.floor(t / 5.5), ph = hash(pi * 31 + pj, seed + 3);
       if (ph < 0.05 * old * 2) c = k === "thatch" ? mix(c, [196, 172, 112], 0.45) : mul(c, ph < 0.04 * old ? 0.78 : 1.16);   // a patch mended with newer stuff
@@ -102,6 +111,11 @@ const A3 = (() => {
       else if (bl < 0.26 && k !== "thatch") c = mix(c, [190, 176, 150], (0.26 - bl) * 0.6 * old);   // sun-bleached
       const rs = vn(s / 1.5 + seed, t / 12);
       if (rs > 0.64) c = mul(c, 1 - (rs - 0.64) * 0.55);
+      if (WEAR > 0.2) {
+        const mo = vn(s / 5 + seed * 0.9, t / 4 + 1);   // moss spreading in cushions over the roof
+        if (mo > 0.68 - 0.16 * WEAR) c = mix(c, vn(s * 2, t * 2) > 0.5 ? [92, 106, 58] : [118, 124, 70], Math.min(0.6, (mo - 0.68 + 0.16 * WEAR) * 3) * WEAR);
+        if (k !== "thatch" && hash(Math.floor(s / 4.4) * 13 + Math.floor(t / 3.8), seed + 7) > 0.985 - 0.035 * WEAR) c = mul(c, 0.5);   // a slipped tile, the dark batten showing
+      }
     }
     return c;
   }
@@ -1410,13 +1424,13 @@ const A3 = (() => {
     meta,
     frameStart: (ms) => { deadline = performance.now() + ms; },
     pending: () => performance.now() > deadline,
-    building: (id, stage, variant, face, season, level = 0) => get(`b${id}|${stage}|${variant}|${face}|${season}|${level}`, () => {
+    building: (id, stage, variant, face, season, level = 0, wear = 0) => get(`b${id}|${stage}|${variant}|${face}|${season}|${level}|${wear}`, () => {
       let m = building3(modelOf(id, stage, variant), level);
       if (face === "u") m = m.mirror();
-      return render(m, season);
+      WEAR = wear / 3; try { return render(m, season); } finally { WEAR = 0; }
     }),
-    row: (u, face, season) => get(`r${u.w}|${u.d}|${u.v}|${!!u.back}|${!!u.shop}|${face}|${season}`, () => {
-      let m = rowModel(u); if (face === "u") m = m.mirror(); return render(m, season);
+    row: (u, face, season, wear = 0) => get(`r${u.w}|${u.d}|${u.v}|${!!u.back}|${!!u.shop}|${face}|${season}|${wear}`, () => {
+      let m = rowModel(u); if (face === "u") m = m.mirror(); WEAR = wear / 3; try { return render(m, season); } finally { WEAR = 0; }
     }),
     rowSpec,
     rowMeta: (u) => { const sp = rowSpec(u); const w = sp.w, d = sp.d, top = sp.h + (sp.roof === "v" ? sp.w * 0.72 : sp.d * 0.42) + 2; return { w: Math.round(w + d), h: Math.round((w + d) / 2 + top), ax: Math.round((w + d) / 2), ay: Math.round((w + d) / 2 + top), U: w, V: d }; },
