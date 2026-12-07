@@ -3194,7 +3194,7 @@ const HAND = {
     [[-358, -1778], [-476, -1590], [-593, -1402], [-687, -1213], [-760, -1049]],   // the north-east branch
     [[-2876, -1449], [-2640, -1378], [-2358, -1284], [-1981, -1166], [-1558, -1082], [-1134, -1025], [-770, -1040]],   // from the hill north-west of the west town
     [[-1252, -343], [-1040, -310], [-805, -333], [-570, -329], [-400, -338]],   // from the hill east of the west town
-    [[-1450, -215], [-1570, -120], [-1700, -20], [-1840, 90], [-1972, 227]],   // from the same hill, south-west into the west town's river
+    [[-1450, -215], [-1560, -150], [-1680, -100], [-1790, -50]],   // from the same hill, south-west into the west town's river
     [[-1464, 1714], [-1700, 1700], [-1923, 1695], [-2150, 1705], [-2363, 1723], [-2584, 1803], [-2737, 1900]],   // from the woods south of Kingdom Village, west into it
   ],
 };
@@ -3400,9 +3400,9 @@ function buildOverview(list) {
       if (!f.ok) continue;
       tp = smoothCourse(tp.concat(f.pts.slice(1)), tp.concat(f.pts.slice(1)).map(() => 0))[0];
     }
-    // a stream ends where it first meets a river: it never leaves a river and comes back to it (a loop round an island
-    // of land), and one that starts on a river is no stream at all
-    const meets = (k) => finals.concat(streams).some((c) => Math.abs(c[0].x - tp[k].x) < 1e4 && (polyDist(tp[k], c) < 18 || (k > 0 && c.some((q, j) => j > 0 && segX(tp[k - 1], tp[k], c[j - 1], q)))));
+    // a stream ends where it first comes near a river: it never runs on alongside it, nor leaves a river and comes back
+    // to it (a loop round an island of land), and one that starts on a river is no stream at all
+    const meets = (k) => finals.concat(streams).some((c) => Math.abs(c[0].x - tp[k].x) < 1e4 && (polyDist(tp[k], c) < 60 || (k > 0 && c.some((q, j) => j > 0 && segX(tp[k - 1], tp[k], c[j - 1], q)))));
     { let k = 0; while (k < tp.length - 1 && !meets(k)) k++; tp = tp.slice(0, k + 1); }
     // and it rises well away from any other water, so it never looks like a branch leaving a river
     { const others = finals.concat(streams), gap = (q) => Math.min(...others.filter((c) => Math.abs(c[0].x - q.x) < 1e4).map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
