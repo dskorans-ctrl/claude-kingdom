@@ -327,6 +327,51 @@ function hash64(str) { let a = 2166136261 >>> 0, b = 5381; for (let i = 0; i < s
 // Painted per pixel from distance fields: every road and river knows how far each pixel is from its edge,
 // so roads get frayed verges, wheel ruts and cobbles, rivers get muddy banks, reeds, depth and flow lines,
 // and the meadow gets soft relief lit by the same north-west sun as the buildings.
+// A lane, track or footpath that ends on another road does not meet it square: it swings round in a curve and runs
+// into the road along it, the way carts turn. Each such end is replaced by a curve from a little way back up the branch
+// (leaving in the branch's own direction) to a point a little way along the road (arriving in the road's direction).
+// Worked in ground space (screen y doubled), so the curve is round on the ground and not squashed by the view.
+function mergedPaths(paths) {
+  const G = (p) => V(p.x, p.y * 2), S = (g) => V(g.x, g.y / 2);
+  const out = paths.map(([pts, w, pv, wide]) => [pts.slice(), w, pv, wide]);
+  const near = (gp, skip) => {   // the nearest point on any other track: where, how far, its direction, its half-width
+    let best = null;
+    out.forEach(([pts, w], j) => { if (j === skip) return; for (let k = 0; k < pts.length - 1; k++) {
+      const a = G(pts[k]), b = G(pts[k + 1]), dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((gp.x - a.x) * dx + (gp.y - a.y) * dy) / L2)), q = V(a.x + dx * t, a.y + dy * t), d = Math.hypot(gp.x - q.x, gp.y - q.y);
+      if (!best || d < best.d) { const l = Math.sqrt(L2); best = { q, d, tx: dx / l, ty: dy / l, hw: w / 2, j }; }
+    } });
+    return best;
+  };
+  const mergeEnd = (pts, w, j) => {   // works on the path's last point; the caller reverses it for the first
+    const P = G(pts[pts.length - 1]), r = near(P, j);
+    if (!r || r.d > r.hw + 10 || r.hw < w / 2 * 0.8) return pts;   // not ending on a road, or ending on a lesser one
+    const L = Math.max(30, Math.min(80, w * 3 + 24));
+    let k = pts.length - 1, run = 0;
+    while (k > 0 && run < L) { run += Math.hypot(G(pts[k]).x - G(pts[k - 1]).x, G(pts[k]).y - G(pts[k - 1]).y); k--; }
+    if (k <= 0 && run < L * 0.6) return pts;   // too short a branch to bend
+    const Q = G(pts[k]), bl = Math.hypot(P.x - Q.x, P.y - Q.y) || 1, bx = (P.x - Q.x) / bl, by = (P.y - Q.y) / bl;
+    const c = bx * r.tx + by * r.ty;
+    if (Math.abs(c) > 0.75) return pts;   // already running in along the road
+    let sg = Math.abs(c) > 0.12 ? Math.sign(c) : (hashInt(Math.round(P.x) * 31 + Math.round(P.y)) & 1 ? 1 : -1);
+    let M = null;
+    for (const s2 of [sg, -sg]) {   // a point along the road; the other way if the road ends before it
+      const m = V(r.q.x + r.tx * s2 * run * 0.85, r.q.y + r.ty * s2 * run * 0.85), rm = near(m, j);
+      if (rm && rm.j === r.j && rm.d < rm.hw * 0.6 + 3) { M = m; break; }
+    }
+    if (!M) return pts;
+    const C = r.q, curve = [];
+    for (let i = 1; i <= 8; i++) { const t = i / 8, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t; curve.push(S(V(a * Q.x + b * C.x + d * M.x, a * Q.y + b * C.y + d * M.y))); }
+    return pts.slice(0, k + 1).concat(curve);
+  };
+  out.forEach((e, j) => {
+    const [pts, w, pv] = e; if (pv || pts.length < 2) return;
+    let p2 = mergeEnd(pts, w, j);
+    p2 = mergeEnd(p2.slice().reverse(), w, j).reverse();
+    e[0] = p2;
+  });
+  return out;
+}
 class Ground {
   constructor(w, h, seed, cell = CELL) { this.cell = cell; this.w = w; this.h = h; this.cw = Math.ceil(w / cell); this.ch = Math.ceil(h / cell); this.seed = (seed % 1000) * 0.137; this.paths = []; this.plazas = []; this.fields = []; this.water = []; this.rock = []; this.wear = []; this.canvas = null; this.season = ""; }
   addPath(pts, width, paved, wide = 1) {   // earth tracks are rounded off (two passes of corner cutting), so a bend never shows as a kink
@@ -360,7 +405,7 @@ class Ground {
     };
     // pe2: how far past the edge of the nearest *other* track, so where two meet the corners can be rounded off and worn
     const pe2 = new Float32Array(N).fill(1e9), pid = new Int32Array(N).fill(-1);
-    this.paths.forEach(([pts, width, paved, wide], j) => field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1) * (width >= 12 ? 1.22 : 1), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; }, (i, e) => {
+    mergedPaths(this.paths).forEach(([pts, width, paved, wide], j) => field(pe, pr, pts, paved ? width / 2 : width / 2 * (wide || 1) * (width >= 12 ? 1.22 : 1), paved ? 9 : 16, (i) => { pv[i] = paved ? 1 : 0; }, (i, e) => {
       if (pid[i] === j) return;
       if (e < pe[i]) { if (pid[i] >= 0 && pe[i] < pe2[i]) pe2[i] = pe[i]; pid[i] = j; } else if (e < pe2[i]) pe2[i] = e;
     }));   // dirt tracks are painted half as wide again as the lane they follow
@@ -435,7 +480,7 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b]) => P([c]) + "|" + r(a) + "|" + r(b)).join(";")).join("/")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex33" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex34" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
@@ -674,8 +719,8 @@ class Ground {
         }
       }
       // roads
-      const e2 = pe2[i], jn = e2 < 30 ? 1 - smooth(-6, 26, e2) : 0;   // jn: how deep in a junction, where another track meets this one
-      const e = e2 < 30 ? (() => { const a = pe[i], kk = 14, hh = Math.max(kk - Math.abs(a - e2), 0) / kk; return Math.min(a, e2) - hh * hh * kk * 0.25; })() : pe[i];   // a smooth minimum: the inside corners filled in a curve, as carts cut them
+      const e2 = pe2[i], jn = e2 < 30 ? 1 - smooth(-6, 26, e2) : 0;   // (smooth minimum below: kk sets how round the corners are)   // jn: how deep in a junction, where another track meets this one
+      const e = e2 < 30 ? (() => { const a = pe[i], kk = 22, hh = Math.max(kk - Math.abs(a - e2), 0) / kk; return Math.min(a, e2) - hh * hh * kk * 0.25; })() : pe[i];   // a smooth minimum: the inside corners filled in a curve, as carts cut them
       const rr = pr[i];
       if (e < 13 + rr * 0.5 + 12) {
         const fk = pv[i] ? 1 : Math.min(1, 0.35 + rr / 9);   // a narrow footpath frays less, or it would be frayed away
@@ -2404,8 +2449,8 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     if (built) { const rl = Math.hypot(rd.x, rd.y) || 1; world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: rd.x / rl, dy: rd.y / rl, ww: water.w }); continue; }
     world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: n.x, dy: n.y, ww: water.w });
     // and the road is bent to meet it head on: a straight run onto each end of the bridge
-    const reach = len / 2 + 34, A = SP(V(gx.x - n.x * reach, gx.y - n.y * reach)), B = SP(V(gx.x + n.x * reach, gx.y + n.y * reach));
-    const far = (q) => Math.hypot(GP(q).x - gx.x, GP(q).y - gx.y) > reach * 1.9;   // the road rejoins its old course well back, so the turn onto the bridge is gentle
+    const reach = len / 2 + 56, A = SP(V(gx.x - n.x * reach, gx.y - n.y * reach)), B = SP(V(gx.x + n.x * reach, gx.y + n.y * reach));
+    const far = (q) => Math.hypot(GP(q).x - gx.x, GP(q).y - gx.y) > reach * 2.6;   // the road rejoins its old course well back, so the turn onto the bridge is gentle
     let W0 = null;
     const arrs = new Set([pts]); for (const [gp] of world.ground.paths) arrs.add(gp);
     // the painted track is the road rounded off (see addPath), so its points are not the road's own: find it by where it crosses this water
@@ -2419,9 +2464,9 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
       const U = s0 > 0 ? arr[s0 - 1] : null, W = s1 < arr.length ? arr[s1] : null, cap = reach - len / 2 - 4;
       const bend = (U, P, Wp) => {
         if (!U || !Wp) return [P];
-        const gu = GP(U), gp = GP(P), gw = GP(Wp), du = Math.hypot(gu.x - gp.x, gu.y - gp.y) || 1, dw = Math.hypot(gw.x - gp.x, gw.y - gp.y) || 1, d = Math.min(du * 0.45, dw * 0.45, cap);
+        const gu = GP(U), gp = GP(P), gw = GP(Wp), du = Math.hypot(gu.x - gp.x, gu.y - gp.y) || 1, dw = Math.hypot(gw.x - gp.x, gw.y - gp.y) || 1, d = Math.min(du * 0.7, dw * 0.7, cap);
         const p1 = V(gp.x + (gu.x - gp.x) * d / du, gp.y + (gu.y - gp.y) * d / du), p2 = V(gp.x + (gw.x - gp.x) * d / dw, gp.y + (gw.y - gp.y) * d / dw), out = [];
-        for (let k = 0; k <= 6; k++) { const t = k / 6, a = (1 - t) ** 2, b = 2 * t * (1 - t), c = t * t; out.push(SP(V(a * p1.x + b * gp.x + c * p2.x, a * p1.y + b * gp.y + c * p2.y))); }
+        for (let k = 0; k <= 10; k++) { const t = k / 10, a = (1 - t) ** 2, b = 2 * t * (1 - t), c = t * t; out.push(SP(V(a * p1.x + b * gp.x + c * p2.x, a * p1.y + b * gp.y + c * p2.y))); }
         return out;
       };
       let run = [...(U ? [U] : []), ...bend(U, A, B), ...bend(A, B, W), ...(W ? [W] : [])], dense = [run[0]];
