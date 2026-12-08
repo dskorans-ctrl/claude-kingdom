@@ -1085,7 +1085,12 @@ class Ground {
           if (jt) c2 = lerp(mulc(c2, 0.55), mulc(earth, 0.7), 0.5);
           if (!TXC && z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
           const mud = vn(X / 22, Y / 16) * 0.65 + vn(X / 5, Y / 5) * 0.35, m = mud - 0.6 + z * 0.42;   // earth and dust trodden over the setts, thickest at the rim
-          if (!winter && m > 0) { if (jt || m > 0.12) { const ma = Math.min(0.92, jt ? 0.5 + m * 3 : (m - 0.12) * 4); c2 = lerp(c2, lerp(earth, SANDY, 0.2), ma); cobK *= 1 - ma; } else { c2 = lerp(c2, earth, m * 2); cobK *= 1 - m * 1.5; } }
+          if (!winter && m > 0) {   // earth takes the joints first, then whole stones one by one (each sunk a little deeper or higher), so its edge follows the setts instead of smearing over them
+            const sunk = 0.17 + (cobId || 0) * 0.24;
+            if (jt) { const ma = Math.min(0.92, 0.5 + m * 3); c2 = lerp(c2, lerp(earth, SANDY, 0.2), ma); cobK *= 1 - ma; }
+            else if (m > sunk) { const ma = Math.min(0.92, 0.7 + (m - sunk) * 3); c2 = lerp(c2, lerp(earth, SANDY, 0.2), ma); cobK *= 1 - ma; }
+            else { c2 = lerp(c2, earth, m * 0.7); cobK *= 1 - m * 0.5; }
+          }
           if (!winter && zr > 0.72 && jt && h(x * 3 + 7, y * 5 + 1) > 0.8) c2 = lerp(c2, G[2], 0.6);   // weeds in the joints towards the edge
           if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
           col = c2;
@@ -1163,10 +1168,11 @@ class Ground {
             if (!winter) {
               col = lerp(col, [120, 130, 128], 0.1 * smooth(-3.2, -2.1, we0));                                   // a faint wet sheen along it
             }
-            col = lerp(col, [40, 36, 30], 0.55 * smooth(-2, -0.7, we0));                                   // the waterline
+            col = lerp(col, [40, 36, 30], 0.5 * smooth(-2.9, -0.1, we0));                                   // the waterline: ramped over a few ground cells, so it never steps from cell to cell
           }
         }
       }
+      if (!winter && we0 >= 0 && we0 < 2.2) col = lerp(col, [40, 36, 30], 0.5 * (1 - smooth(0, 2.2, we0)));   // the waterline carried a little onto the bank, so water and bank meet without a step
       if (sea) {
         if (f > -60) {
           const riv = we0 < 0 ? 1 : we0 < 6 ? 1 - we0 / 6 : 0;            // how much of this is the river's own water
