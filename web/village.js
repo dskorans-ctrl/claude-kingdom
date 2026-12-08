@@ -144,7 +144,9 @@ const FIG_K = 1.32;
 // a person: the painted 3D figure (body from the row, unless given; tone from the row), or the old pixel sheet while it is being made
 function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = pose) {
   A3.detail(sharp ? "hi" : "lo");
-  const sp = A3.figure(body ?? Math.floor(row / 6) % 3, row % 6, figPose, !!flip, ss);
+  const bd = body ?? Math.floor(row / 6) % 3;
+  let sp = A3.figure(bd, row % 6, figPose, !!flip, ss);
+  if (!sp) for (const q of [0, 1, 4, 2]) if ((sp = A3.figurePeek(bd, row % 6, q, !!flip, ss))) break;   // its pose not made yet: the same person standing, rather than the old pixel sheet
   if (sp) { ctx.drawImage(sp.c, x + sp.ox * FIG_K, y + sp.oy * FIG_K, sp.w * FIG_K, sp.h * FIG_K); return; }
   if (!sheet.complete) return;
   if (flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
@@ -1991,6 +1993,18 @@ function drawLamp(g, o, ssn) {
 }
 function drawCampfire(g, o, t) {
   const x = o.x, y = o.y;
+  if (PROP_SPR.pit && PROP_SPR.seat) {   // the painted fire pit and log seats round it
+    const P = PROP_SPR.pit, S = PROP_SPR.seat, pw = 17, ph = pw * P.height / P.width;
+    const seats = [];
+    for (let k = 0; k < o.seats; k++) { const a = (o.seed % 7) + k * 2.1; seats.push({ a, sx: x + Math.cos(a) * 16, sy: y + Math.sin(a) * 8 }); }
+    const seat = (q) => { const sw = 13, sh = sw * S.height / S.width, fl = (Math.round(q.a * 10) % 2) === 0;
+      g.fillStyle = "rgba(20,18,12,0.22)"; g.beginPath(); g.ellipse(q.sx + 1, q.sy + 1, 6, 1.8, 0, 0, Math.PI * 2); g.fill();
+      g.save(); g.translate(q.sx, q.sy); if (fl) g.scale(-1, 1); g.drawImage(S, -sw / 2, -sh * 0.62, sw, sh); g.restore(); };
+    for (const q of seats) if (q.sy < y) seat(q);   // the seats behind the fire, the pit, then the ones in front
+    g.drawImage(P, x - pw / 2, y - ph * 0.55, pw, ph);
+    for (const q of seats) if (q.sy >= y) seat(q);
+    return;
+  }
   g.fillStyle = "rgba(40,32,24,0.55)"; g.beginPath(); g.ellipse(x, y, 7.5, 3.6, 0, 0, Math.PI * 2); g.fill();   // the ash
   for (let i = 0; i < 9; i++) {                                                                                  // the ring of stones
     const a = i / 9 * Math.PI * 2 + o.seed, sx = x + Math.cos(a) * 7.2, sy = y + Math.sin(a) * 3.5;
@@ -2007,6 +2021,18 @@ function drawCampfire(g, o, t) {
 }
 function drawFlames(g, o, t) {
   const x = o.x, y = o.y - 1;
+  if (PROP_SPR.flame) {   // painted flames, a few tongues flickering and swaying, added onto what is behind them
+    const F = PROP_SPR.flame; g.save(); g.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 3; i++) {
+      const f = Math.sin(t * 11 + i * 1.9 + o.seed) * 0.5 + Math.sin(t * 17.3 + i * 2.3) * 0.3, h = (i === 1 ? 10.5 : 7) * (1 + f * 0.18), w = h * F.width / F.height * (1 - f * 0.08);
+      g.globalAlpha = i === 1 ? 0.95 : 0.7;
+      g.save(); g.translate(x + (i - 1) * 2.2, y + 0.6); g.rotate((i - 1) * 0.22 + f * 0.06); if ((i + Math.floor(t * 6)) % 2) g.scale(-1, 1);
+      g.drawImage(F, -w / 2, -h, w, h); g.restore();
+    }
+    g.restore();
+    if (Math.sin(t * 3 + o.seed) > 0.6) { g.fillStyle = "rgba(255,200,90,0.9)"; g.fillRect(x + Math.sin(t * 7) * 3, y - 11 - ((t * 9) % 6), 0.8, 0.8); }   // a spark
+    return;
+  }
   for (let i = 0; i < 4; i++) {
     const f = Math.sin(t * 11 + i * 1.9 + o.seed) * 0.5 + Math.sin(t * 17.3 + i) * 0.3, h = 6 + f * 2.2 - Math.abs(i - 1.5) * 1.2, dx = (i - 1.5) * 1.5;
     g.fillStyle = i % 2 ? "rgba(255,120,30,0.9)" : "rgba(255,170,60,0.9)";
@@ -5674,6 +5700,14 @@ function draw(dt, dpr, vs) {
     ctx.setTransform(s, 0, 0, s, tx, ty);
     ctx.globalAlpha = Math.min(1, k * 1.3) * 0.6;   // (the windows and lamps light themselves now: these are the general warmth about the houses)
     for (const gl of world.glows) if (gl.x > view.x && gl.x < view.x + view.w && gl.y > view.y && gl.y < view.y + view.h) ctx.drawImage(gt, gl.x - 32 * gl.s, gl.y - 25.6 * gl.s, 64 * gl.s, 51.2 * gl.s);
+    if (world.jobs) {   // lamplight from a tavern door over the crowd outside it
+      const seen = new Set(); ctx.globalAlpha = Math.min(1, k * 1.3) * 0.9;
+      for (const w of world.jobs.all) if (w.kind === "reveller" && !w.hidden && !seen.has(w.tav)) { seen.add(w.tav);
+        const x = w.tav.x, y = w.tav.y + 6, rg = ctx.createRadialGradient(x, y, 1, x, y, 34);
+        rg.addColorStop(0, "rgba(255,186,104,0.75)"); rg.addColorStop(0.45, "rgba(240,150,70,0.32)"); rg.addColorStop(1, "rgba(220,120,50,0)");
+        ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.55); ctx.translate(-x, -y); ctx.fillStyle = rg; ctx.fillRect(x - 34, y - 34, 68, 68); ctx.restore(); }
+      ctx.globalAlpha = Math.min(1, k * 1.3) * 0.6;
+    }
     for (const o of list) if (o.type === "campfire") { const f = 1.1 + 0.12 * Math.sin(tnow * 9 + o.seed) + 0.06 * Math.sin(tnow * 23); ctx.drawImage(gt, o.x - 32 * f, o.y - 6 - 25.6 * f, 64 * f, 51.2 * f); }
     nightLights(ctx, list, spriteOf, k, tnow, gt);
     ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -5868,8 +5902,11 @@ function faunaTick(F, dt, movers) {
 // painted animals (assets/gen/animals, generated with Summer): each drawn at its height against a person (about 17 world
 // units), feet on the ground; they face right and are flipped to go left. Without them the code-drawn ones are used.
 const ANIMAL_SPR = {}, ANIMAL_H = { bear: 10.2, cow: 13, deer: 12, stag: 17, dog: 5.8, goat: 9.2, hen: 3.9, pig: 8.2, sheep: 8.7, wolf: 8.2, "duck-mallard": 3.2, "duck-white": 3.3, cave: 44 };
+const PROP_SPR = {}, PROP_IMG = { pit: "kv-campfire-pit", seat: "kv-log-seat", flame: "kv-flame" };   // painted campfire pieces (assets/gen/props)
 function loadAnimals(base = "assets/gen/animals/") {
-  return Promise.all(Object.keys(ANIMAL_H).map((k) => new Promise((res) => { const i = new Image(); i.onload = () => { ANIMAL_SPR[k] = i; res(); }; i.onerror = () => res(); i.src = base + "kv-animal-" + k + ".png"; })));
+  const one = (src, set) => new Promise((res) => { const i = new Image(); i.onload = () => { set(i); res(); }; i.onerror = () => res(); i.src = src; });
+  return Promise.all(Object.keys(ANIMAL_H).map((k) => one(base + "kv-animal-" + k + ".png", (i) => { ANIMAL_SPR[k] = i; }))
+    .concat(Object.entries(PROP_IMG).map(([k, f]) => one("assets/gen/props/" + f + ".png", (i) => { PROP_SPR[k] = i; }))));
 }
 // one painted animal at (0, 0) of the current transform: o.h world units tall, o.lean radians, o.sx/o.sy squash, o.lift
 function drawAnimal(g, key, a, o = {}) {
@@ -6081,13 +6118,13 @@ function jobsFor(world) {
     const doorOf = (o) => (o.door != null && g.pts[o.door]) ? o.door : nearNode(g, o);
     const homes = g.doors && g.doors.length ? g.doors : [0];
     const station = (o, kind) => { const d = g.pts[doorOf(o)], side = o.x < d.x ? 1 : -1; return { kind, o, x: d.x + side * 7, y: d.y + 2, flip: side > 0, st }; };
-    if (smithy) { const s = station(smithy, "smith"); J.stations.push(s); mk("smith", st, { at: s, body: 1, row: 2 }); }
-    if (tanner) { const s = station(tanner, "tanner"); J.stations.push(s); mk("tanner", st, { at: s, body: 0, row: 4 }); }
+    if (smithy) { const s = station(smithy, "smith"); J.stations.push(s); mk("smith", st, { at: s, body: 1, row: 2, x: s.x, y: s.y, wait: 0 }); }
+    if (tanner) { const s = station(tanner, "tanner"); J.stations.push(s); mk("tanner", st, { at: s, body: 0, row: 4, x: s.x, y: s.y, wait: 0 }); }
     if (mine) {
       const mouth = V(mine.x, mine.y + 6), nn = nearNode(g, mouth);
       for (let k = 0; k < 2 + (st.size > 12 ? 1 : 0); k++) mk("miner", st, { mouth, nn, home: homes[R.int(homes.length)], drop: smithy ? doorOf(smithy) : null, wait: 3 + k * 14 });
     }
-    if (tavern) { const d = g.pts[doorOf(tavern)]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
+    if (tavern) { const d = g.pts[doorOf(tavern)]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { tav: d, spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
   }
   return J;
 }
@@ -6154,7 +6191,7 @@ function jobsTick(world, J, dt) {
       } else w.pose = w.t % 1.4 < 0.7 ? 23 : 24;
     } else if (w.kind === "reveller") {
       const on = evening && weather.kind !== "storm" && (w.k < 3 || h >= 19.5);
-      w.hidden = !on; if (!on) { w.wait = 15; continue; }
+      w.hidden = !on; if (!on) { w.wait = 2 + Math.random() * 3; continue; }
       w.ph += dt; const m = (w.ph + w.k * 1.7) % 9;
       w.x = w.spot.x + (m > 6 ? Math.sin(w.ph * 3) * 2.5 : 0); w.y = w.spot.y;
       w.pose = m < 2 ? 20 : m < 6 ? (w.k % 3 === 0 ? 2 : 6) : (Math.floor(w.ph * 4) % 2);   // drinking, sitting or chatting, and a dance

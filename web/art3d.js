@@ -2100,6 +2100,7 @@ const A3 = (() => {
     watermill: (axis, side, fr, season) => get(`wm${axis}${side}|${fr}|${season}`, () => render(watermillModel(axis, side, fr), season)),
     WM_FR,
     cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, fine(2, () => render(turned(cartModel(load), dir), season))),
+    figurePeek: (body, tone, pose, flip, season) => cache.get(OUT + `fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`) || null,   // only if already made
     figure: (body, tone, pose, flip, season) => get(`fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`, fine(3, () => { let m = figureModel(body, tone, pose); if (flip) m = m.mirror(); return render(m, season); })),
   };
 })();
