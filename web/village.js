@@ -1967,7 +1967,35 @@ class Terrain {
       if (!(H[j * nx + i] || H[j * nx + i + 1] || H[(j + 1) * nx + i] || H[(j + 1) * nx + i + 1] || SH[j * nx + i] || SH[(j + 1) * nx + i + 1])) continue;
       tri(i, j, i + 1, j, i, j + 1, 0); tri(i + 1, j, i + 1, j + 1, i, j + 1, 1);
     }
+    this.texture(g, c, season);
     this.canvas = c; this.season = season;
+  }
+  // the facets given a surface, pixel by pixel, from what each already is: rock is scored by gullies running down the
+  // slope and banded by its strata, with grit; grass takes the meadow's own painted texture; snow is wind-rippled
+  texture(g, c, season) {
+    const W = c.width, Hh = c.height; if (!W || !Hh) return;
+    const im = g.getImageData(0, 0, W, Hh), d = im.data, S = T_SCALE, x0 = this.bx0, y0 = this.by0, sd = (this.seed % 997) * 1.7;
+    const TG = A3.hasTex("grass") && season !== "winter", GM = TG ? A3.texMean("grass") : null;
+    for (let py = 0; py < Hh; py++) for (let px = 0; px < W; px++) {
+      const o = (py * W + px) * 4; if (d[o + 3] < 8) continue;
+      const r = d[o], gg = d[o + 1], b = d[o + 2], X = x0 + (px + 0.5) / S, Y = y0 + (py + 0.5) / S, L = (r + gg + b) / 3;
+      let k;
+      if (b > r + 14 && L > 120 || L > 200) {   // snow
+        k = 0.95 + 0.07 * fvn(X / 14 + sd, Y / 5) + 0.03 * fvn(X / 3, Y / 2);
+      } else if (gg > r + 4 && gg > b + 10) {   // grass and scrub on the gentle slopes
+        if (TG) { const t = A3.texAt("grass", X * 1.3, Y * 2.6); const m = 0.55; d[o] = r * (1 - m + m * t[0] / GM[0]); d[o + 1] = gg * (1 - m + m * t[1] / GM[1]); d[o + 2] = b * (1 - m + m * t[2] / GM[2]); }
+        k = 0.9 + 0.2 * fvn(X / 22 + sd, Y / 16);
+        if (fvn(X / 5 + 3, Y / 4) > 0.74) k *= 0.82;   // clumps of scrub
+      } else {   // rock
+        const wx = X + 26 * (fvn(X / 46 + sd, Y / 30) - 0.5) + 9 * (fvn(X / 13, Y / 11 + sd) - 0.5);   // the gullies wander and branch
+        const gully = 0.65 * fvn(wx / 8 + sd, Y / 20) + 0.35 * fvn(wx / 3.5 + 5, Y / 9), strata = fvn(X / 70 + sd, (Y + 8 * fvn(X / 30, Y / 50)) / 3.2), grit = fvn(X / 1.6, Y / 1.6);
+        k = 0.8 + 0.3 * gully + 0.1 * (strata - 0.5) + 0.1 * (grit - 0.5);
+        k *= 0.84 + 0.16 * smooth(0.2, 0.42, gully);   // the cleft of a gully, in shade
+        if (fvn(X / 18 + 9, Y / 9) > 0.78) { d[o] = d[o] * 0.9 + 12; d[o + 1] = d[o + 1] * 0.9 + 14; d[o + 2] = d[o + 2] * 0.9 + 6; }   // lichen and moss
+      }
+      d[o] = Math.min(255, d[o] * k); d[o + 1] = Math.min(255, d[o + 1] * k); d[o + 2] = Math.min(255, d[o + 2] * k);
+    }
+    g.putImageData(im, 0, 0);
   }
   draw(ctx, view) {
     if (this.bx1 < view.x || this.bx0 > view.x + view.w || this.by1 < view.y || this.by0 > view.y + view.h) return;
