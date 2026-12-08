@@ -2015,7 +2015,7 @@ const A3 = (() => {
       for (const f of m.f) for (const p of f.pts) if (p[2] < 1.5) { eu = Math.max(eu, Math.abs(p[0])); ev = Math.max(ev, Math.abs(p[1])); }   // the real footprint, wings and lean-tos included
       for (const f of m.f) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
       const an = m.anchor;
-      return { w: Math.round(x1 - x0), h: Math.round(y1 - y0), ax: Math.round(an[0] - x0), ay: Math.round(an[1] - y0), U: Math.max(m.U || 0, Math.ceil(eu * 2)), V: Math.max(m.V || 0, Math.ceil(ev * 2)) };
+      return { w: Math.round(x1 - x0), h: Math.round(y1 - y0), ax: Math.round(an[0] - x0), ay: Math.round(an[1] - y0), U: Math.max(m.U || 0, Math.ceil(eu * 2)), V: Math.max(m.V || 0, Math.ceil(ev * 2)), cy: an[1] };   // cy: how far the anchor sits below the footprint's centre
     })();
     metaCache.set(key, r); return r;
   }
@@ -2050,7 +2050,7 @@ const A3 = (() => {
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
     prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, (kind === "stall" ? (f) => fine(2, f) : (f) => f)(() => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); })),
-    bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
+    bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${(+o.dx || 0).toFixed(3)},${(+o.dy || 0).toFixed(3)},${o.ww || 0},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
     gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
     bridgeDeck: (o, al) => { const B = bridgeShape(o); return B.deck(al / SQ2); },

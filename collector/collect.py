@@ -128,6 +128,7 @@ def scan_file(path, st):
     chunk = data[: end + 1]
     st["off"] = off + end + 1
     last_mid = st.get("mid")
+    recent = list(st.get("mids") or [])
     for raw in chunk.split(b"\n"):
         if not raw.strip():
             continue
@@ -149,9 +150,13 @@ def scan_file(path, st):
         if t == "assistant":
             msg = d.get("message") or {}
             mid = msg.get("id") or d.get("requestId")
-            if mid and mid == last_mid:
-                continue  # same API message split over several lines
+            if mid and (mid == last_mid or mid in recent):
+                continue  # same API message split over several lines (now and then with another line between)
             last_mid = mid
+            if mid:
+                recent.append(mid)
+                if len(recent) > 64:
+                    del recent[0]
             u = msg.get("usage") or {}
             tok = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
             st["tok"] = st.get("tok", 0) + tok
@@ -164,6 +169,7 @@ def scan_file(path, st):
         elif t == "user" and not d.get("isSidechain"):
             st["prompts"] = st.get("prompts", 0) + 1  # a count only
     st["mid"] = last_mid
+    st["mids"] = recent[-64:]
 
 
 def enc(path):
@@ -634,6 +640,7 @@ def run_once():
     villages.sort(key=lambda v: -v["tokens"])
     # the growth record (which paces the building) follows Claude's own totals, as it always has: a kingdom that counts
     # other services builds from their totals directly
+    os.makedirs(os.path.dirname(GROWTH), exist_ok=True)   # (a fresh copy may have no data/ folder yet)
     growth = record_growth([{"key": v["key"], **v["by_src"]["claude"]} for v in villages if v.get("by_src", {}).get("claude", {}).get("tokens")], now)
 
     out = {

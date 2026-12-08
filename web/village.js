@@ -156,6 +156,9 @@ function figShadow(ctx, x, y, day) {
   ctx.scale(FIG_K, FIG_K); ctx.drawImage(ao, -3, -2.2, 15, 4.4); ctx.drawImage(ao, -2.5, -1.6, 6, 3.2); ctx.globalAlpha = Math.min(1, 0.45 + 0.4 * day); ctx.drawImage(ao, -2.4, -1.3, 4.8, 2.6); ctx.restore();   // and a tight dark contact at the feet, so they stand on the ground
 }
 const STAGED = new Set(["church", "keep", "dock", "mine"]), stageOf = (o) => STAGED.has(o.id) ? o.stage || 0 : 0;
+// how far above a building's anchor its footprint's centre is (screen units). A model's ground extras (a tannery's frames,
+// a bakery's oven) widen its footprint without moving its anchor, so this is the anchor's own offset, not (U+V)/4
+const ftY = (mt) => mt.cy != null ? mt.cy : (mt.U + mt.V) / 4;
 function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
 
 // ------------------------------------------------------------ clock
@@ -333,11 +336,11 @@ async function openSetup(kind) {
     <h3>${edit ? "Connect another AI service" : "AI services to count"}</h3>${svcRows}
     <p>Pick one for a kingdom of that service alone, or several to count them all together.</p>
     <h3>${edit ? "The newly connected services" : "Where to start"}</h3>
-    <div class="row"><button data-m="prior" class="on" title="All the past sessions are counted: the kingdom builds up from them over a minute, then keeps growing">Use prior sessions</button><button data-m="new" title="The kingdom starts blank and counts only sessions from now on">Only new sessions</button></div>
+    <div class="row"><button data-m="prior" class="on" title="All the past sessions are counted: the kingdom builds up from them over a minute and a half, then keeps growing">Use prior sessions</button><button data-m="new" title="The kingdom starts blank and counts only sessions from now on">Only new sessions</button></div>
     <p id="su-mhint"></p><div class="err" id="su-err"></div>
     <div class="foot">${first ? "" : '<button id="su-cancel">Cancel</button>'}<button class="go" id="su-ok">${edit ? "Save" : "Found kingdom"}</button></div>`;
   let mode = "prior";
-  const hint = () => { setupBox.querySelector("#su-mhint").textContent = mode === "prior" ? "Your past sessions build the kingdom up over a minute or so, then it grows as you work." : "The kingdom starts as empty land and grows only from sessions from now on."; };
+  const hint = () => { setupBox.querySelector("#su-mhint").textContent = mode === "prior" ? "Your past sessions build the kingdom up over a minute and a half, then it grows as you work." : "The kingdom starts as empty land and grows only from sessions from now on."; };
   hint();
   setupBox.onclick = async (e) => {
     const m = e.target.closest("button[data-m]");
@@ -482,7 +485,7 @@ function simSet(ch) { SIM.vt = simSecs(); SIM.at = performance.now(); Object.ass
 // BUILD_S of the kingdom's time. More tokens only lengthen its list of things to build. What a town is built from is its
 // totals as they were when its last building was finished (or, while one is going up, as they will be once it is),
 // worked out from the collector's record of how its totals grew (growth in activity.json), so every device shows the same
-const BUILD_S = 20 * 60, REPLAY_S = 45;   // a building every 20 minutes as work comes in; past work brought in goes up faster
+const BUILD_S = 20 * 60, REPLAY_S = 45, REPLAY_ALL = 90;   // a building every 20 minutes as work comes in; past work brought in goes up faster
 const PACED = ["tokens", "sessions", "turns", "subagent_runs", "prompts", "output_tokens", "subagent_tokens"];
 const ZERO = Object.fromEntries(PACED.map((k) => [k, 0]));
 const pickStats = (v) => Object.fromEntries(PACED.map((k) => [k, +v[k] || 0]));
@@ -542,7 +545,8 @@ function paceVillages(villages, now, growth) {
     const KK = !SIM && curKingdom();
     if (!B && KK && KK.services && (KK.replay || KK.replay_src)) {   // past work brought in: the town goes up from it, a building a minute
       const R = KK.replay_src ? Math.max(...Object.values(KK.replay_src)) : KK.created;
-      B = new Builder(R, v._pre && KK.replay_src ? pickStats(v._pre) : { ...ZERO }, REPLAY_S);
+      const from = v._pre && KK.replay_src ? pickStats(v._pre) : { ...ZERO }, n = Math.max(1, townSize(v) - townSize({ ...v, ...from }));
+      B = new Builder(R, from, Math.max(1.2, Math.min(REPLAY_S, REPLAY_ALL / n)));   // every town done in about REPLAY_ALL, side by side
       builders.set(bk, B);
     } else if (!B && KK && KK.services) {   // counted from the services directly: built as its totals stand
       B = new Builder(now, pickStats(v)); builders.set(bk, B);
@@ -2340,23 +2344,25 @@ function emitTown(world, town, cx, cy, key) {
     const pts = p.pts.map(off); if (!p.hidden) world.ground.addPath(pts, p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
     let prev = -1;
     pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
+    if (p.door && p.lot) p.lot._door = node(pts[0]);
     if (p.door && (p.lot.b.id === "church" || (site < 0 && ["town_hall", "tavern"].includes(p.lot.b.kind)))) site = node(pts[0]);
   }
   let idx = 0;
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
-    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key, rebuilt: l.rebuilt });
+    const bo = { type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key, rebuilt: l.rebuilt, graph: g, door: l._door };
+    world.objects.push(bo);
     const tv = findVillage(key) || {};
     if (b.id === "tent" && ((+tv.tokens || 0) >= 1.5e6 || tv.live > 0)) world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
     top = Math.min(top, pos.y - m.ay);
     if (!(b.id === "church" && b.stage < 4)) {
       const spots = m.w < 70 ? 1 : m.w < 120 ? 2 : 3;
-      for (let k = 0; k < spots; k++) { const fx = spots > 1 ? 0.3 + 0.4 * k / (spots - 1) : 0.5; world.glows.push({ x: pos.x - m.ax + m.w * fx, y: pos.y - m.ay + m.h * 0.68, s: 0.55 + 0.1 * (idx % 3) }); }
+      for (let k = 0; k < spots; k++) { const fx = spots > 1 ? 0.3 + 0.4 * k / (spots - 1) : 0.5; world.glows.push({ x: pos.x - m.ax + m.w * fx, y: pos.y - m.ay + m.h * 0.68, s: 0.55 + 0.1 * (idx % 3), of: bo }); }
     }
     idx++;
   }
   for (const t of town.terraces || []) {
-    const U = t.face === "u" ? t.unit.d : t.unit.w, Vd = t.face === "u" ? t.unit.w : t.unit.d, fc = ISO(t.c.u + U / 2, t.c.v + Vd / 2), pos = off(V(fc.x, fc.y));
+    const U = t.face === "u" ? t.unit.d : t.unit.w, Vd = t.face === "u" ? t.unit.w : t.unit.d, fc = ISO(t.c.u, t.c.v), pos = off(V(fc.x, fc.y + (U + Vd) / 4));   // (the row's anchor sits (U+V)/4 below its centre, straight down)
     const m = A3.rowMeta(t.unit), uh = A3.rowSpec(t.unit).h;
     world.objects.push({ type: "building", id: "row", unit: t.unit, face: t.face, x: pos.x, y: pos.y, m, town: key });
     if (hashInt(Math.round(pos.x * 13 + pos.y)) % 3) world.glows.push({ x: pos.x - (t.face === "u" ? U * 0.6 : -U * 0.1) - Vd * 0.3, y: pos.y - uh * 0.55 - (U + Vd) / 4, s: 0.42 });
@@ -2414,7 +2420,7 @@ function addWear(world) {
   for (const o of world.objects) {
     if (o.type !== "building") continue;
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = mt.U || 22, Vv = mt.V || 22, k = o.id === "row" ? 0.75 : 1;
-    world.ground.addWear(V(o.x, o.y - (U + Vv) / 4 + 2), (U + Vv) * 0.62 * k + 6, (U + Vv) * 0.33 * k + 4);
+    world.ground.addWear(V(o.x, o.y - ftY(mt) + 2), (U + Vv) * 0.62 * k + 6, (U + Vv) * 0.33 * k + 4);
   }
   // bare, trodden ground beside the dirt roads, where carts pull over and beasts stand: every so often, on one side or the other
   for (const [pts, w, paved] of world.ground.paths) {
@@ -2540,10 +2546,10 @@ function addYards(world, rng, waters) {
   const XY = (u, v) => V(u - v, (u + v) / 2);
   const houses = world.objects.filter((o) => o.type === "building" && !o.lm).map((o) => {
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = o.face === "u" ? mt.V : mt.U, Vd = o.face === "u" ? mt.U : mt.V;
-    const c = UVOF(V(o.x, o.y - (mt.U + mt.V) / 4));
+    const c = UVOF(V(o.x, o.y - ftY(mt)));
     return { o, U, V: Vd, cu: c.u, cv: c.v };
   });
-  const walls = world.objects.filter((o) => o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "mill" || o.type === "bridge");
+  const walls = world.objects.filter((o) => o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "mill" || o.type === "watermill" || o.type === "bridge");
   const taken = [];   // uv rects of yards and props placed so far
   const inRect = (u, v, r, pad) => u > r[0] - pad && u < r[1] + pad && v > r[2] - pad && v < r[3] + pad;
   // everything a yard could touch is near its house: each house works against a short list of what is round it
@@ -2714,7 +2720,7 @@ function addYards(world, rng, waters) {
         const side = sd & 1 ? 1 : -1, off = rock ? wt.w / 2 - 1 + ((sd >> 4) % 4) : wt.w / 2 + 1 + ((sd >> 4) % 7), p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off);
         if (p.x < 20 || p.y < 20 || p.x > world.w - 20 || p.y > world.h - 20) continue;
         if (world.sea && seaF(world.sea, p) > -80) continue;
-        if (world.objects.some((o) => o.type === "bridge" && Math.hypot(o.x - p.x, o.y - p.y) < o.len * 0.6 + 20)) continue;
+        if (world.objects.some((o) => (o.type === "bridge" && Math.hypot(o.x - p.x, o.y - p.y) < o.len * 0.6 + 20) || (o.type === "watermill" && Math.hypot(o.x - p.x, (o.y - p.y) * 2) < 56))) continue;
         if (world.ground.paths.some(([pp, w]) => polyDist(p, pp) < w / 2 + 6)) continue;
         if (rock) { if (!waters.some((w2) => w2 !== wt && polyDist(p, w2.pts) < w2.w / 2 + 6)) world.objects.push({ type: "prop", kind: "rocks", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" }); continue; }   // a boulder at the water's edge
         if (waters.some((w2) => polyDist(p, w2.pts) < w2.w / 2 + 1)) continue;   // not in this or another stream
@@ -2907,7 +2913,7 @@ function addYards(world, rng, waters) {
 function buildingRects(world) {
   return world.objects.filter((o) => o.type === "building").map((o) => {
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = o.face === "u" ? mt.V : mt.U, Vd = o.face === "u" ? mt.U : mt.V;
-    const c = UVOF(V(o.x, o.y - (mt.U + mt.V) / 4));
+    const c = UVOF(V(o.x, o.y - ftY(mt)));
     return [c.u - U / 2, c.u + U / 2, c.v - Vd / 2, c.v + Vd / 2];
   });
 }
@@ -2942,6 +2948,7 @@ function addWatermills(world, S, waters, roadPts) {
         if (world.objects.some((ob) => { const d = Math.hypot(ob.x - ctr.x, (ob.y - ctr.y) * 2); return (ob.type === "building" && d < 80) || (ob.type === "bridge" && d < 160) || ((ob.type === "forest" || ob.type === "bush") && d < 40) || ob.type === "watermill" && d < 400; })) continue;
         o.x = Math.round(o.x); o.y = Math.round(o.y); o.sort = o.y + 2;
         world.objects.push(o); world.blockers.push(hb); used.add(st.key); total++;
+        world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - o.x, (r.y - o.y) * 2) < 56));   // no rushes or boulders in the mill race
         // a cart track up from the mill door to the nearest road
         const door = WM_XY(o, 0, -24); let best = null, bd = 260;
         for (const q of roadPts) { const d = Math.hypot(q.x - door.x, (q.y - door.y) * 2); if (d < bd) { bd = d; best = q; } }
@@ -2967,10 +2974,11 @@ function laneUp(world, lane) {
 // and never into the water.
 function settleBuildings(world, waters) {
   const blds = world.objects.filter((o) => o.type === "building");
+  for (const o of blds) { o._sx = o.x; o._sy = o.y; }
   const box = (o) => {
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = o.face === "u" ? mt.V : mt.U, Vd = o.face === "u" ? mt.U : mt.V;
-    const c = UVOF(V(o.x, o.y - (mt.U + mt.V) / 4));
-    return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) };
+    const c = UVOF(V(o.x, o.y - ftY(mt)));
+    return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, cy: ftY(mt), area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) };
   };
   const bridges = world.objects.filter((o) => o.type === "bridge").map((o) => { const c = UVOF(V(o.x, o.y)), h = (o.len / 2 + 8) / 1.414 + 4; return { u0: c.u - h, u1: c.u + h, v0: c.v - h, v1: c.v + h, area: 1e9, fixed: true }; });
   const wet = (o) => waters.some((wt) => polyDist(V(o.x, o.y), wt.pts) < wt.w / 2 + 6) || (world.sea && seaF(world.sea, V(o.x, o.y)) > -20);
@@ -3004,24 +3012,36 @@ function settleBuildings(world, waters) {
     const b0 = box(o); if (b0.fixed) continue;
     const U = b0.u1 - b0.u0, Vd = b0.v1 - b0.v0;
     const worst = () => { let w = null; for (const [fu, fv] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
-      const du = fu * U / 2, dv = fv * Vd / 2, p = V(o.x + du - dv, o.y - (U + Vd) / 4 + (du + dv) / 2), n = near(p);
+      const du = fu * U / 2, dv = fv * Vd / 2, p = V(o.x + du - dv, o.y - b0.cy + (du + dv) / 2), n = near(p);
       if (n && n.d < 5 && (!w || n.d < w.n.d)) w = { p, n }; } return w; };
     const clash = () => { const a = box(o); return blds.some((x) => x !== o && !drown.has(x) && (() => { const c = box(x); return Math.min(a.u1, c.u1) - Math.max(a.u0, c.u0) > 0 && Math.min(a.v1, c.v1) - Math.max(a.v0, c.v0) > 0; })()); };
     let w = worst(); if (!w) continue;
     const x0 = o.x, y0 = o.y;
     for (let k = 0; k < 24 && w; k++) {
-      const dx = w.p.x - w.n.q.x, dy = w.p.y - w.n.q.y, l = Math.hypot(dx, dy) || 1;
+      const cp = V(o.x, o.y - b0.cy), cn = near(cp) || w.n;   // away from the river on the side the house's middle is on
+      const dx = cp.x - cn.q.x, dy = cp.y - cn.q.y, l = Math.hypot(dx, dy) || 1;
       o.x += dx / l * 4; o.y += dy / l * 4; w = worst();
     }
     if (w || clash() || (world.sea && seaF(world.sea, V(o.x, o.y)) > -20)) { o.x = x0; o.y = y0; drown.add(o); }
   }
   if (drown.size) world.objects = world.objects.filter((o) => !drown.has(o));
   for (const o of blds) { o.x = Math.round(o.x); o.y = Math.round(o.y); }
+  // what hangs off a house goes with it: its lit windows move with it (or go, with a house that could not stand), and a
+  // house that is gone is no longer a door for anyone to go in at, nor a building site
+  const by = new Map(blds.map((o) => [o, o]));
+  if (world.glows) world.glows = world.glows.filter((gl) => {
+    const o = gl.of && by.get(gl.of); if (!o) return true;
+    if (drown.has(o)) return false;
+    gl.x += o.x - o._sx; gl.y += o.y - o._sy; return true;
+  });
+  for (const o of drown) if (o.graph && o.door != null) o.graph.doors = o.graph.doors.filter((d) => d !== o.door);
+  if (drown.size) for (const st of world.settlements || []) if (st.works) st.works = st.works.filter((w) => !w.objs.some((x) => drown.has(x)));
+  world._drowned = drown;
 }
 // street lamps: in step along the paved streets of cities, and here and there beside a country road
 function addLamps(world, rng, waters) {
   const rects = buildingRects(world), lamps = [];
-  const walls = world.objects.filter((o) => o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "bridge" || o.type === "prop" || o.type === "mill");
+  const walls = world.objects.filter((o) => o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "bridge" || o.type === "prop" || o.type === "mill" || o.type === "watermill");
   const free = (p) => {
     if (p.x < 30 || p.y < 30 || p.x > world.w - 30 || p.y > world.h - 30) return false;
     for (const [pts, w] of world.ground.paths) if (w >= 8 && polyDist(p, pts) < w / 2 + 2) return false;
@@ -3362,7 +3382,12 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     let reuse = null;
     if (by) {   // where the road crosses a second water right by the bridge (just above a confluence), the bridge reaches over both
       const g = GP(V(x.x - by.x, x.y - by.y)), along = g.x * by.dx + g.y * by.dy, perp = Math.abs(g.x * by.dy - g.y * by.dx);
-      if (perp < 30 && Math.abs(along) > by.len / 2 - water.w * 0.8 - 10) { by.len = Math.round(Math.max(by.len, 2 * Math.abs(along) + water.w * 1.6 + 30)); continue; }
+      if (perp < 30 && Math.abs(along) > by.len / 2 - water.w * 0.8 - 10) {
+        // reach on from the bridge's far end out over this water too: its middle moves, and its opening widens to both channels
+        const sg = Math.sign(along) || 1, lo = -by.len / 2, hi = Math.abs(along) + water.w * 0.8 + 20;
+        if (hi > by.len / 2) { const L = Math.round(hi - lo), m = (hi + lo) / 2 * sg; by.x = Math.round(by.x + m * by.dx); by.y = Math.round(by.y + m * by.dy / 2); by.sort = by.y - 400; by.len = L; by.ww = Math.max(by.ww || 0, (L - 40) / 1.6); }
+        continue;
+      }
       if (by.draw || world.objects.some((o) => o.type === "building" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < by.len * 1.6 + 60)) continue;
       reuse = by;   // a second road crossing beside a bridge is brought round onto it, the same straight run onto each end, not over the water on its own
     }
@@ -3987,6 +4012,7 @@ function placeVillages(list) {
   const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
   for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river) }); }
   order.forEach((v, i) => { if (full || pin(v)) return; const c = cands.find((q) => free(q.p, reach[i])); if (!c) { full = true; return; } taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river }); });
+  map.unplaced = order.filter((v) => !map.has(v.key)).length;   // the land is full: these have no spot (said on the title)
   PLACED = { sig, map };
   return map;
 }
@@ -4563,10 +4589,17 @@ class Villager {
     const t = this.path[0], d = Math.hypot(t.x - this.x, t.y - this.y), step = 26 * dt;
     if (d <= step) { this.x = t.x; this.y = t.y; this.path.shift(); if (!this.path.length) this.arrive(); return; }
     this.x += (t.x - this.x) / d * step; this.y += (t.y - this.y) / d * step; this.flip = t.x < this.x; this.anim += dt;
-    // never through a fountain, a stall or a bench: slide round its edge (unless the way's end is right there)
+    // never through a fountain, a stall or a bench: slide round its edge (unless the way's end is right there). A waypoint
+    // inside one (the square's centre, under its fountain) counts as reached at the rim; otherwise the walker edges round
+    // the side nearer its way on, so it never stands pushing straight into it
     if (Math.hypot(t.x - this.x, t.y - this.y) > 6) for (const o of solidsNear(this.x, this.y)) {
       const r = STEP_ROUND[o.kind], dx = this.x - o.x, dy = (this.y - o.y) * 2, e = Math.hypot(dx, dy);
-      if (e < r) { const k = e > 0.01 ? r / e : 1, sx = e > 0.01 ? dx : (t.y - o.y) * 2 || 1, sy = e > 0.01 ? dy : -(t.x - o.x); this.x = o.x + sx * (e > 0.01 ? k : r / Math.hypot(sx, sy)); this.y = o.y + sy * (e > 0.01 ? k : r / Math.hypot(sx, sy)) / 2; }
+      if (e >= r) continue;
+      const ex = e > 0.01 ? dx / e : 0, ey = e > 0.01 ? dy / e : 1;
+      this.x = o.x + ex * r; this.y = o.y + ey * r / 2;
+      if (Math.hypot(t.x - o.x, (t.y - o.y) * 2) < r + 2) { this.path.shift(); if (!this.path.length) this.arrive(); break; }
+      const tx = t.x - o.x, ty = (t.y - o.y) * 2, sgn = (-ey * tx + ex * ty) >= 0 ? 1 : -1;   // round the side towards the way on
+      this.x += -ey * sgn * step * 0.9; this.y += ex * sgn * step * 0.9 / 2;
     }
     if (this.carrier) { this.pose = this.load; this.bob = Math.floor(this.anim * 6) % 2 ? 0 : -1; }
     else this.pose = Math.floor(this.anim * 5) % 2;
@@ -4862,7 +4895,12 @@ function swapTo(W, m, k, how = {}) {
   if (!from || how.reset) {   // the first scene (or a new kingdom): where the address or the screenshot parameters say, else the whole map or the town asked for
     const st = pendingFocus && W.settlements.find((s2) => s2.key === pendingFocus);
     if (st) { cam.x = st.center.x; cam.y = st.center.y - 30; cam.zoom = cam.target = townZoom(st); }
-    else { cam.x = W.w / 2; cam.y = W.h / 2; cam.zoom = cam.target = 0.25; }
+    else if (W.settlements && W.settlements.length) {   // the towns, all of them in view (not too far out for a single small one)
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const s2 of W.settlements) { const r = s2.radius || 200; x0 = Math.min(x0, s2.center.x - r); x1 = Math.max(x1, s2.center.x + r); y0 = Math.min(y0, s2.center.y - r / 2 - 120); y1 = Math.max(y1, s2.center.y + r / 2); }
+      const vs = viewSize(); cam.x = (x0 + x1) / 2; cam.y = (y0 + y1) / 2;
+      cam.zoom = cam.target = Math.max(0.12, Math.min(0.7, vs.x / (x1 - x0 + 240), vs.y / (y1 - y0 + 200)));
+    } else { cam.x = W.w / 2; cam.y = W.h / 2; cam.zoom = cam.target = 0.25; }
     pendingFocus = "";
     if (params.has("zoom")) cam.zoom = cam.target = parseFloat(params.get("zoom"));
     if (params.has("cx")) { cam.x = parseFloat(params.get("cx")); cam.y = parseFloat(params.get("cy")); }   // fixed camera for screenshots
@@ -5029,7 +5067,8 @@ function refreshUI() {
   else ui.clock.textContent = `${season()[0].toUpperCase() + season().slice(1)}  ·  ${wxName()}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
   if (!villageKey) {
     ui.t1.textContent = /^Kingdom \d+$/.test(curKingdom().name) ? "The Kingdom of Claude" : curKingdom().name;
-    ui.t2.textContent = `${data.villages.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}`;
+    const np = (PLACED && PLACED.map && PLACED.map.unplaced) || 0;
+    ui.t2.textContent = `${data.villages.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}${np ? `  ·  ${np} with no room on the map` : ""}`;
     ui.t2.className = live > 0 ? "live" : "";
     ui.info.style.display = "none"; ui.back.style.display = "none";
     ui.hint.textContent = "Zoom in on a village (or click it) to enter  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
@@ -5045,11 +5084,22 @@ function refreshUI() {
     const st = world && world.settlements.find((s2) => s2.key === villageKey);
     rows.push(["Live subagents", v.live_subagents | 0], ["Last active", fmtAgo(v.last_active)], ["Buildings", st ? st.size : 0]);
     if (v0.queue > 0) rows.push(["Building", `${Math.round((v0.cons || 0) * 100)}%, ${v0.queue - 1} more to come`]);
+    if (!v.outskirts) { const nx = nextMilestone(+v.tokens || 0); if (nx) { const f = Math.max(0, Math.min(1, nx.f)), n = Math.round(f * 12);
+      rows.push(["Next", `${nx.name} at ${fmtTokens(nx.at)}`], ["", `${"█".repeat(n)}${"░".repeat(12 - n)} ${Math.floor(f * 100)}%`]); } }
     ui.info.textContent = rows.map(([k, val]) => k.padEnd(17) + val).join("\n");
     ui.info.style.display = "block"; ui.back.style.display = "block";
     ui.hint.textContent = "Zoom out (or Esc) for the kingdom map  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
   }
   syncLabels();
+}
+// the next thing a town's tokens will bring, and how far it is from the one before (for the panel)
+const MILESTONES = [[20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
+  [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
+  ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
+function nextMilestone(tokens) {
+  const i = MILESTONES.findIndex(([t]) => t > tokens); if (i < 0) return null;
+  const prev = i > 0 ? MILESTONES[i - 1][0] : 0, [at, name] = MILESTONES[i];
+  return { at, name, f: (tokens - prev) / (at - prev) };
 }
 const tags = new Map();
 function syncLabels() {
@@ -5060,6 +5110,7 @@ function syncLabels() {
     if (!el) { el = document.createElement("div"); el.className = "tag"; el.innerHTML = "<b></b><span></span>"; ui.labels.appendChild(el); tags.set(st.key, el); }
     const v0 = findVillage(st.key) || st.v, v = v0.real || v0, l = v.live | 0;
     el.firstChild.textContent = v.name;
+    el.classList.toggle("live", l > 0); el.classList.toggle("idle", !l && Date.now() / 1000 - (+v.last_active || 0) > 14 * 86400);
     el.lastChild.textContent = l > 0 ? `● ${l} live  ·  ${fmtTokens(+v.tokens || 0)} tokens` : `${v.sessions | 0} session${(v.sessions | 0) === 1 ? "" : "s"}  ·  ${fmtAgo(v.last_active)}`;
     el.lastChild.className = l > 0 ? "live" : "";
   }
@@ -5343,6 +5394,22 @@ function draw(dt, dpr, vs) {
   for (const arr of villagers.values()) for (const vg of arr) { vg.update(dt); if (vg.inside) continue; list.push({ type: "villager", vg, y: vg.y, x: vg.x }); }
   if (!world.travellers) world.travellers = travellersFor(world);
   for (const tr of world.travellers) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
+  // and closer in, a few more on the roads round what is in view: they set out just off screen and walk in
+  if (world.kind === "overview" && cam.zoom > 0.45 && world.roads && world.roads.length) {
+    world._lt = world._lt || []; world._ltT = (world._ltT || 0) - dt;
+    if (world._ltT <= 0) {
+      world._ltT = 1.5;
+      const pad = Math.max(view.w, view.h) * 0.6, inR = (p) => p.x > view.x - pad && p.x < view.x + view.w + pad && p.y > view.y - pad && p.y < view.y + view.h + pad;
+      const inV = (p) => p.x > view.x && p.x < view.x + view.w && p.y > view.y && p.y < view.y + view.h;
+      world._lt = world._lt.filter(inR);
+      const near = world.roads.filter((r) => r.some(inR));
+      for (let k = 0; near.length && world._lt.length < 12 && k < 24; k++) {
+        const tr = new Traveller(near, hashInt((world._ltN = (world._ltN || 0) + 1) * 7919 + 5)); tr.wait = 0;
+        if (inR(tr) && !inV(tr)) world._lt.push(tr);
+      }
+    }
+    for (const tr of world._lt) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
+  }
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
@@ -5422,11 +5489,13 @@ function draw(dt, dpr, vs) {
       drawFig(ctx, sheet, v.row, v.pose, x, y, v.flip, ss, sharp);
     }
   }
-  // 2b. smoke: from every chimney in winter, and from the campfires all year
-  const smokers = tiled && ss === "winter" ? list.concat(world.objects.filter((o) => o.type === "building" && o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h)) : list;   // (in the tiled view the houses are not in the list)
+  // 2b. smoke: from every chimney in winter, from the campfires all year, and all year from the chimneys of a town where
+  // work is going on now (a live session), so a busy town shows from across the map
+  const liveT = new Set(data && data.villages ? data.villages.filter((v) => ((v.real || v).live | 0) > 0).map((v) => v.key) : []);
+  const smokers = tiled && (ss === "winter" || liveT.size) ? list.concat(world.objects.filter((o) => o.type === "building" && o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h)) : list;   // (in the tiled view the houses are not in the list)
   for (const o of smokers) {
     if (o.type === "campfire") drawSmoke(ctx, o.x + 1, o.y - 8, o.seed, tnow, 0.8);
-    else if (ss === "winter" && o.type === "building") {
+    else if (o.type === "building" && (ss === "winter" || (liveT.has(o.town) && (o.x * 7 + o.y) % 3 < 2))) {
       const sp = spriteOf(o); if (!sp || !sp.chims) continue;
       sp.chims.forEach((c, i) => drawSmoke(ctx, o.x + c[0], o.y + c[1] - 1, (o.x * 7 + o.y + i * 31) % 97, tnow, 0.85));
     }
