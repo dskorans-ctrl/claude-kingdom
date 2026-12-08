@@ -139,7 +139,7 @@ function aoSprite() {   // on snow the shade is a cool blue, as shadow on snow i
 }
 // people stand a fifth larger than the scale the houses are built to, so they read beside the stalls and doors (the
 // way painted maps always cheat their figures up), scaled about their feet
-const FIG_K = 1.2;
+const FIG_K = 1.32;
 // a person's shadow: a soft little stroke laid on the ground away from the sun, dark at the feet
 // a person: the painted 3D figure (body from the row, unless given; tone from the row), or the old pixel sheet while it is being made
 function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = pose) {

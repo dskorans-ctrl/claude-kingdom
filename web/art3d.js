@@ -914,7 +914,7 @@ const A3 = (() => {
     let s0 = Math.abs(t[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1];
     const p = nrm(cross(t, s0)), q = nrm(cross(t, p));
     // round in section (eight sides for a body, six for an arm or a leg), so a figure reads as cloth over a body, not as boxes
-    const n = Math.max(w, w2) >= 4 ? 12 : Math.max(w, w2) >= 1.8 ? 8 : 6, CS = Array.from({ length: n }, (_, k) => [Math.cos((k + 0.5) / n * Math.PI * 2), Math.sin((k + 0.5) / n * Math.PI * 2)]);
+    const n = Math.max(w, w2) >= 4 ? 18 : Math.max(w, w2) >= 1.8 ? 12 : 8, CS = Array.from({ length: n }, (_, k) => [Math.cos((k + 0.5) / n * Math.PI * 2), Math.sin((k + 0.5) / n * Math.PI * 2)]);
     const ring = (o, r) => CS.map(([i, j]) => [o[0] + (p[0] * i + q[0] * j) * r / 2, o[1] + (p[1] * i + q[1] * j) * r / 2, o[2] + (p[2] * i + q[2] * j) * r / 2]);
     const A = ring(a, w), B = ring(b, w2), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
     for (let k = 0; k < n; k++) m.face([A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]], mat, c, FIG);
@@ -978,15 +978,17 @@ const A3 = (() => {
     } else if (sit) { arm(1, [2.6, 1.0, 3.0], [1.0, 1.7, 4.2]); arm(-1, [2.6, -1.0, 3.0], [1.0, -1.7, 4.2]); }
     else {
       arm(1, [-st * 0.8 + 0.2, 2.15, 5.7]); arm(-1, [st * 0.8 + 0.2, -2.15, 5.7]);
-      if (body === 1) limb(m, [-st * 0.8 + 0.4, 2.4, 0.3], [-st * 0.8 + 0.1, 2.4, 15.5], 0.4, wood);   // the pitchfork, its tines up
-      if (body === 1) for (const v of [-0.5, 0, 0.5]) limb(m, [-st * 0.8 + 0.1, 2.4 + v, 15.4], [-st * 0.8 + 0.1, 2.4 + v, 17.2], 0.22, fl([110, 108, 104]));
+      const fork = body === 1 && tone % 3 === 0;
+      if (body === 1 && !fork) blob(m, [-0.4, -1.2, sh + 0.9], 1.5, 1.4, 1.2, clo([188, 170, 128]), 8, 4);   // a sack humped on the shoulder
+      if (fork) limb(m, [-st * 0.8 + 0.4, 2.4, 0.3], [-st * 0.8 + 0.1, 2.4, 15.5], 0.4, wood);   // the pitchfork, its tines up
+      if (fork) for (const v of [-0.5, 0, 0.5]) limb(m, [-st * 0.8 + 0.1, 2.4 + v, 15.4], [-st * 0.8 + 0.1, 2.4 + v, 17.2], 0.22, fl([110, 108, 104]));
     }
     // head
     limb(m, [0, 0, sh - 0.2], [0, 0, sh + 0.8], 0.9, skin);
-    blob(m, [0.15, 0, sh + 2.0], 1.35, 1.25, 1.55, skin, 10, 5, hair);
-    blob(m, [1.42, 0, sh + 1.85], 0.32, 0.26, 0.42, skin, 5, 3);   // the nose
-    for (const v of [-0.48, 0.48]) blob(m, [1.3, v, sh + 2.3], 0.16, 0.2, 0.18, fl([40, 30, 26]), 4, 2);   // the eyes, two dark points under the brow
-    blob(m, [-0.35, 0, sh + 1.9], 1.15, 1.3, 1.45, hair, 8, 4);   // the hair, over the back of the head and down to the nape
+    blob(m, [0.15, 0, sh + 2.15], 1.5, 1.4, 1.7, skin, 12, 6, hair);
+    blob(m, [1.58, 0, sh + 1.95], 0.34, 0.28, 0.44, skin, 5, 3);   // the nose
+    for (const v of [-0.52, 0.52]) blob(m, [1.45, v, sh + 2.45], 0.17, 0.21, 0.19, fl([40, 30, 26]), 4, 2);   // the eyes, two dark points under the brow
+    blob(m, [-0.38, 0, sh + 2.05], 1.3, 1.45, 1.6, hair, 10, 4);   // the hair, over the back of the head and down to the nape
     if (woman) {   // a kerchief, white or dyed; some carry a wicker basket on the head, others a bundle at the hip
       const KER = [[222, 214, 196], [176, 70, 56], [80, 104, 140], [204, 178, 110], [120, 132, 86], [222, 214, 196]];
       blob(m, [-0.15, 0, sh + 2.4], 1.45, 1.4, 1.3, fl(KER[tone % KER.length]), 8, 3);
@@ -1486,10 +1488,10 @@ const A3 = (() => {
       m.prism(0, 0, 0.1, 0.1, 12, 12, 4, { k: "flat", c: [90, 70, 50] });
       m.cone(0, 0, 6.4, 12, 4.5, 4, { k: "shingle", c: [104, 82, 62] });
     } else if (kind === "stall") {       // a market stall: a trestle counter of goods under an awning, in one of four builds
-      const K = 1.45, cloth = [[168, 64, 52], [196, 170, 108], [70, 98, 132], [120, 140, 70], [142, 84, 120], [184, 126, 58]][seed % 6], design = Math.floor(seed / 6) % 4;
+      const K = 1.75, cloth = [[168, 64, 52], [78, 116, 82], [62, 92, 136], [120, 140, 70], [142, 84, 120], [190, 128, 50]][seed % 6], design = Math.floor(seed / 6) % 4;
       const L = design === 3 ? 5 : 7, post = { k: "planks", c: [104, 80, 56] }, GOODS = [[176, 84, 54], [196, 166, 70], [104, 126, 60], [150, 112, 70], [180, 150, 96], [118, 88, 128], [214, 196, 150]];
       const hb = design === 1 ? 10.5 : 11, hf = design === 1 ? 10.5 : 9;
-      for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.5) * K, (u + 0.5) * K, (v - 0.5) * K, (v + 0.5) * K, 0, (v < 0 ? hb : hf) * K, post, {});
+      for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.7) * K, (u + 0.7) * K, (v - 0.7) * K, (v + 0.7) * K, 0, (v < 0 ? hb : hf) * K, post, {});
       m.box(-L * K, L * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
       const ng = design === 3 ? 4 : 5;
       // the goods, each a thing of its own so it reads from the street: apples and cabbages piled in baskets, loaves, cheeses, pots
@@ -1499,17 +1501,21 @@ const A3 = (() => {
         const cu = (-L + 1.8 + i * 2.6) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], what = Math.floor(hash(seed * 7 + i, 3) * 6), top = 4.6 * K;
         if (what <= 1) {   // a round basket heaped with apples, pears or onions
           m.prism(cu, 0, 1.15 * K, 1.3 * K, top, top + 1.0 * K, 9, { k: "planks", c: [158, 122, 76] });
-          ball(0.5 * K, cu, 0, top + 0.7 * K, 0.85 * K, 7, what ? [176, 62, 44] : [196, 166, 70], 5);
+          ball(0.62 * K, cu, 0, top + 0.7 * K, 0.95 * K, 8, what ? [198, 54, 40] : [212, 182, 62], 5);
         } else if (what === 2) {   // cabbages, a row of them on the bare board
-          for (const dv of [-1.4, 0, 1.4]) blob(m, [cu, dv * K, top + 0.75 * K], 0.95 * K, 0.95 * K, 0.8 * K, { k: "heap", c: [112, 140, 74] }, 7, 4);
+          for (const dv of [-1.4, 0, 1.4]) blob(m, [cu, dv * K, top + 0.9 * K], 1.1 * K, 1.1 * K, 0.95 * K, { k: "heap", c: [118, 160, 72] }, 8, 4);
         } else if (what === 3) {   // loaves, brown and crusted
           for (const [du, dv] of [[-0.6, -1.2], [0.6, -0.2], [-0.5, 0.9], [0.5, 1.8]]) blob(m, [cu + du * K, dv * K, top + 0.45 * K], 0.9 * K, 0.6 * K, 0.5 * K, { k: "flat", c: [176, 124, 68] }, 7, 3, { k: "flat", c: [150, 98, 52] });
         } else if (what === 4) {   // wheels of cheese stacked
-          for (let k = 0; k < 3; k++) m.prism(cu + (k === 2 ? 0 : 0), (k === 1 ? 1.3 : -0.9) * K, 1.0 * K, 1.0 * K, top + (k === 2 ? 0.7 : 0) * K, top + (k === 2 ? 1.4 : 0.7) * K, 10, { k: "flat", c: k === 2 ? [214, 178, 92] : [204, 164, 80] });
+          for (let k = 0; k < 3; k++) m.prism(cu + (k === 2 ? 0 : 0), (k === 1 ? 1.3 : -0.9) * K, 1.0 * K, 1.0 * K, top + (k === 2 ? 0.7 : 0) * K, top + (k === 2 ? 1.4 : 0.7) * K, 10, { k: "flat", c: k === 2 ? [236, 196, 84] : [224, 180, 70] });
         } else {   // earthen pots and jugs
           for (const [dv, h] of [[-1.3, 1.6], [0.2, 2.2], [1.5, 1.4]]) { m.prism(cu, dv * K, 0.75 * K, 0.55 * K, top, top + h * K, 8, { k: "flat", c: mul(gc[0] > 150 ? [168, 96, 62] : [138, 106, 78], 1) }); m.prism(cu, dv * K, 0.45 * K, 0.45 * K, top + h * K, top + (h + 0.25) * K, 8, { k: "flat", c: [92, 62, 44] }); }
         }
       }
+      // the stallholder behind the counter, facing the street
+      { const fk = 1.25, vd = figureModel(seed % 2 ? 2 : 0, (seed * 5 + 1) % 6, 0), du = ((seed % 3) - 1) * 2.2 * K, dv = -2.4 * K;
+        for (const f of vd.f) { const pts = f.pts.map((p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]), n = [-f.n[1], f.n[0], f.n[2]];
+          m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], FIG); } }
       // a cloth hung over the front of the counter, and strings of goods hanging from the awning beam
       m.face([[-L * K, 3.45 * K, 4.6 * K], [L * K, 3.45 * K, 4.6 * K], [L * K, 3.45 * K, 2.2 * K], [-L * K, 3.45 * K, 2.2 * K]], { k: "cloth", c: mul(cloth, 0.85) }, [0, 0, 3.4 * K], { eave: false, zb: -9 });
       if (design !== 1) for (let k = 0; k < 4; k++) {
