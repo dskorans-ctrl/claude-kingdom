@@ -373,21 +373,36 @@ function townSize(v) {
   for (const b of planBuildings(v)) n += 1 + (b.stage || 0);
   return n;
 }
+// houses the town square has taken and that must go up again further out: none until the small market (see
+// MARKET_AT), then as many as stood by the fire (worked out once from the town's own layout)
+const fireN = new Map();
+function fireMoves(v) {
+  if (v.outskirts || marketStage(planBuildings(v).length) < 2) return 0;
+  if (!fireN.has(v.key)) { let n = 0; try { const t = townLayout(v, hashStr(v.key), false); n = (t.plaza && t.plaza.fireN) || 0; } catch (e) { n = 0; } fireN.set(v.key, n); }
+  return fireN.get(v.key);
+}
 class Builder {
-  constructor(t, built) { this.t = t; this.built = built; this.next = null; this.up = null; this.left = 0; }   // t: idle since, or this building begun
+  // t: idle since, or this job begun. A job is a new building (up: the totals it brings) or, while debt > 0, a house
+  // the square took being built again on its own plot (redone counts those finished)
+  constructor(t, built) { this.t = t; this.built = built; this.next = null; this.up = null; this.left = 0; this.debt = 0; this.redone = null; this.job = null; }
   advance(t, target, base) {
-    const size = (s) => townSize({ ...base, ...s });
+    const size = (s) => townSize({ ...base, ...s }), moves = (s) => fireMoves({ ...base, ...s });
+    if (this.redone == null) this.redone = moves(this.built);   // what already stood when this builder began needs no rebuilding
     for (let guard = 0; guard < 400; guard++) {
-      const have = size(this.built), want = size(target);
-      this.left = Math.max(0, want - have);
-      if (want <= have) { this.built = { ...target }; this.next = this.up = null; break; }   // nothing more to raise: it stands as its totals say
-      if (this.next == null) {   // begin the next thing: the totals at which the town first grows by one
-        let lo = 0, hi = 1;
-        for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (size(mixStats(this.built, target, m)) > have) hi = m; else lo = m; }
-        this.up = mixStats(this.built, target, hi); this.next = this.t + BUILD_S;
+      if (this.next != null) {
+        if (this.next > t) break;
+        if (this.job === "rebuild") { this.debt--; this.redone++; }   // finished
+        else { this.built = this.up; this.debt = Math.max(this.debt, moves(this.built) - this.redone); }
+        this.t = this.next; this.next = this.up = null; this.job = null;
       }
-      if (this.next > t) break;
-      this.built = this.up; this.t = this.next; this.next = this.up = null;   // finished
+      const have = size(this.built), want = size(target);
+      this.left = Math.max(0, want - have) + this.debt;
+      if (this.debt > 0) { this.job = "rebuild"; this.next = this.t + BUILD_S; continue; }
+      if (want <= have) { this.built = { ...target }; break; }   // nothing more to raise: it stands as its totals say
+      // begin the next thing: the totals at which the town first grows by one
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (size(mixStats(this.built, target, m)) > have) hi = m; else lo = m; }
+      this.up = mixStats(this.built, target, hi); this.next = this.t + BUILD_S; this.job = "build";
     }
     if (this.next == null) this.t = Math.max(this.t, t);
   }
@@ -412,7 +427,7 @@ function paceVillages(villages, now, growth) {
       builders.set(bk, B);
     }
     B.advance(now, pickStats(v), v);
-    return { ...v, ...(B.up || B.built), real: v, cons: B.frac(now), queue: B.left };
+    return { ...v, ...(B.up || B.built), real: v, cons: B.frac(now), queue: B.left, rebuilding: B.job === "rebuild", redone: B.redone };
   });
 }
 
@@ -1541,20 +1556,28 @@ function layoutTown(plan, seed, opts) {
     if (plaza && r.market != null) plaza.stage = r.market;
     // a young village's first houses go up close by its fire, on ground the square will take as the town grows: when
     // the square widens over one it is pulled down and the house stands again on its own plot further out
-    if (plaza && plaza.stage != null && plaza.stage <= 1) {
-      const f = MARKET_SIZE[plaza.stage], dirs = [[0, -1, "h"], [0, 1, "h"], [-1, 0, 0], [1, 0, 0]], taken = [];
-      for (const l of lots.filter((q) => !big(q.b) && q.b.kind === "house").sort((a, b) => a.b.idx - b.b.idx)) {
+    // Where they stand is worked out the same way at every stage (round the square as it is at 3 buildings), so the
+    // town knows which houses the square has taken and must be built again: those are marked .rebuilt (0, 1, ...)
+    if (plaza && plaza.stage != null) {
+      const f = MARKET_SIZE[1], dirs = [[0, -1, "h"], [0, 1, "h"], [-1, 0, 0], [1, 0, 0]], taken = [], sims = [];
+      for (const l of lots.filter((q) => !big(q.b) && q.b.kind === "house").sort((a, b) => a.b.idx - b.b.idx).slice(0, 4)) {
         if (taken.length >= dirs.length) break;
         let done = false;
         for (let d = 0; d < dirs.length && !done; d++) {
           const [dx, dy, k] = dirs[(d + (seed % 4)) % 4]; if (taken.includes(dx + "," + dy)) continue;
           for (let r = f + 0.25; r <= 0.95 && !done; r += 0.05) {   // as near the fire as the roads and the square allow
             const fh = l.m.h * 0.62, base = V(Math.round(dx * r * plaza.rx), Math.round(dy * r * plaza.ry + fh / 2)), ft = { x: base.x - l.m.w * 0.45, y: base.y - fh, w: l.m.w * 0.9, h: fh + 3 };
-            if (!clearOf(ft, null, false) || lots.some((q) => q !== l && rectsHit(grow(ft, 4), q.foot))) continue;
-            Object.assign(l, { base, foot: ft, k, side: dy > 0 ? 1 : -1, plaza: true, byFire: true }); taken.push(dx + "," + dy); done = true;
+            if (!clearOf(ft, null, false) || sims.some((q) => rectsHit(grow(ft, 4), q.ft))) continue;
+            sims.push({ l, base, ft, k, side: dy > 0 ? 1 : -1 }); taken.push(dx + "," + dy); done = true;
           }
         }
       }
+      plaza.fireN = sims.length;
+      sims.forEach((q, i) => {
+        if (plaza.stage >= 2) { q.l.rebuilt = i; return; }   // the square has its ground now: this one stands again on its own plot
+        if (lots.some((o) => o !== q.l && !sims.some((z) => z.l === o) && rectsHit(grow(q.ft, 4), o.foot))) return;
+        Object.assign(q.l, { base: q.base, foot: q.ft, k: q.k, side: q.side, plaza: true, byFire: true });
+      });
     }
     // the town's edge (its wall, once it has one) comes in stages: round the grown town's first 6, 10, 15 or 20 central
     // lots, whichever is the first it has not outgrown, and at last round the whole grown centre. Each stays put until
@@ -2034,7 +2057,7 @@ function emitTown(world, town, cx, cy, key) {
   let idx = 0;
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
-    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key });
+    world.objects.push({ type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key, rebuilt: l.rebuilt });
     const tv = findVillage(key) || {};
     if (b.id === "tent" && ((+tv.tokens || 0) >= 1.5e6 || tv.live > 0)) world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
     top = Math.min(top, pos.y - m.ay);
@@ -4008,6 +4031,13 @@ function worksTick(t) {
   for (const st of world.settlements) {
     if (!st.works) continue;
     for (const w of st.works) for (const o of w.objs) o.cons = 0;
+    const mine = st.rebuilt || (st.rebuilt = world.objects.filter((o) => o.town === st.key && o.rebuilt != null));
+    for (const o of mine) o.cons = 0;
+    if (st.v && st.v.rebuilding) {   // a house the square took, going up again on its own plot; those still to come only marked out
+      const cur = mine.find((o) => o.rebuilt === (st.v.redone | 0));
+      for (const o of mine) if (o.rebuilt > (st.v.redone | 0)) o.cons = 0.3;
+      if (cur) { cur.cons = 0.3 + 0.65 * (st.v.cons || 0); st.graph.site = st.graph.nearest(V(cur.x, cur.y + 8)); continue; }
+    }
     if (st.v && st.v.queue > 0 && st.works.length) {   // the next building going up (the newest house), as far along as it is
       const w = st.works[0]; for (const o of w.objs) o.cons = 0.3 + 0.65 * (st.v.cons || 0); st.graph.site = w.node; continue;
     }
