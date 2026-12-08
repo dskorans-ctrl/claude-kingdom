@@ -307,7 +307,7 @@ async function loadKingdoms() {
 function setKingdom(id) {
   kingdomId = id; localStorage.setItem("kv-kingdom", String(id)); fillKingdoms();
   if (!rawData) return;
-  data = paced(applyKingdom(rawData));
+  data = paced(applyKingdom(rawData)); qPrev.clear();
   sceneCache.clear();
   goTo("overview", "", { reset: true, overlay: `Entering ${curKingdom().name}` });
 }
@@ -2344,7 +2344,7 @@ function emitTown(world, town, cx, cy, key) {
     const pts = p.pts.map(off); if (!p.hidden) world.ground.addPath(pts, p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
     let prev = -1;
     pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
-    if (p.door && p.lot) p.lot._door = node(pts[0]);
+    if (p.door && p.lot) { p.lot._door = node(pts[0]); if (p.lot.b && p.lot.b.kind === "tavern") g.tavern = p.lot._door; }
     if (p.door && (p.lot.b.id === "church" || (site < 0 && ["town_hall", "tavern"].includes(p.lot.b.kind)))) site = node(pts[0]);
   }
   let idx = 0;
@@ -4607,14 +4607,19 @@ class Villager {
   arrive() {
     this.bob = 0;
     if (this.carrier) { this.pose = this.at === this.g.site ? 3 : 0; this.wait = this.rng.range(1.5, 3.5); }
-    else if (this.g.doors.includes(this.at)) { this.inside = true; this.wait = this.rng.range(4, 16); }   // in at the door, and out again a while later
+    else if (this.g.doors.includes(this.at)) { const h = hour(); this.inside = true; this.wait = this.rng.range(4, 16) * (h < 6 || h >= 22 ? 3 : 1); }   // in at the door, and out again a while later
     else { const sit = this.rng() < 0.35; this.pose = sit ? 2 : 0; this.wait = sit ? this.rng.range(1, 5) : this.rng.range(0.3, 1.5); }
   }
   next() {
     this.inside = false;
     let goal;
     if (this.carrier) goal = this.at === this.g.site ? this.g.yard : this.g.site;
-    else { const pool = this.g.doors.concat([this.g.yard, 0]); goal = pool[this.rng.int(pool.length)]; if (goal === this.at) goal = 0; }
+    else {
+      const h = hour(), pool = this.g.doors.concat([this.g.yard, 0]); goal = pool[this.rng.int(pool.length)];
+      if (h >= 18 && h < 23 && this.g.tavern != null && this.rng() < 0.45) goal = this.g.tavern;   // of an evening, to the tavern
+      else if (h >= 9 && h < 17 && this.rng() < 0.25) goal = 0;   // by day, to the square
+      if (goal === this.at) goal = 0;
+    }
     this.path = this.g.route(this.at, goal); this.path.shift(); this.at = goal;
     if (!this.path.length) this.wait = 1;
   }
@@ -4891,7 +4896,16 @@ function swapTo(W, m, k, how = {}) {
     for (const [k2, W2] of [...sceneCache]) if (W2 !== W && W2.season !== W.season) sceneCache.delete(k2);
   }
   A3.detail("lo");
-  villagers.clear();
+  // the townsfolk of a town whose streets came out the same go on where they were (a rebuild for one town's new house
+  // no longer sends every walker in the kingdom back to the start); a town that changed gets fresh ones
+  { const old = new Map(villagers); villagers.clear();
+    if (!how.reset) for (const st of W.settlements || []) {
+      const arr = old.get(st.key), g = st.graph; if (!arr || !arr.length || !g) continue;
+      const g0 = arr[0].g, same = g0 && g0.pts.length === g.pts.length && g0.pts.every((p, i) => Math.abs(p.x - g.pts[i].x) < 0.5 && Math.abs(p.y - g.pts[i].y) < 0.5);
+      if (!same) continue;
+      for (const vg of arr) { vg.g = g; if (vg.carrier && vg.at !== g.site && vg.at !== g.yard) vg.path = []; }
+      villagers.set(st.key, arr);
+    } }
   if (!from || how.reset) {   // the first scene (or a new kingdom): where the address or the screenshot parameters say, else the whole map or the town asked for
     const st = pendingFocus && W.settlements.find((s2) => s2.key === pendingFocus);
     if (st) { cam.x = st.center.x; cam.y = st.center.y - 30; cam.zoom = cam.target = townZoom(st); }
@@ -4969,6 +4983,10 @@ function syncVillagers() {
     walkers = Math.min(14, 2 + Math.floor(size / 3)) + Math.min(12, live * 3);
     carriers = active ? Math.min(24, 3 + live + (v.live_subagents | 0) * 2) : 0;
     if (v.outskirts) { walkers = Math.min(walkers, 4 + live); carriers = 0; }
+    // fewer out late at night and in bad weather (the rest are indoors); builders down tools at night
+    const h = hour(), wk = weatherKind(), winter = season() === "winter";
+    const out = (h < 6 || h >= 22 ? 0.3 : h < 7 || h >= 20 ? 0.6 : 1) * (wk === "storm" ? 0.3 : wk === "wet" ? (winter ? 0.75 : 0.5) : 1);
+    walkers = Math.max(1, Math.round(walkers * out)); if (h < 6 || h >= 22) carriers = Math.round(carriers * 0.4);
     const have = villagers.get(st.key) || [], w = have.filter((x) => !x.carrier), c = have.filter((x) => x.carrier);
     const fit = (arr, want, carrier) => { while (arr.length > want) arr.pop(); while (arr.length < want) arr.push(new Villager(st.graph, carrier, hashStr(st.key) + arr.length * 31 + (carrier ? 7 : 0))); };
     fit(w, walkers, false); fit(c, carriers, true);
@@ -5109,6 +5127,9 @@ function syncLabels() {
     let el = tags.get(st.key);
     if (!el) { el = document.createElement("div"); el.className = "tag"; el.innerHTML = "<b></b><span></span>"; ui.labels.appendChild(el); tags.set(st.key, el); }
     const v0 = findVillage(st.key) || st.v, v = v0.real || v0, l = v.live | 0;
+    const tier = st.size >= 120 ? "big" : st.size < 25 ? "small" : "";
+    if (el._tier !== tier) { el.classList.remove("big", "small"); if (tier) el.classList.add(tier); el._tier = tier; el._w = 0; }
+    if (el.firstChild.textContent !== v.name) el._w = 0;
     el.firstChild.textContent = v.name;
     el.classList.toggle("live", l > 0); el.classList.toggle("idle", !l && Date.now() / 1000 - (+v.last_active || 0) > 14 * 86400);
     el.lastChild.textContent = l > 0 ? `● ${l} live  ·  ${fmtTokens(+v.tokens || 0)} tokens` : `${v.sessions | 0} session${(v.sessions | 0) === 1 ? "" : "s"}  ·  ${fmtAgo(v.last_active)}`;
@@ -5391,7 +5412,13 @@ function draw(dt, dpr, vs) {
     if (o.type === "wall" || o.type === "bridge" || o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h) list.push(o);
   }
   worksTick(performance.now() / 1000);
-  for (const arr of villagers.values()) for (const vg of arr) { vg.update(dt); if (vg.inside) continue; list.push({ type: "villager", vg, y: vg.y, x: vg.x }); }
+  // townsfolk only in the towns in or near the view: the rest wait where they are until you look their way
+  const stOf = new Map(world.settlements.map((s2) => [s2.key, s2]));
+  for (const [key, arr] of villagers) {
+    const st2 = stOf.get(key), r = st2 ? (st2.radius || 300) + 200 : 0;
+    if (st2 && (st2.center.x + r < view.x || st2.center.x - r > view.x + view.w || st2.center.y + r / 2 < view.y || st2.center.y - r / 2 - 200 > view.y + view.h)) continue;
+    for (const vg of arr) { vg.update(dt); if (vg.inside) continue; list.push({ type: "villager", vg, y: vg.y, x: vg.x }); }
+  }
   if (!world.travellers) world.travellers = travellersFor(world);
   for (const tr of world.travellers) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
   // and closer in, a few more on the roads round what is in view: they set out just off screen and walk in
@@ -5500,6 +5527,8 @@ function draw(dt, dpr, vs) {
       sp.chims.forEach((c, i) => drawSmoke(ctx, o.x + c[0], o.y + c[1] - 1, (o.x * 7 + o.y + i * 31) % 97, tnow, 0.85));
     }
   }
+  drawFinished(ctx, tnow);
+  drawBirds(ctx, dt, view, ss);
   // 3. light: a warm, hazy day; amber at dusk; blue at night with lamplight
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const amb = ambient();
@@ -5546,12 +5575,76 @@ function draw(dt, dpr, vs) {
   if (!window.kvPlain) { ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (!window.kvPlain) { weatherTick(dt); drawWeather(ctx, ss, dt, dpr); }
   // the towns' names, while you look at the map from afar
-  for (const st of world.settlements) {
+  // the most telling first (live towns, then the biggest): one that would cover a name already up, or is off screen, waits
+  const placed = [], far = cam.zoom < 0.9;
+  const order = world.settlements.map((st) => { const v0 = findVillage(st.key) || st.v || {}, v = v0.real || v0; return { st, pr: ((v.live | 0) > 0 ? 1e6 : 0) + (st.size || 0) }; }).sort((a, b) => b.pr - a.pr);
+  for (const { st } of order) {
     const el = tags.get(st.key); if (!el) continue;
-    el.style.display = cam.zoom < 0.9 ? "" : "none";
-    el.style.left = Math.round((st.center.x - cam.x) * cam.zoom + vs.x / 2) + "px";
-    el.style.top = Math.round((st.top - 6 - cam.y) * cam.zoom + vs.y / 2) + "px";
+    const x = Math.round((st.center.x - cam.x) * cam.zoom + vs.x / 2), y = Math.round((st.top - 6 - cam.y) * cam.zoom + vs.y / 2);
+    if (!el._w && el._d !== "none") { const w = el.offsetWidth; if (w) { el._w = w; el._h = el.offsetHeight; } }
+    const tw = el._w || 140, th = el._h || 40, r = [x - tw / 2, y - th, x + tw / 2, y];
+    const show = far && r[2] > 0 && r[0] < vs.x && r[3] > 0 && r[1] < vs.y && !placed.some((q) => r[0] < q[2] + 4 && r[2] > q[0] - 4 && r[1] < q[3] + 2 && r[3] > q[1] - 2);
+    if (show) placed.push(r);
+    const d = show ? "" : "none"; if (el._d !== d) { el.style.display = d; el._d = d; }
+    if (show && (el._x !== x || el._y !== y)) { el.style.left = x + "px"; el.style.top = y + "px"; el._x = x; el._y = y; }
   }
+}
+
+// ---- a building finished: a puff of dust where it went up, a flag run up over it, and its town's name flashes
+const qPrev = new Map(), finFx = [];
+function noteFinished() {
+  if (!world || !data || !data.villages) return;
+  for (const v of data.villages) {
+    const q = v.queue | 0, p = qPrev.get(v.key); qPrev.set(v.key, q);
+    if (p == null || q >= p) continue;
+    const st = world.settlements.find((s2) => s2.key === v.key), site = st && st.graph && st.graph.pts[st.graph.site]; if (!site) continue;
+    if (finFx.length < 40) finFx.push({ x: site.x, y: site.y - 4, t: performance.now() / 1000, sd: hashStr(v.key) % 97 });
+    const el = tags.get(v.key); if (el) { el.classList.remove("done"); void el.offsetWidth; el.classList.add("done"); el.addEventListener("animationend", () => el.classList.remove("done"), { once: true }); }
+  }
+}
+function drawFinished(g, now) {
+  for (let i = finFx.length - 1; i >= 0; i--) {
+    const f = finFx[i], a = now - f.t; if (a > 9) { finFx.splice(i, 1); continue; }
+    g.save();
+    if (a < 2.6) for (let k = 0; k < 9; k++) {   // dust kicked up all round, swelling and settling
+      const th = k / 9 * Math.PI * 2 + f.sd, r = 6 + a * 16, px = f.x + Math.cos(th) * r, py = f.y + Math.sin(th) * r * 0.45 - a * 4;
+      g.globalAlpha = 0.45 * (1 - a / 2.6); g.fillStyle = "#cdbb98";
+      g.beginPath(); g.ellipse(px, py, 4 + a * 5, 2.4 + a * 3, 0, 0, Math.PI * 2); g.fill();
+    }
+    const up = Math.min(1, a / 0.8), fade = a > 7 ? 1 - (a - 7) / 2 : 1, top = f.y - 14 - 22 * up;   // the flag run up a pole
+    g.globalAlpha = fade; g.fillStyle = "#4a3624"; g.fillRect(f.x - 0.6, top, 1.2, f.y - top);
+    g.fillStyle = "#b83a2a"; g.beginPath(); g.moveTo(f.x + 0.6, top);
+    const wv = Math.sin(now * 7 + f.sd) * 1.4; g.quadraticCurveTo(f.x + 6, top + 1 + wv, f.x + 12, top + 3); g.lineTo(f.x + 0.6, top + 7); g.fill();
+    g.fillStyle = "#e8c45a"; g.fillRect(f.x - 1, top - 1.6, 2, 1.6);
+    g.restore();
+  }
+}
+// ---- birds: a few flocks drifting over the land, wings beating and gliding (none at night, fewer in winter)
+let birds = null;
+function drawBirds(g, dt, view, ss) {
+  if (!world || world.kind !== "overview" || daylight() < 0.25 || window.kvPlain) { birds = null; return; }
+  const want = ss === "winter" ? 2 : 4, R = (n) => Math.random() * n;
+  if (!birds || birds.w !== world) birds = { w: world, f: [] };
+  const out = (f) => f.x < view.x - view.w * 0.6 || f.x > view.x + view.w * 1.6 || f.y < view.y - view.h * 0.6 || f.y > view.y + view.h * 1.6;
+  birds.f = birds.f.filter((f) => !out(f));
+  while (birds.f.length < want) {   // a flock sets out from just beyond one side of the view, across it
+    const fromL = Math.random() < 0.5, sp = 14 + R(10), dir = (fromL ? 0 : Math.PI) + (R(0.8) - 0.4), n = 4 + Math.floor(R(6));
+    const f = { x: fromL ? view.x - view.w * 0.4 : view.x + view.w * 1.4, y: view.y + R(view.h), vx: Math.cos(dir) * sp, vy: Math.sin(dir) * sp * 0.5, b: [] };
+    for (let k = 0; k < n; k++) f.b.push({ dx: -k * 7 * Math.sign(f.vx) + R(4), dy: (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 5 + R(3), ph: R(6.3) });
+    birds.f.push(f);
+  }
+  const t = performance.now() / 1000, s = Math.max(0.7, 1.3 / Math.max(0.35, cam.zoom));   // (kept a readable size far out)
+  g.save(); g.strokeStyle = "#2a2622"; g.lineCap = "round";
+  for (const f of birds.f) {
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    for (const b of f.b) {
+      const x = f.x + b.dx * s, y = f.y + b.dy * s - 60, beat = Math.sin(t * 9 + b.ph), glide = Math.sin(t * 0.7 + b.ph) > 0.3, w = (glide ? 0.2 : beat) * 2.2 * s;
+      g.globalAlpha = 0.18; g.fillStyle = "#1a1612"; g.fillRect(x - 1.2 * s, y + 60 - 0.5, 2.4 * s, 1);   // its shadow on the ground
+      g.globalAlpha = 0.85; g.lineWidth = 0.9 * s;
+      g.beginPath(); g.moveTo(x - 3.2 * s, y - w); g.quadraticCurveTo(x - 1.4 * s, y - w * 0.3 - 0.6 * s, x, y); g.quadraticCurveTo(x + 1.4 * s, y - w * 0.3 - 0.6 * s, x + 3.2 * s, y - w); g.stroke();
+    }
+  }
+  g.restore();
 }
 
 // ------------------------------------------------------------ boot
@@ -5565,7 +5658,7 @@ async function poll() {
   try {
     const r = await fetch("activity.json", { cache: "no-store" });
     if (r.ok) {
-      rawData = await r.json(); data = paced(applyKingdom(rawData));
+      rawData = await r.json(); data = paced(applyKingdom(rawData)); noteFinished();
       if (building) return;
       if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     }
