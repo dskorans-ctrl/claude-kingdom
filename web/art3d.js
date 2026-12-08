@@ -294,9 +294,9 @@ const A3 = (() => {
       const t0 = wall ? 0 : Math.min(...pts.map((p) => dot(p, e2))), t1 = wall ? null : Math.max(...pts.map((p) => dot(p, e2))) - t0;
       const zs = pts.map((p) => p[2]);
       if (o.abs) this.f.push({ pts, mat, n, d: dot(n, pts[0]), vis: n[0] + n[1] + n[2], wall, e1, e2, s0: 0, t0: 0, t1: null, sw: 1e9,
-        zb: o.zb ?? Math.min(...zs), top: null, eave: false, dec: null, roof: false, nosnow: !!o.nosnow, noshadow: !!o.noshadow });
+        zb: o.zb ?? Math.min(...zs), top: null, eave: false, dec: null, roof: false, nosnow: !!o.nosnow, noshadow: !!o.noshadow, sm: o.sm || null });
       else this.f.push({ pts, mat, n, d: dot(n, pts[0]), vis: n[0] + n[1] + n[2], wall, e1, e2, s0, t0, t1, sw: s1 - s0,
-        zb: o.zb ?? Math.min(...zs), top: o.top ?? (wall ? Math.max(...zs) : null), eave: o.eave ?? null, dec: o.dec || null, roof: !wall && n[2] > 0.25, nosnow: !!o.nosnow, noshadow: !!o.noshadow });
+        zb: o.zb ?? Math.min(...zs), top: o.top ?? (wall ? Math.max(...zs) : null), eave: o.eave ?? null, dec: o.dec || null, roof: !wall && n[2] > 0.25, nosnow: !!o.nosnow, noshadow: !!o.noshadow, sm: o.sm || null });
     }
     // a box; o.dec = { u: [...], v: [...] } decals on the +u and +v faces; o.top = material for the top or null
     box(u0, u1, v0, v1, z0, z1, mat, o = {}) {
@@ -378,21 +378,21 @@ const A3 = (() => {
       const m = new Model(this.seed);
       for (const f of this.f) {
         const pts = f.pts.map((p) => [p[0] * k, p[1] * k, p[2] * k]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
-        m.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { dec: f.dec, zb: f.zb * k, top: f.top == null ? f.top : f.top * k, nosnow: f.nosnow, eave: f.eave });
+        m.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { dec: f.dec, zb: f.zb * k, top: f.top == null ? f.top : f.top * k, nosnow: f.nosnow, eave: f.eave, sm: f.sm && { a: f.sm.a.map((x) => x * k), b: f.sm.b.map((x) => x * k) } });
       }
       m.anchor = this.anchor; m.chims = this.chims.map((p) => p.map((x) => x * k)); return m; }
     rotated(deg) {   // turned about the upright through its anchor, by deg degrees (for things set at an angle, not square to the grid)
       const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), R = (p) => [p[0] * ca - p[1] * sa, p[0] * sa + p[1] * ca, p[2]], m = new Model(this.seed);
       for (const f of this.f) {
         const pts = f.pts.map(R), n = R(f.n), c = pts.reduce((q, p) => [q[0] + p[0] / pts.length, q[1] + p[1] / pts.length, q[2] + p[2] / pts.length], [0, 0, 0]);
-        m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { zb: f.zb, top: f.top, nosnow: f.nosnow, eave: f.eave, noshadow: f.noshadow });
+        m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { zb: f.zb, top: f.top, nosnow: f.nosnow, eave: f.eave, noshadow: f.noshadow, sm: f.sm && { a: R(f.sm.a), b: R(f.sm.b) } });
       }
       m.anchor = this.anchor; m.chims = this.chims.map(R); return m; }
     mirror() {   // each face keeps its own outward side (mirrored), wherever it stands in the model
       const m = new Model(this.seed);
       for (const f of this.f) {
         const pts = f.pts.map((p) => [p[1], p[0], p[2]]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
-        m.face(pts, f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow });
+        m.face(pts, f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow, sm: f.sm && { a: [f.sm.a[1], f.sm.a[0], f.sm.a[2]], b: [f.sm.b[1], f.sm.b[0], f.sm.b[2]] } });
       }
       m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); return m; }
   }
@@ -412,7 +412,7 @@ const A3 = (() => {
       const sg = Math.sign(area);
       const bx0 = Math.max(0, Math.floor(Math.min(...q.map((p) => p[0])))), bx1 = Math.min(W - 1, Math.ceil(Math.max(...q.map((p) => p[0]))));
       const by0 = Math.max(0, Math.floor(Math.min(...q.map((p) => p[1])))), by1 = Math.min(H - 1, Math.ceil(Math.max(...q.map((p) => p[1]))));
-      const ndl = Math.max(0, dot(f.n, SUN)), sky = Math.max(0, f.n[2]);
+      const ndl0 = Math.max(0, dot(f.n, SUN)), sky0 = Math.max(0, f.n[2]);
       for (let py = by0; py <= by1; py++) for (let px = bx0; px <= bx1; px++) {
         const X = px + 0.5, Y = py + 0.5;
         let ok = true;
@@ -432,6 +432,12 @@ const A3 = (() => {
           if (P[2] < dh) { drift = true; col = mul(C.snow, 0.93 + 0.07 * vn(s * 1.5, P[2] * 2) - 0.12 * Math.max(0, 1 - (dh - P[2]) / 1.5)); }
         }
         // warm sunlight, cool sky in the shade, darker at the foot of walls and under the eaves
+        let ndl = ndl0, sky = sky0;
+        if (f.sm) {   // a rounded part (a limb or a lump of a figure): lit by its true curve, not by the flat facet
+          const A = f.sm.a, B = f.sm.b, ab = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], L2 = dot(ab, ab), tq = L2 > 1e-9 ? Math.max(0, Math.min(1, (dot(P, ab) - dot(A, ab)) / L2)) : 0;
+          const N = nrm([P[0] - A[0] - ab[0] * tq, P[1] - A[1] - ab[1] * tq, P[2] - A[2] - ab[2] * tq]), M = nrm([N[0] * 0.8 + f.n[0] * 0.2, N[1] * 0.8 + f.n[1] * 0.2, N[2] * 0.8 + f.n[2] * 0.2]);
+          ndl = Math.max(0, dot(M, SUN)) * 0.84; sky = Math.max(0, M[2]);   // cloth and skin take the sun more softly than limewash
+        }
         let lk = f.roof ? 0.24 + 1.06 * ndl + 0.1 * sky : 0.34 + 1.4 * ndl + 0.12 * sky;   // a bright sun and a deeper shade; the sunny wall glares, as limewash does
         if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) { const ed = f.top - P[2]; lk *= ed < 1.6 ? 0.52 : 1 - 0.26 * Math.max(0, 1 - (ed - 1.6) / 4); } }   // the roof's overhang casts a hard band, then a soft fade
         if (drift) lk = Math.max(lk, 0.72 + 0.3 * ndl);
@@ -897,7 +903,7 @@ const A3 = (() => {
     const o = new Model(m.seed);
     for (const f of m.f) {
       const pts = f.pts.map(T), c = pts.reduce((a, q) => [a[0] + q[0] / pts.length, a[1] + q[1] / pts.length, a[2] + q[2] / pts.length], [0, 0, 0]), n = T(f.n);
-      o.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow });
+      o.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow, sm: f.sm && { a: T(f.sm.a), b: T(f.sm.b) } });
     }
     o.anchor = m.anchor; return o;
   }
@@ -917,14 +923,15 @@ const A3 = (() => {
     const n = Math.max(w, w2) >= 4 ? 18 : Math.max(w, w2) >= 1.8 ? 12 : 8, CS = Array.from({ length: n }, (_, k) => [Math.cos((k + 0.5) / n * Math.PI * 2), Math.sin((k + 0.5) / n * Math.PI * 2)]);
     const ring = (o, r) => CS.map(([i, j]) => [o[0] + (p[0] * i + q[0] * j) * r / 2, o[1] + (p[1] * i + q[1] * j) * r / 2, o[2] + (p[2] * i + q[2] * j) * r / 2]);
     const A = ring(a, w), B = ring(b, w2), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-    for (let k = 0; k < n; k++) m.face([A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]], mat, c, FIG);
-    m.face([...A].reverse(), mat, c, FIG); m.face(B, mat, c, FIG);
+    const F2 = { ...FIG, sm: { a, b } };
+    for (let k = 0; k < n; k++) m.face([A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]], mat, c, F2);
+    m.face([...A].reverse(), mat, c, F2); m.face(B, mat, c, F2);
   }
   function blob(m, c, rx, ry, rz, mat, nu = 8, nv = 5, top = mat) {   // a rounded lump (an ellipsoid of quads)
     const P = (i, j) => { const a = i / nu * Math.PI * 2 + 0.2, b = -Math.PI / 2 + j / nv * Math.PI; return [c[0] + Math.cos(a) * Math.cos(b) * rx, c[1] + Math.sin(a) * Math.cos(b) * ry, c[2] + Math.sin(b) * rz]; };
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
       const pts = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)].filter((p, k, arr) => k === 0 || Math.hypot(p[0] - arr[k - 1][0], p[1] - arr[k - 1][1], p[2] - arr[k - 1][2]) > 1e-6);
-      if (pts.length >= 3) m.face(pts, j >= nv - 1 ? top : mat, c, FIG);
+      if (pts.length >= 3) m.face(pts, j >= nv - 1 ? top : mat, c, { ...FIG, sm: { a: c, b: c } });
     }
   }
   const CLOTH = [[138, 68, 52], [164, 128, 70], [98, 108, 58], [74, 92, 122], [122, 92, 66], [112, 74, 88]];   // madder, weld yellow, olive, woad, undyed brown, a dull plum: the dyes of a village
@@ -985,10 +992,10 @@ const A3 = (() => {
     }
     // head
     limb(m, [0, 0, sh - 0.2], [0, 0, sh + 0.8], 0.9, skin);
-    blob(m, [0.15, 0, sh + 2.15], 1.5, 1.4, 1.7, skin, 12, 6, hair);
-    blob(m, [1.58, 0, sh + 1.95], 0.34, 0.28, 0.44, skin, 5, 3);   // the nose
-    for (const v of [-0.52, 0.52]) blob(m, [1.45, v, sh + 2.45], 0.17, 0.21, 0.19, fl([40, 30, 26]), 4, 2);   // the eyes, two dark points under the brow
-    blob(m, [-0.38, 0, sh + 2.05], 1.3, 1.45, 1.6, hair, 10, 4);   // the hair, over the back of the head and down to the nape
+    blob(m, [0.15, 0, sh + 2.05], 1.38, 1.3, 1.58, skin, 12, 6, hair);
+    blob(m, [1.46, 0, sh + 1.88], 0.32, 0.26, 0.42, skin, 5, 3);   // the nose
+    for (const v of [-0.48, 0.48]) blob(m, [1.34, v, sh + 2.35], 0.16, 0.2, 0.18, fl([40, 30, 26]), 4, 2);   // the eyes, two dark points under the brow
+    blob(m, [-0.36, 0, sh + 1.95], 1.2, 1.34, 1.5, hair, 10, 4);   // the hair, over the back of the head and down to the nape
     if (woman) {   // a kerchief, white or dyed; some carry a wicker basket on the head, others a bundle at the hip
       const KER = [[222, 214, 196], [176, 70, 56], [80, 104, 140], [204, 178, 110], [120, 132, 86], [222, 214, 196]];
       blob(m, [-0.15, 0, sh + 2.4], 1.45, 1.4, 1.3, fl(KER[tone % KER.length]), 8, 3);
@@ -1058,7 +1065,7 @@ const A3 = (() => {
     else if (k3 === 2) { blob(m, [-7.4, 0, 10.4], 8, 5.4, 4.2, fl([184, 160, 88]), 10, 4, fl([206, 184, 106])); }   // a load of hay, heaped
     else for (const [a, b, h, r] of [[-11.5, -2.2, 3.6, 2.3], [-11, 2.2, 3.2, 2.2], [-5.6, -1.6, 3.8, 2.4], [-5, 2.4, 3, 2.1]]) blob(m, [a, b, 7.4 + h / 2 + 0.6], r, r * 0.9, h / 2 + 0.6, fl([206, 192, 158]), 8, 3);   // sacks
     // the driver up on the front of the bed
-    const drv = figureModel(0, (load * 7) % 6, 2); for (const f of drv.f) { const pts = f.pts.map((p) => [p[0] - 2.4, p[1], p[2] + 7.2]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length - f.n[0] / pts.length, a[1] + p[1] / pts.length - f.n[1] / pts.length, a[2] + p[2] / pts.length - f.n[2] / pts.length], [0, 0, 0]); m.face(pts, f.mat, c, FIG); }
+    const drv = figureModel(0, (load * 7) % 6, 2); for (const f of drv.f) { const D = (p) => [p[0] - 2.4, p[1], p[2] + 7.2], pts = f.pts.map(D), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length - f.n[0] / pts.length, a[1] + p[1] / pts.length - f.n[1] / pts.length, a[2] + p[2] / pts.length - f.n[2] / pts.length], [0, 0, 0]); m.face(pts, f.mat, c, { ...FIG, sm: f.sm && { a: D(f.sm.a), b: D(f.sm.b) } }); }
     m.anchor = [0, 0];
     return m;
   }
@@ -1515,7 +1522,7 @@ const A3 = (() => {
       // the stallholder behind the counter, facing the street
       { const fk = 1.25, vd = figureModel(seed % 2 ? 2 : 0, (seed * 5 + 1) % 6, 0), du = ((seed % 3) - 1) * 2.2 * K, dv = -2.4 * K;
         for (const f of vd.f) { const pts = f.pts.map((p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]), n = [-f.n[1], f.n[0], f.n[2]];
-          m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], FIG); } }
+          const V = (p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]; m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { ...FIG, sm: f.sm && { a: V(f.sm.a), b: V(f.sm.b) } }); } }
       // a cloth hung over the front of the counter, and strings of goods hanging from the awning beam
       m.face([[-L * K, 3.45 * K, 4.6 * K], [L * K, 3.45 * K, 4.6 * K], [L * K, 3.45 * K, 2.2 * K], [-L * K, 3.45 * K, 2.2 * K]], { k: "cloth", c: mul(cloth, 0.85) }, [0, 0, 3.4 * K], { eave: false, zb: -9 });
       if (design !== 1) for (let k = 0; k < 4; k++) {
