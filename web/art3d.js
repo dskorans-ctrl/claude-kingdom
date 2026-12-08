@@ -985,7 +985,7 @@ const A3 = (() => {
     } else if (sit) { arm(1, [2.6, 1.0, 3.0], [1.0, 1.7, 4.2]); arm(-1, [2.6, -1.0, 3.0], [1.0, -1.7, 4.2]); }
     else {
       arm(1, [-st * 0.8 + 0.2, 2.15, 5.7]); arm(-1, [st * 0.8 + 0.2, -2.15, 5.7]);
-      const fork = body === 1 && tone % 3 === 0;
+      const fork = false;   // (no pitchforks among the shoppers: a farmhand comes to market with a sack)
       if (body === 1 && !fork) blob(m, [-0.4, -1.2, sh + 0.9], 1.5, 1.4, 1.2, clo([188, 170, 128]), 8, 4);   // a sack humped on the shoulder
       if (fork) limb(m, [-st * 0.8 + 0.4, 2.4, 0.3], [-st * 0.8 + 0.1, 2.4, 15.5], 0.4, wood);   // the pitchfork, its tines up
       if (fork) for (const v of [-0.5, 0, 0.5]) limb(m, [-st * 0.8 + 0.1, 2.4 + v, 15.4], [-st * 0.8 + 0.1, 2.4 + v, 17.2], 0.22, fl([110, 108, 104]));
@@ -1005,8 +1005,14 @@ const A3 = (() => {
     else if (tone % 3 === 0) { limb(m, [-0.2, 0, sh + 2.8], [-0.2, 0, sh + 3.6], 3.2, dk, 2.4); }   // a felt hat
     else blob(m, [-0.25, 0, sh + 2.35], 1.42, 1.32, 1.3, hair, 8, 3);
     if (body === 3) { limb(m, [-1.9, 0, 5.6], [-1.9, 0, 9.6], 2.6, fl([120, 96, 66]), 2.3); limb(m, [st * 0.8 + 0.6, -2.1, 0.2], [st * 0.8 + 0.3, -2.1, 13.5], 0.4, wood); }   // a pack and a staff
-    m.anchor = [0, 0];
-    return m;
+    // proportions: built stocky, then the body is drawn out and the head brought down, to about six and a half heads tall
+    const NECK = sh - 0.1, KL = 1.16, HK = 0.84;
+    const R = (p) => p[2] < NECK ? [p[0], p[1], p[2] * KL] : [p[0] * HK, p[1] * HK, NECK * KL + (p[2] - NECK) * HK];
+    const o = new Model(m.seed);
+    for (const f of m.f) { const pts = f.pts.map(R), c = pts.reduce((a, q) => [a[0] + q[0] / pts.length, a[1] + q[1] / pts.length, a[2] + q[2] / pts.length], [0, 0, 0]);
+      o.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { ...FIG, sm: f.sm && { a: R(f.sm.a), b: R(f.sm.b) } }); }
+    o.anchor = [0, 0];
+    return o;
   }
   // a horse (or a grey donkey), standing or in its stride, heading +u; harnessed between shafts when hitched
   function horseModel(m, u0, coat, step, harness) {
@@ -1495,7 +1501,7 @@ const A3 = (() => {
       m.prism(0, 0, 0.1, 0.1, 12, 12, 4, { k: "flat", c: [90, 70, 50] });
       m.cone(0, 0, 6.4, 12, 4.5, 4, { k: "shingle", c: [104, 82, 62] });
     } else if (kind === "stall") {       // a market stall: a trestle counter of goods under an awning, in one of four builds
-      const K = 1.75, cloth = [[168, 64, 52], [78, 116, 82], [62, 92, 136], [120, 140, 70], [142, 84, 120], [190, 128, 50]][seed % 6], design = Math.floor(seed / 6) % 4;
+      const K = 2.05, cloth = [[168, 64, 52], [78, 116, 82], [62, 92, 136], [120, 140, 70], [142, 84, 120], [190, 128, 50]][seed % 6], design = Math.floor(seed / 6) % 4;
       const L = design === 3 ? 5 : 7, post = { k: "planks", c: [104, 80, 56] }, GOODS = [[176, 84, 54], [196, 166, 70], [104, 126, 60], [150, 112, 70], [180, 150, 96], [118, 88, 128], [214, 196, 150]];
       const hb = design === 1 ? 10.5 : 11, hf = design === 1 ? 10.5 : 9;
       for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.7) * K, (u + 0.7) * K, (v - 0.7) * K, (v + 0.7) * K, 0, (v < 0 ? hb : hf) * K, post, {});
@@ -1520,7 +1526,7 @@ const A3 = (() => {
         }
       }
       // the stallholder behind the counter, facing the street
-      { const fk = 1.25, vd = figureModel(seed % 2 ? 2 : 0, (seed * 5 + 1) % 6, 0), du = ((seed % 3) - 1) * 2.2 * K, dv = -2.4 * K;
+      { const fk = 1.3, vd = figureModel(seed % 2 ? 2 : 0, (seed * 5 + 1) % 6, 0), du = ((seed % 3) - 1) * 2.2 * K, dv = -2.4 * K;
         for (const f of vd.f) { const pts = f.pts.map((p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]), n = [-f.n[1], f.n[0], f.n[2]];
           const V = (p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]; m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { ...FIG, sm: f.sm && { a: V(f.sm.a), b: V(f.sm.b) } }); } }
       // a cloth hung over the front of the counter, and strings of goods hanging from the awning beam
@@ -1536,7 +1542,7 @@ const A3 = (() => {
       if (design !== 3) { m.prism((sd * (L + 1.8)) * K, -1.6 * K, 1.4 * K, 1.4 * K, 0, 3.2 * K, 10, { k: "planks", c: [124, 92, 60] }); for (const z of [0.6, 2.6]) m.prism((sd * (L + 1.8)) * K, -1.6 * K, 1.48 * K, 1.48 * K, z * K, (z + 0.25) * K, 10, fl([62, 54, 48])); }
       // the cloth sags between the poles (two panels a stripe, the middle let down), and at its low edge hangs a scalloped valance
       const W = L + 1, strip = (c, z0, z1, v0, v1, val = z1 < z0) => {
-        const vm = (v0 + v1) / 2, zm = (z0 + z1) / 2 - 0.55;
+        const vm = (v0 + v1) / 2, zm = (z0 + z1) / 2 - 1.0;   // the cloth sags under its own weight
         for (let i = 0; i < 6; i++) {
           const u0 = (-W + i * 2 * W / 6) * K, u1 = u0 + 2 * W / 6 * K, ce = [(u0 + u1) / 2, (v0 + v1) / 2 * K, 0], mt = { k: "cloth", c: c(i) };   // canvas: folds and weave, not a flat sheet
           m.face([[u0, v0 * K, z0 * K], [u1, v0 * K, z0 * K], [u1, vm * K, zm * K], [u0, vm * K, zm * K]], mt, ce);

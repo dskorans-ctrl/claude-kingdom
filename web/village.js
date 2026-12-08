@@ -153,7 +153,7 @@ function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = p
 function figShadow(ctx, x, y, day) {
   if (day < 0.15) return;
   const ao = aoSprite(); ctx.save(); ctx.globalAlpha = (0.2 + 0.3 * day); ctx.translate(x, y); ctx.rotate(0.38);
-  ctx.scale(FIG_K, FIG_K); ctx.drawImage(ao, -3, -2.2, 15, 4.4); ctx.drawImage(ao, -2.5, -1.6, 6, 3.2); ctx.restore();
+  ctx.scale(FIG_K, FIG_K); ctx.drawImage(ao, -3, -2.2, 15, 4.4); ctx.drawImage(ao, -2.5, -1.6, 6, 3.2); ctx.globalAlpha = Math.min(1, 0.45 + 0.4 * day); ctx.drawImage(ao, -2.4, -1.3, 4.8, 2.6); ctx.restore();   // and a tight dark contact at the feet, so they stand on the ground
 }
 const STAGED = new Set(["church", "keep", "dock", "mine"]), stageOf = (o) => STAGED.has(o.id) ? o.stage || 0 : 0;
 function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
