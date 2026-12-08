@@ -1139,7 +1139,7 @@ class Ground {
             if (depth > 0.45) col = lerp(col, [80, 100, 118], (depth - 0.45) * 8);
           } else {
             if (we0 < -2) { wl.push(i); wal.push(al); wac.push(ac); wdp.push(Math.min(1, depth * 1.6) * (f > 0 ? Math.max(0, 1 - f / 110) : 1)); wsp.push(Math.max(7, 17 - rr / 3)); }   // open water: it moves (see waterLayer)
-            col = lerp(SHALLOW, DEEP, Math.sqrt(depth));
+            col = lerp(lerp(SHALLOW, [96, 132, 138], 0.35 * (1 - smooth(0, 0.4, depth))), DEEP, Math.pow(depth, 0.7));   // greener and paler over the shelving edge, deep blue in the channel
             if (winter) col = lerp(col, [54, 74, 92], 0.5);
             else {
               col = mulc(col, 0.93 + 0.14 * (vn(X / 60, Y / 46) * 0.6 + vn(X / 23, Y / 19) * 0.4));                                     // long darker and lighter reaches
@@ -1171,6 +1171,8 @@ class Ground {
             if (k7 > 0) col = lerp(col, winter ? mulc(col, 0.86) : [14, 28, 42], (winter ? 1 : 0.45) * k7 * k7);   // the bank's shadow darkens the water along its edge
             if (!winter) {
               col = lerp(col, [120, 130, 128], 0.1 * smooth(-3.2, -2.1, we0));                                   // a faint wet sheen along it
+              const lap = 1 - Math.abs(we0 + 3.4) / 1.4, fo = vn(al / 4 + 13, ac * 0.6) * 0.7 + vn(al / 1.3, ac * 1.5 + 2) * 0.3;   // where the stream laps the bank: a broken line of pale froth
+              if (lap > 0 && fo > 0.52) col = lerp(col, [206, 214, 210], Math.min(0.5, (fo - 0.52) * 2.2) * lap);
             }
             col = lerp(col, [40, 36, 30], 0.5 * smooth(-2.9, -0.1, we0));                                   // the waterline: ramped over a few ground cells, so it never steps from cell to cell
           }
