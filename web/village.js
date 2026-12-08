@@ -1311,7 +1311,7 @@ function layoutTown(plan, seed, opts) {
   const lots = [], feet = [];
   const big = (b) => ["church", "town_hall", "tavern"].includes(b.kind);
   const order = plan.map((b, i) => [b, i]).sort((a, b) => (big(b[0]) - big(a[0])) || a[1] - b[1]).map((x) => x[0]);
-  const place = (list, cands, ok) => {
+  const place = (list, cands, ok, core) => {
     const used = new Set();
     for (const b of list) {
       const m = spriteMeta(b), fh = m.h * 0.62;
@@ -1338,33 +1338,35 @@ function layoutTown(plan, seed, opts) {
         if (feet.some((q) => rectsHit(grow(f, 5), q))) continue;
         if (ok && !ok(f)) continue;
         used.add(c); feet.push(f);
-        lots.push({ b, m, base, side: c.side, k: c.k, u: c.u, s: c.s, plaza: !!c.plaza, foot: f });
+        lots.push({ b, m, base, side: c.side, k: c.k, u: c.u, s: c.s, plaza: !!c.plaza, foot: f, core: !!core });
         break;
       }
     }
   };
-  const walled = !opts.outskirts && !!opts.walls;
+  let walled = !opts.outskirts && !!opts.walls;
   // walled towns: the centre (landmarks and the nearest houses) inside, the rest as suburbs on the main roads
   const coreN = walled ? Math.max(order.filter(big).length + 4, Math.ceil(n * 0.62)) : n;
-  place(order.slice(0, coreN), makeCands(rows));
+  place(order.slice(0, coreN), makeCands(rows), null, true);
 
-  // ---- the outline around the centre, with an uneven, natural edge
+  // ---- the outline around the centre, with an uneven, natural edge: round these feet (of these lots), drawn with R
+  const NA = 72;
+  const ring = (fs, ls, R, nCore, makeRiver) => {
   const keep = [];
-  for (const f of feet) keep.push(V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h));
+  for (const f of fs) keep.push(V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h));
   if (plaza) keep.push(V(-plaza.rx, 0), V(plaza.rx, 0), V(0, -plaza.ry), V(0, plaza.ry));
-  for (const k of rows) if (lots.some((l) => l.k === k)) keep.push(cross[k].p);
-  const NA = 72, rs = new Array(NA).fill(0);
+  for (const k of rows) if (ls.some((l) => l.k === k)) keep.push(cross[k].p);
+  const rs = new Array(NA).fill(0);
   for (const p of keep) { const g = GP(p), a = Math.atan2(g.y, g.x); const i = ((Math.round(a / (2 * Math.PI) * NA) % NA) + NA) % NA; rs[i] = Math.max(rs[i], Math.hypot(g.x, g.y)); }
   const rd = rs.map((_, i) => { let m = 0; for (let d = -5; d <= 5; d++) m = Math.max(m, rs[(i + d + NA) % NA]); return m; });
   const rmax = Math.max(...rd, 80);
-  const p1 = rng.range(0, 6.3), p2 = rng.range(0, 6.3);
+  const p1 = R.range(0, 6.3), p2 = R.range(0, 6.3);
   const rr = rd.map((r, i) => { const a = i / NA * 2 * Math.PI; return Math.max(r, rmax * 0.55) + 34 + 9 * Math.sin(2 * a + p1) + 6 * Math.sin(5 * a + p2); });   // the wall close round the houses: little open ground inside
   const rAt = (a0, a1) => { let m = 0; for (let i = 0; i < NA; i++) { const a = i / NA * 2 * Math.PI; let d = a - a0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (d >= 0 && d <= a1 - a0) m = Math.max(m, rr[i]); } return m; };
 
-  if (opts.river === true) {
-    const phi = rng.range(0, 6.3), w = Math.round(rng.range(34, 46));
+  if (makeRiver && opts.river === true) {
+    const phi = R.range(0, 6.3), w = Math.round(R.range(34, 46));
     const D = rAt(phi - 0.7, phi + 0.7) + 90 + w / 2;
-    const nrm = V(Math.cos(phi), Math.sin(phi)), tan = V(-Math.sin(phi), Math.cos(phi)), q1 = rng.range(0, 6.3), q2 = rng.range(0, 6.3);
+    const nrm = V(Math.cos(phi), Math.sin(phi)), tan = V(-Math.sin(phi), Math.cos(phi)), q1 = R.range(0, 6.3), q2 = R.range(0, 6.3);
     const gpts = [];
     for (let s = -3600; s <= 3600; s += 20) {
       const off = D + 30 * Math.sin(s / 280 + q1) + 16 * Math.sin(s / 120 + q2) + 30 + (s * s) / 6000;
@@ -1373,10 +1375,10 @@ function layoutTown(plan, seed, opts) {
     river = { g: gpts, pts: gpts.map(SP), w, phi };
   }
 
-  const nv = Math.max(7, Math.min(15, Math.round(Math.sqrt(Math.max(4, coreN)) * 2.6)));
-  const step = 2 * Math.PI / nv, a0 = rng.range(0, step), poly = [];
+  const nv = Math.max(7, Math.min(15, Math.round(Math.sqrt(Math.max(4, nCore)) * 2.6)));
+  const step = 2 * Math.PI / nv, a0 = R.range(0, step), poly = [];
   for (let i = 0; i < nv; i++) {
-    const a = a0 + i * step + rng.range(-0.25, 0.25) * step;
+    const a = a0 + i * step + R.range(-0.25, 0.25) * step;
     const sub = river && !river.inTown && Math.abs(Math.atan2(Math.sin(a - river.phi), Math.cos(a - river.phi))) < 1.0 ? 2 : 1;
     for (let j = 0; j < sub; j++) {
       const aa = a + (j - (sub - 1) / 2) * step / sub, half = step / sub / 2;
@@ -1390,7 +1392,10 @@ function layoutTown(plan, seed, opts) {
   }
 
   // a river that only clips the edge of the walled centre: the wall turns back and follows the near bank instead
-  if (walled && river && river.inTown) { const bw = bankWall(poly, river, lots); poly.splice(0, poly.length, ...bw); }
+  if (walled && river && river.inTown) { const bw = bankWall(poly, river, ls); poly.splice(0, poly.length, ...bw); }
+  return { poly, nv };
+  };
+  let { poly, nv } = ring(feet, lots, rng, coreN, true);
 
   // ---- suburbs: the rest of the houses along the two main roads, outside the wall
   if (coreN < n) {
@@ -1497,7 +1502,7 @@ function layoutTown(plan, seed, opts) {
   const area = (pl) => Math.abs(pl.reduce((s2, p, i) => { const q = pl[(i + 1) % pl.length]; return s2 + p.x * q.y - q.x * p.y; }, 0) / 2);
   const built = lots.filter((l) => pointInPoly(l.base, poly)).reduce((s2, l) => s2 + (l.m.U || 22) * (l.m.V || 22), 0) + terraces.reduce((s2, t) => s2 + t.unit.w * t.unit.d, 0);
   const fill = walled ? built / Math.max(1, area(poly)) : 0, outside = walled ? lots.filter((l) => !pointInPoly(l.base, poly)).length : 0;
-  let outer = null;
+  let outer = null;   // (reassigned by opts.reveal below)
   if (walled && !opts.outskirts && fill >= OUTER_FULL && outside >= OUTER_SPILL) {
     const ors = new Array(NA).fill(0), put = (p, extra = 0) => { const g = GP(p), a = Math.atan2(g.y, g.x); const i = ((Math.round(a / (2 * Math.PI) * NA) % NA) + NA) % NA; ors[i] = Math.max(ors[i], Math.hypot(g.x, g.y) + extra); };
     for (const f of feet) for (const p of [V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h)]) put(p, 70);
@@ -1522,6 +1527,22 @@ function layoutTown(plan, seed, opts) {
     if (poly.some((p) => pointInPoly(p, outer) === false || polyDist(p, oc) < 70)) outer = null;
   }
 
+  // ---- a town laid out fully grown (see townLayout): only what stands so far is kept; the streets and exits below are
+  // laid for that, while the lots, the wall line and the plot stay where the grown town has them
+  if (opts.reveal) {
+    const gcore = lots.filter((l) => l.core).sort((a, b) => a.b.idx - b.b.idx);
+    const r = opts.reveal({ lots, terraces, lanes, outer });
+    lots.splice(0, lots.length, ...r.lots);
+    outer = r.outer; walled = r.walled;
+    // the town's edge (its wall, once it has one) comes in stages: round the grown town's first 6, 10, 15 or 20 central
+    // lots, whichever is the first it has not outgrown, and at last round the whole grown centre. Each stays put until
+    // the town outgrows it, and the next takes in all the last did
+    const nc = lots.filter((l) => l.core).length, M = [6, 10, 15, 20].find((m) => m >= nc) || gcore.length;
+    if (M < gcore.length) { const sel = gcore.slice(0, M); ({ poly } = ring(sel.map((l) => l.foot), sel, rngOf(seed ^ (M * 7919)), M, false)); }
+    const XY = (u, v) => V(u - v, (u + v) / 2), cl = poly.concat([poly[0]]), inside = (p, gap) => pointInPoly(p, poly) && polyDist(p, cl) > gap;
+    terraces.splice(0, terraces.length, ...r.terraces.filter((t) => inside(XY(t.c.u, t.c.v), 22)));
+    lanes.splice(0, lanes.length, ...r.lanes.filter((ln) => inside(XY(ln.u, ln.va), 16) && inside(XY(ln.u, ln.vb), 16)));
+  }
 
   // ---- exits: where the main roads leave the wall, and past the last suburb house
   const outward = (f, ds, pl = poly) => { let s = 0; while (pointInPoly(f(s), pl) && Math.abs(s) < 3000) s += ds; return s; };
@@ -2697,6 +2718,40 @@ function addRiver(world, pts, wAt) {
   return out;
 }
 
+// ---- towns stay where they are: each is laid out once as it will be fully grown (every building it can have, its
+// walls, the square, the terraces of a packed centre), and what it has so far is put on that plan. A new building
+// takes the next lot the grown town has for it, a house that grows grander is rebuilt on its own lot, the terraces fill
+// in from the centre out in a fixed order, and the walls go up on the grown town's line (timber first, then stone,
+// then the outer ring). So the streets, walls and houses never move as the town grows; they are only added to.
+const grownOf = (v) => ({ ...v, tokens: Math.max(+v.tokens || 0, 1e10), sessions: 28, turns: Math.max(v.turns | 0, 1e5), subagent_runs: 240 });
+function townLayout(v, seed, river) {
+  const plan = planBuildings(v), o = townOpts(v, plan);
+  if (v.outskirts) return layoutTown(plan, seed, { ...o, river });
+  const G = grownOf(v), gp = planBuildings(G), go = townOpts(G, gp);
+  const kindOf = (b) => b.kind === "house" || b.kind === "workshop" ? b.kind : b.id;
+  const dens = Math.max(o.density || 0, o.walls ? (o.stone ? 0.55 : 0.4) : 0);
+  const reveal = ({ lots, terraces, lanes, outer }) => {
+    const byKind = new Map();
+    for (const l of lots) { const k = kindOf(l.b); if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(l); }
+    for (const ls of byKind.values()) ls.sort((a, b) => a.b.idx - b.b.idx);
+    const seen = new Map(), out = [];
+    plan.forEach((b, i) => {
+      b.idx = i;
+      const k = kindOf(b), j = seen.get(k) || 0; seen.set(k, j + 1);
+      const gl = (byKind.get(k) || [])[j]; if (!gl) return;
+      out.push({ ...gl, b, m: spriteMeta(b) });
+    });
+    const dc = (t) => Math.hypot(t.c.u, t.c.v), ts = terraces.slice().sort((a, b) => dc(a) - dc(b));
+    return {
+      lots: out,
+      terraces: dens > 0.05 && o.plaza ? ts.slice(0, Math.round(ts.length * Math.min(1, dens))) : [],
+      lanes: dens >= 0.4 ? lanes : [],
+      outer: o.walls && o.stone && plan.length >= 30 ? outer : null,
+      walled: !!o.walls,
+    };
+  };
+  return layoutTown(gp, seed, { ...go, river, wallStone: o.wallStone, paved: o.paved, reveal });
+}
 function townOpts(v, plan) {
   const city = plan.some((b) => b.kind === "town_hall") || plan.length >= 26;
   // how built-up the centre is: nothing below 100M tokens, packed terraces and blocks by about 1.5B
@@ -3311,13 +3366,17 @@ function despike(pts, idx) {
 let PLACED = { sig: null, map: null };
 // how far a town reaches at its full size (ground distance, as landGd measures), with room for its keep's ward and
 // fields round it: the map holds every town whole, so towns are spaced by their real size
-const townReach = (() => { const memo = new Map(); return (v) => {
-  const plan = planBuildings(v), k = v.key + ":" + plan.map((b) => b.id + (b.stage || "")).join(",");
+const townReach = (() => { const memo = new Map(); return (v) => {   // the room the town will need fully grown, so its plot never changes
+  const k = v.key + (v.outskirts ? ":o" : "");
   if (memo.has(k)) return memo.get(k);
-  const t = layoutTown(plan, hashStr(v.key), { ...townOpts(v, plan), river: false });
+  const G = v.outskirts ? v : grownOf(v), gp = planBuildings(G);
+  const t = layoutTown(gp, hashStr(v.key), { ...townOpts(G, gp), river: false });
   const r = Math.max(LAND.res, Math.max(...t.poly.concat(t.outer || [], Object.values(t.exits)).map((p) => Math.hypot(p.x / 1.2, p.y / 0.72))) + 140);
   memo.set(k, r); return r;
 }; })();
+// Towns founded before plots were sized for the grown town keep the spots they had then (by a hash of the project's
+// key: [x, y, plot radius]), so they stay where the land, its rivers and its roads were laid round them
+const PINNED = {};
 function placeVillages(list) {
   const order = list.filter((v) => !v.outskirts).sort((a, b) => ((+a.first_active || Infinity) - (+b.first_active || Infinity)) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const reach = order.map((v) => Math.ceil(townReach(v) / 100) * 100);   // in steps, so a town only moves when it outgrows its plot
@@ -3329,7 +3388,9 @@ function placeVillages(list) {
   for (const c of cands) if (!c.river && (!ob || dist(c.p, OUT) < dist(ob.p, OUT))) ob = c;
   if (ob) { taken.push({ p: ob.p, r: LAND.res }); map.set("__outskirts__", { p: ob.p, river: false }); }
   let full = false;
-  order.forEach((v, i) => { if (full) return; const c = cands.find((q) => free(q.p, reach[i])); if (!c) { full = true; return; } taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river }); });
+  const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
+  for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river) }); }
+  order.forEach((v, i) => { if (full || pin(v)) return; const c = cands.find((q) => free(q.p, reach[i])); if (!c) { full = true; return; } taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river }); });
   PLACED = { sig, map };
   return map;
 }
@@ -3399,8 +3460,8 @@ function buildOverview(list) {
   // a river town only where one of the land's rivers still runs (its channel is no use with the river laid elsewhere)
   const onRiver = (v) => place.get(v.key).river && LW.rivers.some((r) => polyDist(place.get(v.key).p, r.pts) < 200);
   list.forEach((v) => {
-    const plan = planBuildings(v), k = plan.length, o = townOpts(v, plan);   // every town whole: zooming in on the map shows the town itself
-    const t = layoutTown(plan.slice(0, k), hashStr(v.key), { ...o, plaza: !v.outskirts && k >= 4, river: onRiver(v) ? "town" : false });
+    const plan = planBuildings(v), o = townOpts(v, plan);   // every town whole: zooming in on the map shows the town itself
+    const t = townLayout(v, hashStr(v.key), onRiver(v) ? "town" : false);
     towns.push(t); big.push(o.city); radii.push(Math.max(...t.poly.concat(t.outer || [], Object.values(t.exits)).map((p) => Math.hypot(p.x / 1.2, p.y / 0.72))));
   });
   // the part of the land on show: round the villages, from the mountains in the north down into the sea
