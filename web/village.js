@@ -1028,10 +1028,11 @@ class Ground {
             }
             if (r > 0.982) c2 = lerp(c2, D[4], 0.6);                                           // pebbles
             if (winter) c2 = lerp(c2, G[2], dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6);
-            col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 2.6 : 1.5) + (TXD ? 0.15 : 0.3)));
+            col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 1.3 : 1.1) + (TXD ? 0.3 : 0.35)));   // a firm edge where the turf has been worn off
             dirK = Math.min(1, (fray - e) / 2.6 + 0.15);
           }
-        } else if (!pv[i]) { const vw = 6 + rr * 0.5 + vn(X / 40, Y / 30) * 6, sp = vn(X / 4, Y / 4) * 0.55 + vn(X / 13, Y / 11) * 0.45; if (e < vw) col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.35) : ramp(D, 0.55), Math.max(0, (sp - 0.32) * 1.4) * 0.8 * (1 - e / vw)); }   // a trampled, dusty verge
+        } else if (!pv[i]) { if (!winter && e - fray < 1.5) col = mulc(col, 0.8 + 0.13 * Math.max(0, e - fray));   // the turf's lip along the track, a little raised and shadowed
+          const vw = 6 + rr * 0.5 + vn(X / 40, Y / 30) * 6, sp = vn(X / 4, Y / 4) * 0.55 + vn(X / 13, Y / 11) * 0.45; if (e < vw) col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.6)), SANDY, 0.35) : ramp(D, 0.55), Math.max(0, (sp - 0.32) * 1.4) * 0.8 * (1 - e / vw)); }   // a trampled, dusty verge
       }
       if (!winter && te[i] < 3.2 && !fm[i] && !(e < 0)) {   // a desire line: two worn strips in the grass, coming and going
         const tt = te[i] + (vn(X / 3, Y / 3) - 0.5) * 1.6, on = vn(X / 26 + 3, Y / 20) > 0.26;
