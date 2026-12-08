@@ -1069,7 +1069,10 @@ class Ground {
         } else if (zr < 1 && sty === 3) {   // an earthen market ground: packed dirt, straw, a few old setts showing through
           let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.5 + vn(X / 8, Y / 7) * 0.35)), SANDY, 0.3) : ramp(D, 0.45 + r * 0.35);
           cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6);
-          if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(TXC ? cobAt(X, Y, ramp(STN, 0.45)) : mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
+          if (pt > 0.62 && TXC) {   // old setts showing through in patches: laid by the fine cobble layer, so every stone is crisp, with earth over their edges
+            const k = Math.min(1, (pt - 0.62) * 14); c2 = lerp(c2, mulc(ramp(STN, 0.48), 0.88 + 0.14 * vn(X / 9, Y / 7)), k); cobK = k * (pt < 0.66 ? 0.55 : 1);
+          } else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
+          else if (pt > 0.58) c2 = mulc(c2, 0.94);   // the earth trodden thin at the patch's edge
           if (h(x * 5 + 2, y * 3 + 9) > 0.93) c2 = lerp(c2, [206, 182, 112], 0.6);                  // straw
           if (vn(X / 30, Y / 22) > 0.7) c2 = mulc(lerp(c2, MUD, 0.3), 0.9);                         // damp hollows
           col = c2;
