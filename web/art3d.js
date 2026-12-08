@@ -1817,14 +1817,15 @@ const A3 = (() => {
         m.face([[0, 0, 22.4], g, g2], { k: "flat", c: RB[i % RB.length] }, [0, 0, -50], { eave: false, zb: -9, noshadow: i % 2 === 1 }); }
     } else if (kind === "hens") {        // a few hens pecking about
       const n = 3 + Math.floor(r(1) * 3), HC = [[236, 228, 210], [168, 100, 56], [120, 74, 44], [226, 214, 190]];
-      for (let i = 0; i < n; i++) { const u = (r(10 + i) - 0.5) * 12, v = (r(20 + i) - 0.5) * 8, c = HC[Math.floor(r(30 + i) * HC.length)], dir = r(40 + i) < 0.5 ? 1 : -1, peck = r(50 + i) < 0.4;
-        m.prism(u, v, 0.9, 0.7, 0.5, 1.9, 6, { k: "flat", c }); m.prism(u + dir * 1, v, 0.45, 0.4, peck ? 0.4 : 1.8, peck ? 1.2 : 2.7, 5, { k: "flat", c: mul(c, 1.05) });
-        m.prism(u + dir * 1.35, v, 0.18, 0.18, peck ? 0.6 : 2.3, peck ? 0.9 : 2.6, 4, { k: "flat", c: [196, 56, 44] });
-        m.prism(u - dir * 0.9, v, 0.4, 0.2, 1.4, 2.6, 4, { k: "flat", c: mul(c, 0.85) }); }
+      for (let i = 0; i < n; i++) { const u = (r(10 + i) - 0.5) * 16, v = (r(20 + i) - 0.5) * 11, c = HC[Math.floor(r(30 + i) * HC.length)], dir = r(40 + i) < 0.5 ? 1 : -1, peck = r(50 + i) < 0.4;
+        const k = 1.45;   // a hen about a quarter of a person's height
+        m.prism(u, v, 0.9 * k, 0.7 * k, 0.5 * k, 1.9 * k, 6, { k: "flat", c }); m.prism(u + dir * k, v, 0.45 * k, 0.4 * k, (peck ? 0.4 : 1.8) * k, (peck ? 1.2 : 2.7) * k, 5, { k: "flat", c: mul(c, 1.05) });
+        m.prism(u + dir * 1.35 * k, v, 0.18 * k, 0.18 * k, (peck ? 0.6 : 2.3) * k, (peck ? 0.9 : 2.6) * k, 4, { k: "flat", c: [196, 56, 44] });
+        m.prism(u - dir * 0.9 * k, v, 0.4 * k, 0.2 * k, 1.4 * k, 2.6 * k, 4, { k: "flat", c: mul(c, 0.85) }); }
     } else if (kind === "cows" || kind === "sheep" || kind === "goats") {   // a few beasts grazing, each its own way round
       const n = kind === "cows" ? 2 + Math.floor(r(1) * 3) : 3 + Math.floor(r(1) * 4);
       const COAT = kind === "cows" ? [[118, 74, 46], [86, 58, 40], [222, 214, 198], [60, 48, 40], [150, 104, 64]] : kind === "sheep" ? [[226, 220, 202], [214, 206, 186], [236, 230, 214], [70, 62, 56]] : [[236, 230, 218], [140, 104, 72], [96, 76, 60], [196, 170, 130]];
-      const S = kind === "cows" ? 1.3 : kind === "sheep" ? 0.9 : 0.8, spread = kind === "cows" ? 36 : 28, at = [];
+      const S = kind === "cows" ? 2.3 : kind === "sheep" ? 1.3 : 1.4, spread = kind === "cows" ? 62 : 40, at = [];   // sized against a person (about 17 tall): a cow's back at about 0.65 of that, a sheep's or a goat's at 0.4
       for (let i = 0; i < n; i++) {
         let u = 0, v = 0;
         for (let t = 0; t < 8; t++) { u = (r(10 + i * 3 + t) - 0.5) * spread; v = (r(20 + i * 3 + t) - 0.5) * spread * 0.7; if (at.every(([a, b]) => Math.hypot(a - u, b - v) > 7 * S + 2)) break; }

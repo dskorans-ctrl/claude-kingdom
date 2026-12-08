@@ -2516,11 +2516,12 @@ function addHomesteads(world, S, waters, roadPts, loose, O, place) {
 // ---- livestock: beasts out on the grass beside the fields (a few cows, a flock of sheep or a knot of goats), and hens
 // scratching about the farmsteads. Each herd keeps to its own field, its kind and spot drawn from where the field lies.
 function addLivestock(world, S, waters, roadPts) {
-  const fields = world.ground.fields || [], herds = [];
+  const fields = world.ground.fields || [], herds = []; world.herds = [];
+  const walls = world.objects.filter((o) => o.type === "wall");   // nor hard under a town wall, where they would stand on it
   const free = (p, rad) => !(world.sea && seaF(world.sea, p) > -60) && !(world.onMountain && world.onMountain(p))
     && !waters.some((wt) => polyDist(p, wt.pts) < wt.w / 2 + 24) && !nearRoad(roadPts, p, rad + 14, rad * 0.6 + 10)
     && !S.some((st) => insideTown(st, p, 30)) && !fields.some((f) => pointInPoly(p, f))
-    && !herds.some((h) => Math.hypot(h.x - p.x, (h.y - p.y) * 2) < 90)
+    && !herds.some((h) => Math.hypot(h.x - p.x, (h.y - p.y) * 2) < 90) && !walls.some((o) => segDist(p, o.pa, o.pb) < rad + 40)
     && !world.blockers.some((bb) => rectsHit({ x: p.x - rad, y: p.y - rad * 0.6, w: rad * 2, h: rad * 1.2 }, bb));
   for (const f of fields) {
     const cx = f.reduce((a, q) => a + q.x, 0) / f.length, cy = f.reduce((a, q) => a + q.y, 0) / f.length, sd = hashInt(Math.round(cx) * 31 + Math.round(cy) * 7);
@@ -2530,7 +2531,7 @@ function addLivestock(world, S, waters, roadPts) {
       const i = (sd + t) % f.length, a = f[i], b = f[(i + 1) % f.length], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       const d = 30 + (t >> 2) * 22 + ((sd >>> (t % 8 + 2)) % 16), l = Math.hypot(mx - cx, my - cy) || 1, p = V(Math.round(mx + (mx - cx) / l * d), Math.round(my + (my - cy) / l * d * 0.6));
       if (!free(p, rad)) continue;
-      world.objects.push({ type: "prop", kind, seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "", herd: true });
+      world.herds.push({ kind, sd, x: p.x, y: p.y + 2, r: rad });   // the beasts themselves live with the wild ones (see faunaFor)
       world.blockers.push({ x: p.x - rad, y: p.y - rad * 0.6, w: rad * 2, h: rad * 1.2 }); herds.push(p);
       break;
     }
@@ -2539,7 +2540,7 @@ function addLivestock(world, S, waters, roadPts) {
     const sd = hashInt(o.x * 13 + o.y); if (sd % 3 === 0) continue;
     const p = V(o.x + (sd % 2 ? 30 : -30), o.y + 10);
     if (!world.blockers.some((bb) => rectsHit({ x: p.x - 8, y: p.y - 5, w: 16, h: 10 }, bb)) && !nearRoad(roadPts, p, 14, 9))
-      world.objects.push({ type: "prop", kind: "hens", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" });
+      world.herds.push({ kind: "hens", sd, x: p.x, y: p.y + 2, r: 8 });
   }
 }
 function addYards(world, rng, waters) {
@@ -5762,11 +5763,21 @@ function faunaFor(world) {
     const wt = rivers[rng.int(rivers.length)], i = 2 + rng.int(wt.pts.length - 4), q = wt.pts[i];
     if (town(q, 30) || (world.sea && seaF(world.sea, q) > -60)) continue;
     const grp = { wt, s: i, dir: rng() < 0.5 ? 1 : -1, ducks: [], fly: null, calm: rng.range(40, 140) };
-    for (let k = 0; k < 3 + rng.int(3); k++) { const a = { kind: "duck", g: grp, ox: rng.range(-11, 11), oy: rng.range(-3, 3), ph: rng.range(0, 6), drake: rng() < 0.5, x: q.x, y: q.y, alt: 0, flip: false }; grp.ducks.push(a); F.all.push(a); }
+    for (let k = 0; k < 3 + rng.int(3); k++) { const a = { kind: "duck", g: grp, ox: rng.range(-8, 8), oy: rng.range(-2.5, 2.5), ph: rng.range(0, 6), drake: rng() < 0.5, x: q.x, y: q.y, alt: 0, flip: false }; grp.ducks.push(a); F.all.push(a); }
     F.ducks.push(grp);
+  }
+  // the farm beasts: a few cows, a flock of sheep or a knot of goats beside the fields, hens about the farmsteads, each
+  // grazing and ambling about its own patch
+  F.stock = [];
+  for (const h of world.herds || []) {
+    const r2 = rngOf(h.sd * 7 + 11), sp = { cows: "cow", sheep: "sheep", goats: "goat", hens: "hen" }[h.kind] || "sheep";
+    const n = h.kind === "cows" ? 2 + r2.int(3) : h.kind === "hens" ? 3 + r2.int(3) : 3 + r2.int(4), rad = h.kind === "hens" ? 9 : h.kind === "cows" ? 30 : 22;
+    for (let k = 0; k < n; k++) { const a = { kind: "stock", sp, herd: h, rad, x: h.x + r2.range(-rad, rad), y: h.y + r2.range(-rad, rad) * 0.5, ph: r2.range(0, 6), flip: r2() < 0.5, wait: r2.range(0, 12), state: "graze", pied: r2() < 0.5 };
+      a.tx = a.x; a.ty = a.y; F.stock.push(a); F.all.push(a); }
   }
   return F;
 }
+const STOCK_SPEED = { cow: 3.5, sheep: 4.5, goat: 6, hen: 6, pig: 4, dog: 20 };
 const FAUNA_SPEED = { deer: 9, deerRun: 34, wolf: 14, wolfRun: 37, bear: 6 };
 function faunaGo(a, x, y, sp, dt) {   // a step towards (x, y); true once there
   const dx = x - a.x, dy = y - a.y, d = Math.hypot(dx, dy), st = sp * dt;
@@ -5824,6 +5835,12 @@ function faunaTick(F, dt, movers) {
     b.state = "walk";
     if (faunaGo(b, b.goal.x, b.goal.y, FAUNA_SPEED.bear, dt)) { b.goal = null; b.wait = 6 + R() * 20; }
   }
+  // farm beasts: graze a while, amble a few yards, graze again; hens dart about and peck
+  for (const a of F.stock || []) {
+    if (a.wait > 0) { a.wait -= dt; a.state = a.sp === "hen" ? (Math.sin(F.t * 3 + a.ph * 5) > 0.2 ? "graze" : "rest") : Math.sin(F.t * 0.3 + a.ph) > -0.4 ? "graze" : "rest"; continue; }
+    if (a.state !== "walk") { const h = a.herd, an = R() * 6.3, r = R() * a.rad; a.tx = h.x + Math.cos(an) * r; a.ty = h.y + Math.sin(an) * r * 0.5; a.state = "walk"; }
+    if (faunaGo(a, a.tx, a.ty, STOCK_SPEED[a.sp] || 4, dt)) { a.state = "graze"; a.wait = a.sp === "hen" ? 1 + R() * 4 : 6 + R() * 20; }
+  }
   // ducks: paddle along; anything that comes close (a walker, a cart, a deer, a wolf) puts them up, and they come down
   // again on another stretch of water a little way off
   for (const gr of F.ducks) {
@@ -5848,8 +5865,30 @@ function faunaTick(F, dt, movers) {
   }
 }
 // ---- how they look: little code-drawn creatures, drawn where they stand (world units, a deer about as tall as a person)
+// painted animals (assets/gen/animals, generated with Summer): each drawn at its height against a person (about 17 world
+// units), feet on the ground; they face right and are flipped to go left. Without them the code-drawn ones are used.
+const ANIMAL_SPR = {}, ANIMAL_H = { bear: 10.2, cow: 13, deer: 12, stag: 17, dog: 5.8, goat: 9.2, hen: 3.9, pig: 8.2, sheep: 8.7, wolf: 8.2, "duck-mallard": 3.2, "duck-white": 3.3, cave: 44 };
+function loadAnimals(base = "assets/gen/animals/") {
+  return Promise.all(Object.keys(ANIMAL_H).map((k) => new Promise((res) => { const i = new Image(); i.onload = () => { ANIMAL_SPR[k] = i; res(); }; i.onerror = () => res(); i.src = base + "kv-animal-" + k + ".png"; })));
+}
+// one painted animal at (0, 0) of the current transform: o.h world units tall, o.lean radians, o.sx/o.sy squash, o.lift
+function drawAnimal(g, key, a, o = {}) {
+  const im = ANIMAL_SPR[key]; if (!im) return false;
+  const h = (o.h || ANIMAL_H[key]), w = h * im.width / im.height, sx = (a.flip ? -1 : 1) * (o.sx || 1), sy = o.sy || 1;
+  if (o.shadow !== false) { g.fillStyle = "rgba(20,16,10,0.2)"; g.beginPath(); g.ellipse(0, 0.1, w * 0.34, Math.max(0.6, w * 0.07), 0, 0, Math.PI * 2); g.fill(); }
+  g.save(); g.translate(0, -(o.lift || 0)); g.scale(sx, sy); if (o.lean) g.rotate(o.lean);
+  if (o.alpha != null) g.globalAlpha *= o.alpha;
+  g.drawImage(im, -w / 2, -h, w, h);
+  g.restore(); return true;
+}
 function drawBeast(g, a, ssn, t) {
   const winter = ssn === "winter";
+  if (a.kind === "cave" && ANIMAL_SPR.cave) {   // the painted cave mouth, its trodden earth in front
+    const im = ANIMAL_SPR.cave, h = ANIMAL_H.cave, w = h * im.width / im.height;
+    g.drawImage(im, a.x - w / 2, a.y + 10 - h, w, h);
+    if (winter) { g.save(); g.globalAlpha = 0.35; g.globalCompositeOperation = "screen"; g.drawImage(im, a.x - w / 2, a.y + 10 - h, w, h); g.restore(); }
+    return;
+  }
   if (a.kind === "cave") {
     g.save(); g.translate(a.x, a.y); g.scale(1.9, 1.9);
     g.fillStyle = winter ? "#cfd6dc" : "#7c7466"; g.beginPath(); g.ellipse(0, -5, 13, 9, 0, Math.PI, 0); g.lineTo(13, 1); g.lineTo(-13, 1); g.fill();   // the rock round the mouth
@@ -5861,7 +5900,18 @@ function drawBeast(g, a, ssn, t) {
   if (a.dead) return;
   if (a.kind === "duck") { drawDuck(g, a, t, winter); return; }
   const mv = a.state === "walk" || a.state === "run" || a.state === "hunt" || a.state === "roam", sw = mv ? Math.sin(a.ph * 2.2) : 0;
-  g.save(); g.translate(a.x, a.y); g.scale(a.flip ? -1.25 : 1.25, 1.25);
+  {   // the painted one, when it loaded: a bob in its stride, a lunge at a run, the head down to graze
+    const key = a.kind === "stock" ? a.sp : a.kind === "deer" && a.buck ? "stag" : a.kind;
+    if (ANIMAL_SPR[key]) {
+      const run = a.state === "run" || a.state === "hunt", graze = a.state === "graze" || a.state === "eat", st = Math.sin(a.ph * (run ? 1.6 : 2.2));
+      const o = { lift: mv ? Math.abs(st) * (run ? 1.4 : 0.35) : 0, lean: run ? st * 0.06 : graze ? (a.sp === "hen" ? 0.22 : 0.07) : mv ? st * 0.015 : 0,
+        sx: run ? 1.06 : 1, sy: a.state === "rest" && a.kind === "bear" ? 0.8 : 1 };
+      g.save(); g.translate(a.x, a.y); drawAnimal(g, key, a, o); g.restore(); return;
+    }
+    if (a.kind === "stock") return;
+  }
+  const K = a.kind === "deer" ? 1.0 : a.kind === "wolf" ? 1.05 : a.kind === "bear" ? 0.95 : 1;   // sized against a person (about 17 tall): a deer's head at 0.7 of that, a wolf's back at 0.45, a bear's hump at 0.6
+  g.save(); g.translate(a.x, a.y); g.scale(a.flip ? -K : K, K);
   g.fillStyle = "rgba(20,16,10,0.28)"; g.beginPath(); g.ellipse(0, 0, a.kind === "bear" ? 6.5 : 5, 1.6, 0, 0, Math.PI * 2); g.fill();
   const leg = (x, top, len, ph, col, w = 0.9) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x, top); g.lineTo(x + ph, top + len); g.stroke(); };
   if (a.kind === "deer") {
@@ -5937,16 +5987,24 @@ function drawBeast(g, a, ssn, t) {
 function drawDuck(g, d, t, winter) {
   // a mallard drake (brown body, green head, a white ring at the neck, yellow bill) or a white duck (orange bill): a
   // boat-shaped body riding low, the tail cocked up, the head up on a short neck; in flight, wings beating
-  g.save(); g.translate(d.x, d.y - d.alt); g.scale(d.flip ? -1.5 : 1.5, 1.5);
+  g.save(); g.translate(d.x, d.y - d.alt); g.scale(d.flip ? -0.85 : 0.85, 0.85);   // a duck about a third of a person long
   const white = !d.drake, body = white ? "#f2f2ee" : "#8a5e3e", wing = white ? "#d8dcdc" : "#6e4a30", head = white ? "#f6f6f2" : "#2f6e3c", bill = white ? "#f0a030" : "#e0c040";
   g.lineJoin = "round"; g.strokeStyle = white ? "rgba(90,100,110,0.55)" : "rgba(40,24,12,0.55)"; g.lineWidth = 0.25;
   if (d.alt > 0.5) {   // in flight: its shadow on the ground below, wings beating
-    g.globalAlpha = 0.2; g.fillStyle = "#1a1612"; g.beginPath(); g.ellipse(0, d.alt / 1.5, 2, 0.6, 0, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+    g.globalAlpha = 0.2; g.fillStyle = "#1a1612"; g.beginPath(); g.ellipse(0, d.alt / 0.85, 2, 0.6, 0, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
     const w = Math.sin(d.ph) * 2.8;
     g.fillStyle = body; g.beginPath(); g.ellipse(0, -0.6, 2.2, 0.8, 0, 0, Math.PI * 2); g.fill(); g.stroke();
     g.fillStyle = wing; g.beginPath(); g.moveTo(-0.8, -0.9); g.lineTo(-1.6, -1 - w); g.lineTo(0.8, -1 - w * 0.9); g.lineTo(0.8, -0.9); g.closePath(); g.fill(); g.stroke();
     g.fillStyle = head; g.beginPath(); g.arc(2.4, -1, 0.65, 0, Math.PI * 2); g.fill(); g.stroke();
     g.fillStyle = bill; g.fillRect(2.9, -1.05, 0.9, 0.4);
+    g.restore(); return;
+  }
+  const dk = d.drake ? "duck-mallard" : "duck-white";
+  if (ANIMAL_SPR[dk]) {   // the painted duck sitting low in the water, bobbing, with its ripple
+    g.strokeStyle = winter ? "rgba(235,242,248,0.5)" : "rgba(220,235,240,0.45)"; g.lineWidth = 0.3;
+    g.beginPath(); g.ellipse(-0.2, 0.2, 2.8 + Math.sin(t * 2 + d.ph) * 0.3, 0.75, 0, 0, Math.PI * 2); g.stroke();
+    g.scale(d.flip ? -1 / 0.85 : 1 / 0.85, 1 / 0.85);
+    drawAnimal(g, dk, { flip: d.flip }, { shadow: false, lift: -0.5 + Math.sin(t * 2.2 + d.ph) * 0.15, lean: Math.sin(t * 1.7 + d.ph) * 0.04 });
     g.restore(); return;
   }
   g.strokeStyle = winter ? "rgba(235,242,248,0.5)" : "rgba(220,235,240,0.45)"; g.lineWidth = 0.3;   // the ripple it pushes
@@ -6358,7 +6416,7 @@ async function poll() {
   if (!SIM) await loadLayout();
   if (SIM) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
   testInit();
-  await A3.loadTextures("assets/gen/").catch(() => false);   // the painted textures and trees; without them the drawn ones are used
+  await Promise.all([A3.loadTextures("assets/gen/").catch(() => false), loadAnimals().catch(() => false)]);   // the painted textures and trees; without them the drawn ones are used
   await poll();
   const hk = decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");
   if (hk && findVillage(hk)) pendingFocus = hk;
