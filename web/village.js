@@ -5735,7 +5735,7 @@ function faunaFor(world) {
     const wt = rivers[rng.int(rivers.length)], i = 2 + rng.int(wt.pts.length - 4), q = wt.pts[i];
     if (town(q, 30) || (world.sea && seaF(world.sea, q) > -60)) continue;
     const grp = { wt, s: i, dir: rng() < 0.5 ? 1 : -1, ducks: [], fly: null, calm: rng.range(40, 140) };
-    for (let k = 0; k < 3 + rng.int(3); k++) { const a = { kind: "duck", g: grp, ox: rng.range(-7, 7), oy: rng.range(-2, 2), ph: rng.range(0, 6), drake: rng() < 0.5, x: q.x, y: q.y, alt: 0, flip: false }; grp.ducks.push(a); F.all.push(a); }
+    for (let k = 0; k < 3 + rng.int(3); k++) { const a = { kind: "duck", g: grp, ox: rng.range(-11, 11), oy: rng.range(-3, 3), ph: rng.range(0, 6), drake: rng() < 0.5, x: q.x, y: q.y, alt: 0, flip: false }; grp.ducks.push(a); F.all.push(a); }
     F.ducks.push(grp);
   }
   return F;
@@ -5908,18 +5908,32 @@ function drawBeast(g, a, ssn, t) {
   g.restore();
 }
 function drawDuck(g, d, t, winter) {
-  g.save(); g.translate(d.x, d.y - d.alt); g.scale(d.flip ? -1.4 : 1.4, 1.4);
-  if (d.alt > 0.5) {   // in flight: wings beating, and its shadow on the ground below
-    g.globalAlpha = 0.2; g.fillStyle = "#1a1612"; g.fillRect(-1.6, d.alt - 0.4, 3.2, 0.8); g.globalAlpha = 1;
-    const w = Math.sin(d.ph) * 2.6;
-    g.strokeStyle = "#4a4034"; g.lineWidth = 0.8; g.beginPath(); g.moveTo(-2.8, -w); g.lineTo(0, 0); g.lineTo(2.2, -w * 0.9); g.stroke();
-  } else {
-    g.strokeStyle = winter ? "rgba(235,242,248,0.5)" : "rgba(220,235,240,0.45)"; g.lineWidth = 0.4;   // the ripple it pushes
-    g.beginPath(); g.ellipse(0, 0.4, 2.6 + Math.sin(t * 2 + d.ph) * 0.3, 0.7, 0, 0, Math.PI * 2); g.stroke();
+  // a mallard drake (brown body, green head, a white ring at the neck, yellow bill) or a white duck (orange bill): a
+  // boat-shaped body riding low, the tail cocked up, the head up on a short neck; in flight, wings beating
+  g.save(); g.translate(d.x, d.y - d.alt); g.scale(d.flip ? -1.5 : 1.5, 1.5);
+  const white = !d.drake, body = white ? "#f2f2ee" : "#8a5e3e", wing = white ? "#d8dcdc" : "#6e4a30", head = white ? "#f6f6f2" : "#2f6e3c", bill = white ? "#f0a030" : "#e0c040";
+  g.lineJoin = "round"; g.strokeStyle = white ? "rgba(90,100,110,0.55)" : "rgba(40,24,12,0.55)"; g.lineWidth = 0.25;
+  if (d.alt > 0.5) {   // in flight: its shadow on the ground below, wings beating
+    g.globalAlpha = 0.2; g.fillStyle = "#1a1612"; g.beginPath(); g.ellipse(0, d.alt / 1.5, 2, 0.6, 0, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+    const w = Math.sin(d.ph) * 2.8;
+    g.fillStyle = body; g.beginPath(); g.ellipse(0, -0.6, 2.2, 0.8, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = wing; g.beginPath(); g.moveTo(-0.8, -0.9); g.lineTo(-1.6, -1 - w); g.lineTo(0.8, -1 - w * 0.9); g.lineTo(0.8, -0.9); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = head; g.beginPath(); g.arc(2.4, -1, 0.65, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = bill; g.fillRect(2.9, -1.05, 0.9, 0.4);
+    g.restore(); return;
   }
-  g.fillStyle = d.drake ? "#7a6a58" : "#8a7354"; g.beginPath(); g.ellipse(0, -0.6, 1.7, 0.85, 0, 0, Math.PI * 2); g.fill();
-  g.fillStyle = d.drake ? "#2f6b3e" : "#6e5a42"; g.beginPath(); g.arc(1.5, -1.6, 0.65, 0, Math.PI * 2); g.fill();
-  g.fillStyle = "#d8a030"; g.fillRect(2, -1.6, 0.8, 0.35);
+  g.strokeStyle = winter ? "rgba(235,242,248,0.5)" : "rgba(220,235,240,0.45)"; g.lineWidth = 0.3;   // the ripple it pushes
+  g.beginPath(); g.ellipse(-0.2, 0.2, 2.8 + Math.sin(t * 2 + d.ph) * 0.3, 0.75, 0, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = white ? "rgba(90,100,110,0.55)" : "rgba(40,24,12,0.55)"; g.lineWidth = 0.25;
+  g.fillStyle = "rgba(30,50,70,0.25)"; g.beginPath(); g.ellipse(0, 0.1, 2.3, 0.55, 0, 0, Math.PI * 2); g.fill();   // its own shadow on the water
+  g.fillStyle = body; g.beginPath(); g.moveTo(-2.4, -1.5); g.quadraticCurveTo(-2.2, -0.2, -0.8, 0); g.lineTo(1.4, 0); g.quadraticCurveTo(2.4, -0.2, 2.2, -1.1); g.quadraticCurveTo(0.4, -1.8, -1.6, -1.2); g.closePath(); g.fill(); g.stroke();   // the hull, tail cocked up behind
+  g.fillStyle = wing; g.beginPath(); g.moveTo(-1.8, -1.2); g.quadraticCurveTo(-0.2, -1.5, 1.2, -1); g.quadraticCurveTo(0, -0.5, -1.6, -0.6); g.closePath(); g.fill();   // the folded wing
+  if (!white) { g.fillStyle = "#3a3a44"; g.beginPath(); g.moveTo(-2.4, -1.5); g.lineTo(-1.8, -1.2); g.lineTo(-2.1, -0.9); g.closePath(); g.fill(); g.fillStyle = "#4a5aa0"; g.fillRect(-0.6, -1.1, 0.8, 0.25); }   // a drake's dark tail and blue wing flash
+  g.fillStyle = white ? body : "#6a4632"; g.beginPath(); g.moveTo(1.2, -1); g.lineTo(1.5, -2.2); g.lineTo(2.2, -2.1); g.lineTo(2.1, -0.9); g.closePath(); g.fill();   // the neck
+  if (!white) { g.fillStyle = "#f4f2ea"; g.fillRect(1.45, -2.25, 0.75, 0.3); }   // the white ring
+  g.fillStyle = head; g.beginPath(); g.ellipse(1.9, -2.8, 0.85, 0.7, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = bill; g.beginPath(); g.moveTo(2.5, -2.95); g.lineTo(3.6, -2.75); g.lineTo(3.5, -2.45); g.lineTo(2.5, -2.55); g.closePath(); g.fill();
+  g.fillStyle = "#14100c"; g.fillRect(2.05, -3.05, 0.3, 0.3);
   g.restore();
 }
 
