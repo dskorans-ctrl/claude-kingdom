@@ -952,13 +952,14 @@ class Ground {
               }
             } else {   // barley: pale straw-green, combed by the wind
               const ear = vn(tv / 1.4, tu / 1.2) * 0.6 + h(x * 3 + 7, y * 5 + 3) * 0.4;
-              col = mulc(lerp([164, 160, 92], [118, 134, 64], patch * 0.7 + vn(X / 7, Y / 5) * 0.3), 0.74 + 0.36 * ear + 0.1 * (tl - 1));
-              if (vn(tv / 14 + tu / 40, tu / 3) > 0.72) col = mulc(col, 1.06);
+              col = mulc(lerp([194, 182, 108], [138, 146, 70], Math.max(0, patch - 0.2) * 0.9 + vn(X / 7, Y / 5) * 0.25), 0.7 + 0.42 * ear + 0.1 * (tl - 1));
+              const comb = vn(tv / 16 + tu / 40, tu / 3.4) * 0.7 + vn(tv / 6, tu / 1.6) * 0.3;   // the wind combing it: pale where the ears are turned to the light, darker in the lee
+              col = mulc(col, comb > 0.6 ? 1 + (comb - 0.6) * 0.5 : comb < 0.38 ? 0.86 + comb * 0.36 : 1);
             }
             if (!summer) col = lerp(col, F[kind % 3], seasonName === "spring" ? 0.7 : 0.45);
             if (kind !== 1) {   // drilled rows that read from afar: a lit crest, a shaded flank, dark earth in the furrow
               const soft = summer && kind !== 2;   // in summer the wheat and barley take their rows from the painted crop texture laid over them
-              col = mulc(col, soft ? 0.9 + 0.12 * Math.sin(Math.PI * fq) : 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
+              col = mulc(col, soft ? (kind === 3 ? 0.8 + 0.26 * Math.sin(Math.PI * fq) : 0.9 + 0.12 * Math.sin(Math.PI * fq)) : 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
               if (!soft && fq < 0.13 && kind !== 2) col = lerp(col, mulc(ramp(D, 0.2 + vn(X / 5, Y / 5) * 0.2), 0.7), 0.55 * (1 - fq / 0.13));
             }
             col = mulc(col, fShade);   // the crop's own shadow along the headland
