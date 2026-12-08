@@ -1074,14 +1074,14 @@ class Ground {
           }
         } else if (zr < 1 && sty === 3) {   // an earthen market ground: packed dirt, straw, a few old setts showing through
           let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.5 + vn(X / 8, Y / 7) * 0.35)), SANDY, 0.3) : ramp(D, 0.45 + r * 0.35);
-          cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6);
+          cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6) * 0.7 + Math.max(0, 0.55 - z) * 0.95 + 0.04;   // the old setts lie round the middle, by the well, and wear away toward the rim
           const pe2 = pt + (vn(X / 2.2, Y / 2.2) - 0.5) * 0.08;   // the patch's edge broken up stone by stone, not cut like a decal
           if (pe2 > 0.6 && TXC) {   // old setts showing through in patches: laid by the fine cobble layer, so every stone is crisp, with earth over their edges
             const k = Math.min(1, (pe2 - 0.6) * 8); c2 = lerp(c2, mulc(ramp(STN, 0.48), 0.88 + 0.14 * vn(X / 9, Y / 7)), k); cobK = k * k; dirK = (1 - k) * 0.9;
-          } else if (TXC) { dirK = 0.85; if (pe2 > 0.54) c2 = mulc(lerp(c2, MUD, 0.22), 0.93); }   // packed earth with its grit; damp and dark where it meets the old stones else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
+          } else if (TXC) { dirK = 0.85; if (pe2 > 0.55) c2 = mulc(lerp(c2, MUD, 0.12), 0.96); c2 = lerp(c2, SANDY, 0.16 * Math.max(0, 1 - Math.abs(z - 0.62) / 0.22)); }   // packed earth with its grit; trodden pale in a ring round the paving, where people walk   // packed earth with its grit; damp and dark where it meets the old stones else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
           else if (pt > 0.58) c2 = mulc(c2, 0.94);   // the earth trodden thin at the patch's edge
           if (h(x * 5 + 2, y * 3 + 9) > 0.93) c2 = lerp(c2, [206, 182, 112], 0.6);                  // straw
-          if (vn(X / 30, Y / 22) > 0.7) c2 = mulc(lerp(c2, MUD, 0.3), 0.9);                         // damp hollows
+          { const dh = vn(X / 30, Y / 22); if (dh > 0.66) c2 = mulc(lerp(c2, MUD, Math.min(0.14, (dh - 0.66) * 0.7)), 1 - Math.min(0.05, (dh - 0.66) * 0.25)); }   // damp hollows, faint
           col = c2;
         } else if (zr < 1) {   // setts: each stone its own tone and lit on its rounded top, dark joints, earth filling the joints before it buries the stones
           cobble(X, Y, 5.2);
