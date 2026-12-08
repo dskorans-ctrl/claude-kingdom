@@ -4155,6 +4155,7 @@ function loader(show, p, text) {
   if (show) { loaderBar.style.width = `${Math.round(p * 100)}%`; if (text) loaderText.textContent = text; }
 }
 const sceneKey = (m, k) => (m === "overview" ? "__overview__" : k);
+let lastSeason = null;
 const sceneCache = new Map(), inflight = new Map();   // built scenes, most recent last; scenes being built
 // build one scene in slices; progress(p, text) if someone is watching
 async function buildScene(m, k, progress) {
@@ -4224,6 +4225,11 @@ function swapTo(W, m, k, how = {}) {
   }
   mode = m;
   world = W; sig = W.sig;
+  if (W.season && W.season !== lastSeason) {   // a new season on show: the pictures of the old one go
+    lastSeason = W.season; A3.purge(W.season);
+    for (const k of [...mountCache.keys()]) if (!k.endsWith("," + W.season)) mountCache.delete(k);
+    for (const [k2, W2] of [...sceneCache]) if (W2 !== W && W2.season !== W.season) sceneCache.delete(k2);
+  }
   A3.detail("lo");
   villagers.clear();
   if (!from || how.reset) {   // the first scene (or a new kingdom): where the address or the screenshot parameters say, else the whole map or the town asked for

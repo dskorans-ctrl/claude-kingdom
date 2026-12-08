@@ -1701,6 +1701,9 @@ const A3 = (() => {
     has: (key) => cache.has(key),
     meta,
     frameStart: (ms) => { deadline = performance.now() + ms; },
+    // let go of every picture made for another season: kept, they pile up with each change of season until the browser
+    // has no room left for new ones, and the map comes up as bare ground and lamps
+    purge: (keep) => { const other = ["spring", "summer", "autumn", "winter"].filter((s) => s !== keep); for (const k of [...cache.keys()]) if (!k.includes(keep) && other.some((s) => k.includes(s))) cache.delete(k); },
     pending: () => performance.now() > deadline,
     building: (id, stage, variant, face, season, level = 0, wear = 0) => get(`b${id}|${stage}|${variant}|${face}|${season}|${level}|${wear}`, () => {
       let m = building3(modelOf(id, stage, variant), level);
