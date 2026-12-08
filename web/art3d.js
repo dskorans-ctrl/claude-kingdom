@@ -1423,7 +1423,8 @@ const A3 = (() => {
       return { shadow: sc, sox: sx0, soy: sy0, sw: sx1 - sx0, sh: sy1 - sy0 };
     };
     const S0 = shade(false), S1 = shade(true);
-    return { c, ox: x0, oy: y0, w, h, ...S0, flipShadow: S1 };
+    const crowns = trees.filter((t) => !t.pine && !t.bush).map((t) => { const q = proj([t.u, t.v, t.h * 0.62]), b = proj([t.u, t.v, 0]); return { x: q[0], y: q[1], r: t.h * 0.34, gy: b[1] }; });   // where leaves can fall from (broadleaf crowns, and the ground under each)
+    return { c, ox: x0, oy: y0, w, h, ...S0, flipShadow: S1, crowns };
   }
 
   // ---------------------------------------------------------------- walls, towers, mill bodies

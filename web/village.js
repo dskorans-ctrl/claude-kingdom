@@ -4475,6 +4475,7 @@ function buildOverview(list) {
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts);
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
   settleBuildings(world, waters);
+  world.waters = waters; world.peaks = peaks;
   addWatermills(world, S, waters, roadPts);
   addWear(world);
   addYards(world, rng, waters);
@@ -5437,6 +5438,15 @@ function draw(dt, dpr, vs) {
     }
     for (const tr of world._lt) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
   }
+  // the wild animals: all of them live all the time (so a hunt goes on out of sight), drawn where in view and close enough
+  if (world.kind === "overview" && !window.kvPlain) {
+    if (!world.fauna) world.fauna = faunaFor(world);
+    const movers = (world.travellers || []).concat(world._lt || [], world.fauna.deer, world.fauna.wolves, world.fauna.bears);
+    for (const arr of villagers.values()) for (const vg of arr) movers.push(vg);
+    faunaTick(world.fauna, Math.min(dt, 0.1), movers);
+    if (cam.zoom >= 0.4) for (const a of world.fauna.all) if (a.x > view.x && a.x < view.x + view.w && a.y > view.y && a.y < view.y + view.h + 60)
+      list.push({ type: "beast", b: a, x: a.x, y: a.y, sort: a.kind === "duck" && a.alt > 0.5 ? a.y + 2000 : a.sort ?? a.y });
+  }
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
@@ -5495,6 +5505,8 @@ function draw(dt, dpr, vs) {
       A3.detail(sharp ? "hi" : "lo"); drawWatermill(ctx, o, ss, tnow);
     } else if (o.type === "mountain") {
       const mc = mountainCanvas(o, ss); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
+    } else if (o.type === "beast") {
+      drawBeast(ctx, o.b, ss, tnow);
     } else if (o.type === "traveller") {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
@@ -5528,6 +5540,7 @@ function draw(dt, dpr, vs) {
     }
   }
   drawFinished(ctx, tnow);
+  drawLeaves(ctx, dt, view, ss);
   drawBirds(ctx, dt, view, ss);
   // 3. light: a warm, hazy day; amber at dusk; blue at night with lamplight
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -5590,6 +5603,218 @@ function draw(dt, dpr, vs) {
   }
 }
 
+// ------------------------------------------------------------ wild animals
+// Deer graze the woods in small herds (they may come near a town's edge, but keep under the trees); wolf packs and
+// bears keep to the deep woods far from any town, and the wolves hunt the deer; a bear lives in a cave at the foot of
+// the mountains; ducks paddle on the rivers and take off when anything comes near. Made from the map's own woods,
+// rivers and mountains, so every kingdom has its own.
+const FAUNA_CELL = 160;
+function faunaFor(world) {
+  const rng = rngOf(424242), F = { all: [], deer: [], wolves: [], bears: [], ducks: [], flocks: [], t: 0, scan: 0 };
+  const town = (p, pad) => world.settlements.some((st) => Math.hypot(p.x - st.center.x, (p.y - st.center.y) * 2) < (st.radius || 200) + pad);
+  const wet = (p) => (world.sea && seaF(world.sea, p) > -30) || (world.waters || []).some((wt) => polyDist(p, wt.pts) < wt.w / 2 + 6);
+  const grid = new Map();
+  for (const o of world.objects) if (o.type === "forest") {
+    const k = Math.floor(o.x / FAUNA_CELL) + "," + Math.floor(o.y / FAUNA_CELL); let c = grid.get(k);
+    if (!c) { c = { i: Math.floor(o.x / FAUNA_CELL), j: Math.floor(o.y / FAUNA_CELL), trees: [], x: 0, y: 0 }; grid.set(k, c); }
+    c.trees.push(o); c.x += o.x; c.y += o.y;
+  }
+  const woods = [];
+  for (const c of grid.values()) { if (c.trees.length < 3) continue; c.x /= c.trees.length; c.y /= c.trees.length; if (wet(c)) continue; c.town = town(c, 40); c.deep = !town(c, 460); woods.push(c); }
+  F.cell = (i, j) => grid.get(i + "," + j);
+  F.town = town; F.wet = wet; F.woods = woods;
+  // a spot in a cell: beside one of its trees, in the glade next to it
+  //   (a few tries: one where no tree stands just in front, so its crown does not hide the animal)
+  const cover = (p, c) => { let n = 0; for (let di = -1; di <= 1; di++) for (let dj = 0; dj <= 1; dj++) { const nc = F.cell(c.i + di, c.j + dj); if (nc) for (const t of nc.trees) { const dy = t.y - p.y; if (dy > -4 && dy < 38 && Math.abs(t.x - p.x) < 18) n += 1 + (38 - dy) / 38; } } return n; };
+  F.spot = (c, r = rng) => {
+    let best = null, bs = 1e9;
+    for (let k = 0; k < 8; k++) { const t = c.trees[r.int(c.trees.length)], a = r.range(0, 6.3), d = r.range(10, 26), p = V(t.x + Math.cos(a) * d, t.y + Math.sin(a) * d * 0.5), sc = cover(p, c); if (sc < bs) { bs = sc; best = p; if (sc === 0) break; } }
+    return best;
+  };
+  F.near = (c, reach, ok) => { const out = []; for (let di = -reach; di <= reach; di++) for (let dj = -reach; dj <= reach; dj++) { const n = F.cell(c.i + di, c.j + dj); if (n && n.trees.length >= 3 && n.deep !== undefined && ok(n)) out.push(n); } return out.length ? out : [c]; };
+  const mk = (kind, c, extra) => { const p = F.spot(c); const a = { kind, x: p.x, y: p.y, tx: p.x, ty: p.y, home: c, cell: c, wait: rng.range(0, 6), ph: rng.range(0, 6), flip: rng() < 0.5, state: "rest", ...extra }; F.all.push(a); return a; };
+  // deer: a herd for every few glades, two to four together, a stag with antlers now and then
+  const dc = woods.filter((c) => !c.town);
+  for (let h = 0; h < Math.min(30, Math.max(3, Math.floor(dc.length / 3))); h++) {
+    const c = dc[rng.int(dc.length)], n = 2 + rng.int(3);
+    for (let k = 0; k < n; k++) F.deer.push(mk("deer", c, { buck: k === 0 && rng() < 0.6, herd: h }));
+  }
+  // wolves: a pack or two, in the deep woods only
+  const deep = woods.filter((c) => c.deep);
+  if (deep.length >= 4) for (let p = 0; p < Math.min(2, Math.max(1, Math.floor(deep.length / 8))); p++) {
+    const c = deep[rng.int(deep.length)], lead = mk("wolf", c, { lead: true }); F.wolves.push(lead);
+    for (let k = 0; k < 1 + rng.int(2); k++) F.wolves.push(mk("wolf", c, { lead: false, leader: lead, off: V(rng.range(-14, 14), rng.range(-6, 6)) }));
+  }
+  // a cave at the foot of a mountain far from the towns, with its bear; and a bear or so wandering the deep woods
+  const pk = (world.peaks || []).filter((q) => q.w > 120 && !town(q, 700) && !wet(V(q.x, q.y + 6))).sort((a, b) => hashInt(Math.round(a.x)) - hashInt(Math.round(b.x)))[0];
+  if (pk) {
+    const cv2 = { kind: "cave", x: Math.round(pk.x + pk.w * 0.18), y: Math.round(pk.y + 2), sort: Math.round(pk.y + 2) }; F.all.push(cv2); F.cave = cv2;
+    F.bears.push(Object.assign(mk("bear", deep[0] || woods[0] || { trees: [{ x: cv2.x, y: cv2.y + 14 }], i: 0, j: 0 }), { x: cv2.x + 20, y: cv2.y + 8, tx: cv2.x + 20, ty: cv2.y + 8, den: cv2 }));
+  }
+  for (let b = 0; b < (pk ? 1 : 2) && deep.length >= 4; b++) F.bears.push(mk("bear", deep[rng.int(deep.length)]));
+  // ducks: little groups on the rivers (not the sea), each paddling slowly along its own stretch
+  const rivers = (world.waters || []).filter((wt) => wt.w >= 10 && wt.pts.length > 6);
+  for (let d = 0; d < Math.min(16, rivers.length * 3) && rivers.length; d++) {
+    const wt = rivers[rng.int(rivers.length)], i = 2 + rng.int(wt.pts.length - 4), q = wt.pts[i];
+    if (town(q, 30) || (world.sea && seaF(world.sea, q) > -60)) continue;
+    const grp = { wt, s: i, dir: rng() < 0.5 ? 1 : -1, ducks: [], fly: null, calm: rng.range(40, 140) };
+    for (let k = 0; k < 3 + rng.int(3); k++) { const a = { kind: "duck", g: grp, ox: rng.range(-7, 7), oy: rng.range(-2, 2), ph: rng.range(0, 6), drake: rng() < 0.5, x: q.x, y: q.y, alt: 0, flip: false }; grp.ducks.push(a); F.all.push(a); }
+    F.ducks.push(grp);
+  }
+  return F;
+}
+const FAUNA_SPEED = { deer: 9, deerRun: 34, wolf: 14, wolfRun: 37, bear: 6 };
+function faunaGo(a, x, y, sp, dt) {   // a step towards (x, y); true once there
+  const dx = x - a.x, dy = y - a.y, d = Math.hypot(dx, dy), st = sp * dt;
+  if (d <= st) { a.x = x; a.y = y; return true; }
+  a.x += dx / d * st; a.y += dy / d * st; if (Math.abs(dx) > 0.3) a.flip = dx < 0; a.ph += dt * sp * 0.55; return false;
+}
+function riverAt(wt, s) { const i = Math.max(0, Math.min(wt.pts.length - 2, Math.floor(s))), f = s - i, a = wt.pts[i], b = wt.pts[i + 1]; return V(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f); }
+function faunaTick(F, dt, movers) {
+  F.t += dt; F.scan -= dt;
+  const scan = F.scan <= 0; if (scan) F.scan = 0.4;
+  const R = Math.random;
+  // deer: graze, wander to another glade nearby, and run from wolves
+  for (const a of F.deer) {
+    if (a.dead) { a.dead -= dt; if (a.dead <= 0) { const c = F.woods.filter((c2) => !c2.town)[Math.floor(R() * F.woods.length) % Math.max(1, F.woods.filter((c2) => !c2.town).length)]; if (c) { const p = F.spot(c, rngOf(Math.floor(R() * 1e9))); Object.assign(a, { dead: 0, x: p.x, y: p.y, tx: p.x, ty: p.y, home: c, state: "rest", wait: 5 }); } } continue; }
+    if (scan) { let w = null, wd = 150; for (const v of F.wolves) { const d = Math.hypot(v.x - a.x, (v.y - a.y) * 2); if (d < wd) { wd = d; w = v; } } a.fear = w; }
+    if (a.fear) {   // away from the wolf, towards the nearest town's edge of the woods if need be (wolves will not follow there)
+      const dx = a.x - a.fear.x, dy = a.y - a.fear.y, d = Math.hypot(dx, dy) || 1; a.state = "run";
+      faunaGo(a, a.x + dx / d * 30, a.y + dy / d * 30, FAUNA_SPEED.deerRun * (a.tired ? 0.8 : 1), dt); a.tired = (a.tired || 0) + dt * 0.08; continue;
+    }
+    a.tired = Math.max(0, (a.tired || 0) - dt * 0.05);
+    if (a.wait > 0) { a.wait -= dt; a.state = a.wait > 1 && Math.sin(F.t * 0.4 + a.ph) > -0.2 ? "graze" : "rest"; continue; }
+    if (a.state !== "walk") {
+      const opts = F.near(a.home, 2, (c) => !c.town), c = opts[Math.floor(R() * opts.length)], p = F.spot(c, rngOf(Math.floor(R() * 1e9)));
+      a.tx = p.x; a.ty = p.y; a.state = "walk"; if (R() < 0.15) a.home = c;
+    }
+    if (faunaGo(a, a.tx, a.ty, FAUNA_SPEED.deer, dt)) { a.state = "graze"; a.wait = 4 + R() * 14; }
+  }
+  // wolves: the leader roams the deep woods and runs down a deer it sees; the pack keeps with it
+  for (const w of F.wolves) {
+    if (!w.lead) { const L = w.leader; const fx = L.x + w.off.x * (L.state === "hunt" ? 0.5 : 1), fy = L.y + w.off.y; w.state = L.state; if (Math.hypot(fx - w.x, fy - w.y) > 3) faunaGo(w, fx, fy, (L.state === "hunt" ? FAUNA_SPEED.wolfRun : FAUNA_SPEED.wolf) * 1.08, dt); else w.flip = L.flip; continue; }
+    if (w.eat > 0) { w.eat -= dt; w.state = "eat"; continue; }
+    if (scan && w.state !== "hunt") {
+      let best = null, bd = 380;
+      for (const a of F.deer) if (!a.dead && !F.town(a, 330)) { const d = Math.hypot(a.x - w.x, (a.y - w.y) * 2); if (d < bd) { bd = d; best = a; } }
+      if (best && R() < 0.25) { w.prey = best; w.state = "hunt"; w.chase = 0; }
+    }
+    if (w.state === "hunt") {
+      const a = w.prey; w.chase += dt;
+      if (!a || a.dead || F.town(a, 330) || F.town(w, 330) || w.chase > 30) { w.state = "roam"; w.prey = null; w.wait = 6; continue; }
+      if (faunaGo(w, a.x, a.y, FAUNA_SPEED.wolfRun, dt) || Math.hypot(a.x - w.x, a.y - w.y) < 4) { a.dead = 120; a.fear = null; w.state = "eat"; w.eat = 25; w.prey = null; w.kill = V(a.x, a.y); w.killT = F.t; }
+      continue;
+    }
+    if (w.wait > 0) { w.wait -= dt; w.state = "rest"; continue; }
+    if (w.state !== "roam" || !w.goal) { const opts = F.near(w.home, 3, (c) => c.deep), c = opts[Math.floor(R() * opts.length)]; w.goal = F.spot(c, rngOf(Math.floor(R() * 1e9))); w.state = "roam"; if (R() < 0.2) w.home = c; }
+    if (faunaGo(w, w.goal.x, w.goal.y, FAUNA_SPEED.wolf, dt)) { w.goal = null; w.wait = 3 + R() * 10; }
+  }
+  // bears: slow, long rests; the cave bear never goes far from its den
+  for (const b of F.bears) {
+    if (b.wait > 0) { b.wait -= dt; b.state = "rest"; continue; }
+    if (!b.goal) {
+      if (b.den) { const a = R() * 6.3, r = 14 + R() * 60; b.goal = V(b.den.x + Math.cos(a) * r, b.den.y + 12 + Math.abs(Math.sin(a)) * r * 0.5); if (R() < 0.3) b.goal = V(b.den.x + 20, b.den.y + 8); }
+      else { const opts = F.near(b.home, 2, (c) => c.deep), c = opts[Math.floor(R() * opts.length)]; b.goal = F.spot(c, rngOf(Math.floor(R() * 1e9))); }
+      if (F.town(b.goal, 460)) b.goal = V(b.x, b.y);
+    }
+    b.state = "walk";
+    if (faunaGo(b, b.goal.x, b.goal.y, FAUNA_SPEED.bear, dt)) { b.goal = null; b.wait = 6 + R() * 20; }
+  }
+  // ducks: paddle along; anything that comes close (a walker, a cart, a deer, a wolf) puts them up, and they come down
+  // again on another stretch of water a little way off
+  for (const gr of F.ducks) {
+    if (gr.fly) {
+      const f = gr.fly; f.t += dt;
+      const k = Math.min(1, f.t / f.dur), x = f.x0 + (f.x1 - f.x0) * k, y = f.y0 + (f.y1 - f.y0) * k, alt = Math.sin(Math.PI * k) * 46 + (k < 0.15 ? 0 : 0);
+      for (const d of gr.ducks) { d.x = x + d.ox * 1.6; d.y = y + d.oy * 2; d.alt = alt; d.flip = f.x1 < f.x0; d.ph += dt * 14; }
+      if (k >= 1) { gr.fly = null; gr.s = f.s1; gr.wt = f.wt1; gr.calm = 30 + R() * 120; for (const d of gr.ducks) d.alt = 0; }
+      continue;
+    }
+    gr.s += gr.dir * dt * 0.035; if (gr.s < 1 || gr.s > gr.wt.pts.length - 2) gr.dir = -gr.dir;
+    const p = riverAt(gr.wt, gr.s);
+    for (const d of gr.ducks) { d.x = p.x + d.ox + Math.sin(F.t * 0.6 + d.ph) * 1.2; d.y = p.y + d.oy + Math.cos(F.t * 0.5 + d.ph) * 0.5; d.flip = gr.dir < 0; }
+    gr.calm -= dt;
+    let spook = gr.calm <= 0;
+    if (scan && !spook) for (const m of movers) if (Math.abs(m.x - p.x) < 46 && Math.abs(m.y - p.y) < 24) { spook = true; break; }
+    if (spook) {   // up and away, to another stretch of a river within a few hundred yards
+      const opts = []; for (const wt of F.rivers || (F.rivers = (world.waters || []).filter((w2) => w2.w >= 10))) for (let i = 2; i < wt.pts.length - 2; i += 3) { const q = wt.pts[i], d = Math.hypot(q.x - p.x, q.y - p.y); if (d > 120 && d < 420 && !F.town(q, 30)) opts.push([wt, i, q]); }
+      if (opts.length) { const [wt1, s1, q] = opts[Math.floor(R() * opts.length)]; gr.fly = { t: 0, dur: Math.hypot(q.x - p.x, q.y - p.y) / 55, x0: p.x, y0: p.y, x1: q.x, y1: q.y, wt1, s1 }; }
+      else gr.calm = 60;
+    }
+  }
+}
+// ---- how they look: little code-drawn creatures, drawn where they stand (world units, a deer about as tall as a person)
+function drawBeast(g, a, ssn, t) {
+  const winter = ssn === "winter";
+  if (a.kind === "cave") {
+    g.save(); g.translate(a.x, a.y); g.scale(1.9, 1.9);
+    g.fillStyle = winter ? "#cfd6dc" : "#7c7466"; g.beginPath(); g.ellipse(0, -5, 13, 9, 0, Math.PI, 0); g.lineTo(13, 1); g.lineTo(-13, 1); g.fill();   // the rock round the mouth
+    g.fillStyle = "#14110e"; g.beginPath(); g.ellipse(0, 0, 7.5, 8, 0, Math.PI, 0); g.fill();
+    g.fillStyle = "#5e574c"; for (const [x, y, r] of [[-11, -1, 2.6], [10, -2, 3], [-6, -11, 2.2], [6, -11.5, 2.4]]) { g.beginPath(); g.ellipse(x, y, r, r * 0.7, 0, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = "rgba(40,30,20,0.35)"; g.beginPath(); g.ellipse(0, 2, 9, 2.4, 0, 0, Math.PI * 2); g.fill();   // the trodden earth at its mouth
+    g.restore(); return;
+  }
+  if (a.dead) return;
+  if (a.kind === "duck") { drawDuck(g, a, t, winter); return; }
+  const mv = a.state === "walk" || a.state === "run" || a.state === "hunt" || a.state === "roam", sw = mv ? Math.sin(a.ph * 2.2) : 0;
+  g.save(); g.translate(a.x, a.y); g.scale(a.flip ? -1.25 : 1.25, 1.25);
+  g.fillStyle = "rgba(20,16,10,0.28)"; g.beginPath(); g.ellipse(0, 0, a.kind === "bear" ? 6.5 : 5, 1.6, 0, 0, Math.PI * 2); g.fill();
+  const leg = (x, top, len, ph, col, w = 0.9) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x, top); g.lineTo(x + ph, top + len); g.stroke(); };
+  if (a.kind === "deer") {
+    const coat = winter ? "#7d5f48" : "#9a6337", dark = "#5c3b22", graze = a.state === "graze";
+    leg(-3, -5, 5, sw * 1.2, dark); leg(-2.2, -5, 5, -sw * 1.2, dark); leg(2.6, -5, 5, -sw * 1.2, dark); leg(3.3, -5, 5, sw * 1.2, dark);
+    g.fillStyle = coat; g.beginPath(); g.ellipse(0, -6.2, 4.4, 2.3, 0, 0, Math.PI * 2); g.fill(); g.strokeStyle = "rgba(30,20,12,0.5)"; g.lineWidth = 0.35; g.stroke();
+    g.fillStyle = "#e8dcc4"; g.beginPath(); g.ellipse(-4.3, -6.6, 0.9, 1, 0, 0, Math.PI * 2); g.fill();   // the white of its tail
+    const hx = graze ? 5.4 : 5.2, hy = graze ? -3.2 : -10.6;
+    g.strokeStyle = coat; g.lineWidth = 1.8; g.beginPath(); g.moveTo(3, -7); g.lineTo(hx - 0.8, hy + 0.6); g.stroke();
+    g.fillStyle = coat; g.beginPath(); g.ellipse(hx, hy, 1.7, 1.05, graze ? 0.6 : 0.15, 0, Math.PI * 2); g.fill();
+    g.fillStyle = dark; g.fillRect(hx + 1.2, hy - 0.1, 0.8, 0.8);
+    g.fillStyle = coat; g.beginPath(); g.ellipse(hx - 0.9, hy - 1.3, 0.5, 0.95, -0.5, 0, Math.PI * 2); g.fill();
+    if (a.buck) { g.strokeStyle = "#d8c7a4"; g.lineWidth = 0.55; g.beginPath(); g.moveTo(hx - 0.2, hy - 0.8); g.lineTo(hx - 1.2, hy - 3.6); g.moveTo(hx - 0.8, hy - 2.2); g.lineTo(hx + 0.4, hy - 3.4); g.moveTo(hx - 1, hy - 3); g.lineTo(hx - 2.4, hy - 3.9); g.stroke(); }
+  } else if (a.kind === "wolf") {
+    // a lean grey body, deep in the chest, a dark saddle down the back, the head up with pricked ears, a bushy tail
+    const fur = winter ? "#8f8b84" : "#77716a", saddle = winter ? "#5e5a54" : "#4a453f", belly = "#c4bdb0", dark = "#2e2a26", eat = a.state === "eat";
+    g.lineJoin = "round"; g.strokeStyle = "rgba(24,20,16,0.55)"; g.lineWidth = 0.4;
+    leg(-3.4, -4, 4, -sw * 1.6, dark, 1); leg(2.2, -4.2, 4.2, sw * 1.6, dark, 1);   // the far pair
+    g.fillStyle = saddle; g.beginPath(); g.moveTo(-4.4, -5.6); g.quadraticCurveTo(-7, -5.4 + (mv ? -0.8 : 0.2), -7.4, -2.6 + (mv ? -1.4 : 0)); g.quadraticCurveTo(-6, -3.8, -4.2, -4.4); g.closePath(); g.fill(); g.stroke();   // the tail
+    g.fillStyle = fur; g.beginPath(); g.moveTo(-4.8, -4.4); g.quadraticCurveTo(-4.6, -6.6, -1.5, -6.4); g.quadraticCurveTo(1.5, -6.6, 3.4, -7.2); g.quadraticCurveTo(4.8, -5.6, 3.8, -3.4); g.quadraticCurveTo(0, -3.6, -2.6, -3.4); g.quadraticCurveTo(-4.6, -3.4, -4.8, -4.4); g.fill(); g.stroke();
+    g.fillStyle = saddle; g.beginPath(); g.moveTo(-4.5, -5.3); g.quadraticCurveTo(-1.5, -6.9, 3.2, -7.1); g.quadraticCurveTo(0, -5.6, -4.5, -5.3); g.fill();
+    g.fillStyle = belly; g.beginPath(); g.moveTo(-2.4, -3.5); g.quadraticCurveTo(1, -3.9, 3.8, -3.5); g.quadraticCurveTo(1, -3.2, -2.4, -3.5); g.fill();
+    leg(-2.6, -4, 4, sw * 1.6, dark, 1.1); leg(3, -4, 4, -sw * 1.6, dark, 1.1);   // the near pair
+    const hx = eat ? 5.4 : 5.2, hy = eat ? -2.4 : -8.2;
+    g.fillStyle = fur; g.beginPath(); g.moveTo(2.6, -6.6); g.lineTo(hx - 1.4, hy - 0.8); g.lineTo(hx + 0.6, hy + 1.6); g.lineTo(3.8, -3.8); g.fill();   // the neck
+    g.beginPath(); g.moveTo(hx - 1.8, hy - 1.2); g.quadraticCurveTo(hx, hy - 1.6, hx + 1, hy - 0.3); g.lineTo(hx + 3, hy + 0.5); g.lineTo(hx + 2.8, hy + 1.1); g.quadraticCurveTo(hx, hy + 1.8, hx - 1.6, hy + 0.9); g.closePath(); g.fill(); g.stroke();   // head and muzzle
+    g.fillStyle = belly; g.beginPath(); g.moveTo(hx + 0.4, hy + 0.9); g.lineTo(hx + 2.7, hy + 0.9); g.lineTo(hx + 0.2, hy + 1.6); g.fill();
+    g.fillStyle = saddle; g.beginPath(); g.moveTo(hx - 1.4, hy - 0.8); g.lineTo(hx - 1.1, hy - 3); g.lineTo(hx - 0.2, hy - 1.1); g.moveTo(hx - 0.4, hy - 1); g.lineTo(hx + 0.1, hy - 2.9); g.lineTo(hx + 0.7, hy - 0.8); g.fill();   // ears
+    g.fillStyle = dark; g.fillRect(hx + 2.6, hy + 0.3, 0.6, 0.55); g.fillRect(hx + 0.2, hy - 0.4, 0.5, 0.4);
+  } else if (a.kind === "bear") {
+    const fur = "#4b3626", dark = "#2c2018", rest = a.state === "rest";
+    if (!rest) { leg(-3.6, -3.6, 3.6, sw, dark, 1.6); leg(-2.4, -3.6, 3.6, -sw, dark, 1.6); leg(2.8, -3.6, 3.6, -sw, dark, 1.6); leg(4, -3.6, 3.6, sw, dark, 1.6); }
+    const by = rest ? -2.6 : -5.4;
+    g.fillStyle = fur; g.beginPath(); g.ellipse(0, by, 5.6, rest ? 2.8 : 3.3, 0, 0, Math.PI * 2); g.fill(); g.strokeStyle = "rgba(16,10,6,0.6)"; g.lineWidth = 0.4; g.stroke();
+    g.beginPath(); g.ellipse(-1.5, by - 2.4, 2.8, 1.6, 0, 0, Math.PI * 2); g.fill();   // the hump of its shoulders
+    g.beginPath(); g.ellipse(5.8, by - 0.6, 2.2, 1.8, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#7a5a40"; g.beginPath(); g.ellipse(7.4, by - 0.2, 1, 0.8, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = dark; g.beginPath(); g.arc(5, by - 2.3, 0.75, 0, Math.PI * 2); g.arc(6.6, by - 2.2, 0.7, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+}
+function drawDuck(g, d, t, winter) {
+  g.save(); g.translate(d.x, d.y - d.alt); g.scale(d.flip ? -1.4 : 1.4, 1.4);
+  if (d.alt > 0.5) {   // in flight: wings beating, and its shadow on the ground below
+    g.globalAlpha = 0.2; g.fillStyle = "#1a1612"; g.fillRect(-1.6, d.alt - 0.4, 3.2, 0.8); g.globalAlpha = 1;
+    const w = Math.sin(d.ph) * 2.6;
+    g.strokeStyle = "#4a4034"; g.lineWidth = 0.8; g.beginPath(); g.moveTo(-2.8, -w); g.lineTo(0, 0); g.lineTo(2.2, -w * 0.9); g.stroke();
+  } else {
+    g.strokeStyle = winter ? "rgba(235,242,248,0.5)" : "rgba(220,235,240,0.45)"; g.lineWidth = 0.4;   // the ripple it pushes
+    g.beginPath(); g.ellipse(0, 0.4, 2.6 + Math.sin(t * 2 + d.ph) * 0.3, 0.7, 0, 0, Math.PI * 2); g.stroke();
+  }
+  g.fillStyle = d.drake ? "#7a6a58" : "#8a7354"; g.beginPath(); g.ellipse(0, -0.6, 1.7, 0.85, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = d.drake ? "#2f6b3e" : "#6e5a42"; g.beginPath(); g.arc(1.5, -1.6, 0.65, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#d8a030"; g.fillRect(2, -1.6, 0.8, 0.35);
+  g.restore();
+}
+
 // ---- a building finished: a puff of dust where it went up, a flag run up over it, and its town's name flashes
 const qPrev = new Map(), finFx = [];
 function noteFinished() {
@@ -5621,6 +5846,66 @@ function drawFinished(g, now) {
 }
 // ---- birds: a few flocks drifting over the land, wings beating and gliding (none at night, fewer in winter)
 let birds = null;
+// ---- autumn leaves: they come off the broadleaf crowns in view and flutter down, lie a while and fade; in a storm the
+// wind tears many more loose, whips them along and lifts the fallen ones up again in gusts
+const LEAF_COL = ["#e8762a", "#f0b23a", "#d4482a", "#f6cf4e", "#b86a2a", "#ee8a30"];
+let leaves = null;
+function drawLeaves(g, dt, view, ss) {
+  if (!world || ss !== "autumn" || window.kvPlain || (world.kind === "overview" && cam.zoom < 0.5)) { leaves = null; return; }
+  if (!leaves || leaves.w !== world) leaves = { w: world, l: [], src: [], scan: 0, acc: 0, gacc: 0 };
+  const L = leaves, t = performance.now() / 1000, sf = Math.max(0, Math.min(1, (weather.k - 0.5) * 2)), R = Math.random;
+  if ((L.scan -= dt) <= 0) {   // the broadleaf crowns in (and just round) the view, found again every second
+    L.scan = 1; L.src = [];
+    const pad = 60, up = 60 + 700 * sf;   // in a storm, the woods upwind (west and north) blow their leaves in too
+    for (const o of world.objects) if (o.type === "forest" && o.x > view.x - up && o.x < view.x + view.w + pad && o.y > view.y - up * 0.4 && o.y < view.y + view.h + 200) {
+      const sp = spriteFor(o, ss); if (!sp || !sp.crowns || !sp.crowns.length) continue;
+      const k = greenK(o); for (const c of sp.crowns) L.src.push({ x: o.x + k * (o.flip ? -c.x : c.x), y: o.y + k * c.y, r: c.r * k, gy: o.y + k * c.gy });
+      if (L.src.length > 1500) break;
+    }
+  }
+  const wind = 3 + 95 * sf, cap = 300 + 1500 * sf;
+  if (L.src.length) {
+    L.acc += dt * Math.min(90, 4 + L.src.length * 0.12) * (1 + 9 * sf);   // leaves coming loose
+    while (L.acc >= 1 && L.l.length < cap) {
+      L.acc -= 1; const c = L.src[Math.floor(R() * L.src.length)], a = R() * 6.3, d = R() * c.r * 0.8;
+      const x = c.x + Math.cos(a) * d, y0 = c.y + Math.sin(a) * d * 0.6, gy = c.gy + 2 + R() * 10;
+      L.l.push({ x, y: gy, alt: Math.max(2, gy - y0), vx: 0, vz: 0, ph: R() * 6.3, sp: 2 + R() * 4, col: LEAF_COL[Math.floor(R() * LEAF_COL.length)], rest: 0, life: 0 });
+    }
+    if (sf > 0.2) {   // gusts pick up the ones already on the ground
+      L.gacc += dt * 140 * sf;
+      while (L.gacc >= 1 && L.l.length < cap) {
+        L.gacc -= 1; const c = L.src[Math.floor(R() * L.src.length)];
+        L.l.push({ x: c.x + (R() - 0.5) * 60, y: c.gy + (R() - 0.3) * 40, alt: 0, vx: wind * 0.5, vz: 18 + R() * 30 * sf, ph: R() * 6.3, sp: 6 + R() * 8, col: LEAF_COL[Math.floor(R() * LEAF_COL.length)], rest: 0, life: 0 });
+      }
+    }
+    L.acc = Math.min(L.acc, 5); L.gacc = Math.min(L.gacc, 5);
+  }
+  const s = Math.max(2, 3.6 / cam.zoom) * (1 + 0.35 * sf), far = (l) => l.x < view.x - 900 || l.x > view.x + view.w + 200 || l.y < view.y - 400 || l.y > view.y + view.h + 300;
+  g.save(); g.strokeStyle = "rgba(58,26,8,0.75)"; g.lineWidth = s * 0.3;
+  for (let i = L.l.length - 1; i >= 0; i--) {
+    const l = L.l[i]; l.life += dt; l.ph += dt * l.sp;
+    if (l.alt <= 0 && l.rest > 0) {   // lying on the ground: fading, or a gust takes it up again
+      l.rest -= dt;
+      if (sf > 0.3 && R() < dt * 1.2 * sf) { l.rest = 0; l.vz = 16 + R() * 30 * sf; l.alt = 0.1; }
+      if (l.rest <= 0 && l.alt <= 0) { L.l.splice(i, 1); continue; }
+    } else {
+      const gust = wind * (0.65 + 0.35 * Math.sin(t * 0.9 + l.x * 0.004) + 0.25 * Math.sin(t * 2.3 + l.ph * 0.3));
+      l.vx += ((gust + Math.sin(l.ph) * (6 + 10 * sf)) - l.vx) * Math.min(1, dt * 2.5);
+      const fall = -(4.5 + 1.5 * Math.sin(l.ph * 0.5)), lift = sf * 34 * Math.sin(t * 1.6 + l.ph * 0.37 + l.x * 0.01);
+      l.vz += ((fall + lift) - l.vz) * Math.min(1, dt * 2);
+      l.x += l.vx * dt; l.y += (l.vx * 0.22 + Math.cos(l.ph * 0.7) * 2) * dt; l.alt += l.vz * dt;
+      if (l.alt > 140) { l.alt = 140; l.vz = -Math.abs(l.vz); }
+      if (l.alt <= 0) { l.alt = 0; l.rest = sf > 0.3 ? 1 + R() * 3 : 6 + R() * 10; }
+    }
+    if (far(l) || l.life > 90) { L.l.splice(i, 1); continue; }
+    const fade = l.alt <= 0 ? Math.min(1, l.rest / 3) : 1;
+    g.globalAlpha = 0.95 * fade; g.fillStyle = l.col;
+    g.save(); g.translate(l.x, l.y - l.alt); g.rotate(l.alt > 0 ? l.ph * 0.8 : l.ph * 0);
+    g.scale(l.alt > 0 ? Math.max(0.25, Math.abs(Math.cos(l.ph))) : 1, 1);
+    g.beginPath(); g.ellipse(0, 0, s, s * 0.6, 0, 0, Math.PI * 2); g.fill(); g.stroke(); g.restore();
+  }
+  g.restore();
+}
 function drawBirds(g, dt, view, ss) {
   if (!world || world.kind !== "overview" || daylight() < 0.25 || window.kvPlain) { birds = null; return; }
   const want = ss === "winter" ? 2 : 4, R = (n) => Math.random() * n;
@@ -5636,10 +5921,27 @@ function drawBirds(g, dt, view, ss) {
   const t = performance.now() / 1000, s = Math.max(0.7, 1.3 / Math.max(0.35, cam.zoom));   // (kept a readable size far out)
   g.save(); g.strokeStyle = "#2a2622"; g.lineCap = "round";
   for (const f of birds.f) {
-    f.x += f.vx * dt; f.y += f.vy * dt;
+    f.alt = f.alt ?? 60; f.state = f.state || "fly";
+    // now and then a flock in view comes down into a tree, sits a while, and goes up again
+    if (f.state === "fly" && cam.zoom > 0.5 && Math.random() < dt * 0.05 && f.x > view.x && f.x < view.x + view.w) {
+      const trees = world.objects.filter((o) => o.type === "forest" && Math.abs(o.x - f.x) < 260 && Math.abs(o.y - f.y) < 160);
+      if (trees.length) { const tr = trees[Math.floor(Math.random() * trees.length)]; f.tree = tr; f.state = "land"; }
+    }
+    if (f.state === "land") {
+      const tx = f.tree.x, ty = f.tree.y, dx = tx - f.x, dy = ty - f.y, d = Math.hypot(dx, dy), sp = Math.hypot(f.vx, f.vy);
+      if (d < sp * dt + 1) { f.x = tx; f.y = ty; f.state = "sit"; f.sit = 8 + Math.random() * 16; }
+      else { f.x += dx / d * sp * dt; f.y += dy / d * sp * dt; f.alt = Math.max(16, Math.min(f.alt, 16 + d * 0.35)); f.vx = Math.abs(f.vx) * Math.sign(dx || 1); }
+    } else if (f.state === "sit") {
+      f.sit -= dt; if (f.sit <= 0) { f.state = "up"; const a = Math.random() * 6.3, sp = 16 + Math.random() * 10; f.vx = Math.cos(a) * sp; f.vy = Math.sin(a) * sp * 0.5; }
+    } else {
+      if (f.state === "up") { f.alt = Math.min(60, f.alt + dt * 20); if (f.alt >= 60) f.state = "fly"; }
+      f.x += f.vx * dt; f.y += f.vy * dt;
+    }
     for (const b of f.b) {
-      const x = f.x + b.dx * s, y = f.y + b.dy * s - 60, beat = Math.sin(t * 9 + b.ph), glide = Math.sin(t * 0.7 + b.ph) > 0.3, w = (glide ? 0.2 : beat) * 2.2 * s;
-      g.globalAlpha = 0.18; g.fillStyle = "#1a1612"; g.fillRect(x - 1.2 * s, y + 60 - 0.5, 2.4 * s, 1);   // its shadow on the ground
+      const sit = f.state === "sit", sx = sit ? (b.dx % 9) * 0.6 : b.dx * s, sy = sit ? (b.dy % 6) * 0.5 : b.dy * s;
+      const x = f.x + sx, y = f.y + sy - f.alt, beat = Math.sin(t * 9 + b.ph), glide = Math.sin(t * 0.7 + b.ph) > 0.3 || f.state === "land", w = (glide ? 0.2 : beat) * 2.2 * s;
+      if (sit) { g.globalAlpha = 0.9; g.fillStyle = "#2a2622"; g.beginPath(); g.ellipse(x, y - (b.ph % 3) * 2, 1.1, 0.75, 0, 0, Math.PI * 2); g.fill(); continue; }   // perched in the crown
+      g.globalAlpha = 0.18; g.fillStyle = "#1a1612"; g.fillRect(x - 1.2 * s, y + f.alt - 0.5, 2.4 * s, 1);   // its shadow on the ground
       g.globalAlpha = 0.85; g.lineWidth = 0.9 * s;
       g.beginPath(); g.moveTo(x - 3.2 * s, y - w); g.quadraticCurveTo(x - 1.4 * s, y - w * 0.3 - 0.6 * s, x, y); g.quadraticCurveTo(x + 1.4 * s, y - w * 0.3 - 0.6 * s, x + 3.2 * s, y - w); g.stroke();
     }
