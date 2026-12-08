@@ -2961,31 +2961,37 @@ function addWatermills(world, S, waters, roadPts) {
     }
   }
 }
-// ---- lumber camps: a cabin at the edge of the woods outside a town of some size, a log pile by it, and its own stand
-// of trees round about that its woodcutters fell, cut up and haul home (the stand grows back: see jobsTick). The stand's
-// trees are not part of the still picture: they are drawn live, as they fall and grow again
-function addLumberCamps(world, S, waters, roadPts) {
-  world.camps = [];
+// ---- out in the woods, earned with a town's tokens like its other buildings: a lumber camp (a cabin at the edge of the
+// woods, a log pile, and its own stand of trees that its woodcutters fell, cut up and haul home; the stand grows back, see
+// jobsTick) and a hunting lodge (a longhouse with a rack for the game its hunters bring in). Each in a clearing a little
+// way out of town toward the nearest woods. The stand's trees are not part of the still picture: drawn live
+function addOutposts(world, S, waters, roadPts, list) {
+  world.camps = []; world.lodges = [];
   const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
   const wetAt = (q, pad) => waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + pad) || (world.sea && seaF(world.sea, q) > -60) || (world.onMountain && world.onMountain(q));
   const groves = world.objects.filter((o) => o.type === "forest" && !o.lone);
   const segX2 = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
-  for (const st of S) {
-    if ((st.size || 0) < 4) continue;
-    const near = groves.filter((o) => { const d = gd(o, st.center); return d > st.radius + 140 && d < st.radius + 800; }).sort((a, b) => gd(a, st.center) - gd(b, st.center));
-    const m = spriteMeta({ id: "cabin" });
-    let camp = null;
-    for (const gv of near.slice(0, 10)) {
+  const track = (door) => {   // a track to the nearest road
+    let best = null, bd = 400; for (const q of roadPts) { const d = gd(q, door); if (d < bd) { bd = d; best = q; } }
+    if (best) { const lane = [door, V(Math.round((door.x + best.x) / 2), Math.round((door.y + best.y) / 2 + 4)), best]; if (!laneUp(world, lane) && !waters.some((w2) => w2.pts.some((q, j) => j > 0 && (segX2(lane[0], lane[1], w2.pts[j - 1], q) || segX2(lane[1], lane[2], w2.pts[j - 1], q))))) world.ground.addPath(lane, 7); }
+  };
+  // a clear spot short of one of the near groves; with stand: also room for a stand of trees toward the woods
+  const site = (st, id, stand, avoid) => {
+    const near = groves.filter((o) => { const d = gd(o, st.center); return d > st.radius + 140 && d < st.radius + 900; }).sort((a, b) => gd(a, st.center) - gd(b, st.center));
+    const m = spriteMeta({ id });
+    for (const gv of near.slice(0, 14)) {
+      if (avoid.some((q) => gd(q, gv) < 320)) continue;
       for (const back of [130, 170, 210, 100]) for (const side of [0, 50, -50, 100, -100]) {
         const dx = st.center.x - gv.x, dy = (st.center.y - gv.y) * 2, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
         const p = V(Math.round(gv.x + ux * back - uy * side), Math.round(gv.y + (uy * back + ux * side) / 2));
         const hb = { x: p.x - m.w * 0.45, y: p.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 };
-        if (wetAt(p, m.w * 0.7)) continue; if (nearRoad(roadPts, p, 40, 22)) continue; if (S.some((s2) => insideTown(s2, p, 80))) continue;
+        if (wetAt(p, m.w * 0.7) || nearRoad(roadPts, p, 40, 22) || S.some((s2) => insideTown(s2, p, 80))) continue;
         if (world.blockers.some((b) => rectsHit(hb, b))) continue;
+        // nor hidden behind something tall standing in front of it (a keep, a church, a mill)
+        if (world.objects.some((ob) => ob.type === "building" && ob.m && ob.y > p.y && ob.y - (ob.m.h || 80) < p.y && Math.abs(ob.x - p.x) < (ob.m.w || 80) / 2 + m.w / 2)) continue;
         if (world.objects.some((ob) => (ob.type === "building" || ob.type === "watermill") && gd(ob, p) < 90 || (ob.type === "forest" && !ob.lone ? gd(ob, p) < 120 : (ob.type === "forest" || ob.type === "bush") && gd(ob, p) < 40))) continue;
-        // its stand of trees: on the woods' side of the cabin, clear of water, roads and buildings
         const lot = [];
-        for (let k = 0; k < 60 && lot.length < 8; k++) {
+        if (stand) for (let k = 0; k < 60 && lot.length < 8; k++) {
           const a = Math.atan2(-uy, -ux) + (hashInt(p.x * 31 + k * 7) % 1000 / 1000 - 0.5) * 3.4, r = 46 + hashInt(p.y * 17 + k * 13) % 110;
           const q = V(Math.round(p.x + Math.cos(a) * r), Math.round(p.y + Math.sin(a) * r / 2));
           if (wetAt(q, 14) || nearRoad(roadPts, q, 18, 10) || S.some((s2) => insideTown(s2, q, 30))) continue;
@@ -2993,21 +2999,36 @@ function addLumberCamps(world, S, waters, roadPts) {
           if (world.objects.some((ob) => ob.type === "building" && gd(ob, q) < 46 || ob.type === "forest" && !ob.lone && gd(ob, q) < 70)) continue;
           lot.push({ x: q.x, y: q.y, n: hashInt(q.x * 7 + q.y) % 12, st: "tree", g: 1, fall: 0, dir: q.x < p.x ? -1 : 1 });
         }
-        if (lot.length < 4) continue;
-        camp = { key: st.key, x: p.x, y: p.y, door: V(p.x + (gv.x < p.x ? -10 : 10), p.y + 8), pile: V(p.x + (gv.x < p.x ? 26 : -26), p.y + 6), logs: 4, lot, hb };
-        break;
+        if (stand && lot.length < 4) continue;
+        const side2 = gv.x < p.x ? -1 : 1;
+        return { key: st.key, x: p.x, y: p.y, m, hb, lot, door: V(p.x + side2 * 10, p.y + 8), pile: V(p.x - side2 * 26, p.y + 6) };
       }
-      if (camp) break;
     }
-    if (!camp) continue;
-    world.objects.push({ type: "building", id: "cabin", stage: 0, x: camp.x, y: camp.y, m, variant: hashInt(camp.x * 7919 + camp.y) % 12, face: camp.pile.x < camp.x ? "u" : "v", camp: true });
-    world.objects.push({ type: "prop", kind: "logpile", seed: camp.x % 4, x: camp.pile.x, y: camp.pile.y + 2, px: camp.pile.x, py: camp.pile.y, rot: "" });
-    world.blockers.push(camp.hb); world.glows.push({ x: camp.x, y: camp.y - m.h * 0.3, s: 0.5 });
-    // a track to the nearest road
-    let best = null, bd = 400; for (const q of roadPts) { const d = gd(q, camp.door); if (d < bd) { bd = d; best = q; } }
-    if (best) { const lane = [camp.door, V(Math.round((camp.door.x + best.x) / 2), Math.round((camp.door.y + best.y) / 2 + 4)), best]; if (!laneUp(world, lane) && !waters.some((w2) => w2.pts.some((q, j) => j > 0 && (segX2(lane[0], lane[1], w2.pts[j - 1], q) || segX2(lane[1], lane[2], w2.pts[j - 1], q))))) world.ground.addPath(lane, 7); }
-    world.camps.push(camp);
-  }
+    return null;
+  };
+  S.forEach((st, i) => {
+    const v = list && list[i], marks = v ? landmarksOf(v).map((mk) => mk.id) : [];
+    const taken = [];
+    if (marks.includes("camp")) {
+      const c = site(st, "cabin", true, taken);
+      if (c) {
+        Object.assign(c, { logs: 4 });
+        world.objects.push({ type: "building", id: "cabin", stage: 0, x: c.x, y: c.y, m: c.m, variant: hashInt(c.x * 7919 + c.y) % 12, face: c.pile.x < c.x ? "u" : "v", camp: true, town: st.key, out: true });
+        world.objects.push({ type: "prop", kind: "logpile", seed: c.x % 4, x: c.pile.x, y: c.pile.y + 2, px: c.pile.x, py: c.pile.y, rot: "" });
+        world.blockers.push(c.hb); world.glows.push({ x: c.x, y: c.y - c.m.h * 0.3, s: 0.5 }); track(c.door);
+        world.camps.push(c); taken.push(c);
+      }
+    }
+    if (marks.includes("lodge")) {
+      const L = site(st, "longhouse", false, taken);
+      if (L) {
+        Object.assign(L, { game: 1, rack: L.pile });
+        world.objects.push({ type: "building", id: "longhouse", stage: 0, x: L.x, y: L.y, m: L.m, variant: hashInt(L.x * 7919 + L.y) % 12, face: L.pile.x < L.x ? "u" : "v", lodge: true, town: st.key, out: true });
+        world.blockers.push(L.hb); world.glows.push({ x: L.x, y: L.y - L.m.h * 0.3, s: 0.5 }); track(L.door);
+        world.lodges.push(L);
+      }
+    }
+  });
 }
 // a farm lane runs on the flat: never up over the shoulder of a mountain to reach the road
 function laneUp(world, lane) {
@@ -3612,6 +3633,8 @@ function buildVillage(v) {
 // castle, a fortress and a citadel (only the very busiest towns ever have one); a jetty that grows into a harbour and a
 // port, for towns near the sea; a mine that grows into a pithead and smelting works, for towns under the mountains.
 const KEEP_AT = [500e6, 1.5e9, 4e9, 10e9], DOCK_AT = [30e6, 300e6, 1.2e9], MINE_AT = [30e6, 300e6, 1.2e9];
+// out in the woods, earned the same way: a lumber camp, then a hunting lodge (placed by addOutposts, not as landmarks)
+const CAMP_AT = 40e6, LODGE_AT = 100e6;
 const COAST_NEAR = 1500, HILLS_NEAR = 1500;
 function landmarksOf(v) {
   if (!v || v.outskirts) return [];
@@ -3619,6 +3642,8 @@ function landmarksOf(v) {
   // a keep only for a town that has walled itself in: its ground is walled off from the town's wall (stage 0 is the site
   // before the keep is begun); an open village has none
   if (townOpts(v, planBuildings(v)).walls) out.push({ id: "keep", stage: stage(KEEP_AT) });
+  if (t >= CAMP_AT) out.push({ id: "camp", stage: 1, outside: true });
+  if (t >= LODGE_AT) out.push({ id: "lodge", stage: 1, outside: true });
   const pl = placeVillages(settlementList()).get(v.key);
   if (!pl) return out;
   const L = landscape();
@@ -3630,7 +3655,7 @@ function landmarksOf(v) {
 // Put a town's keep, dock and mine beside it, clear of everything, each with a lane to the nearest road.
 // toLocal turns a point of the land into this world's coordinates (for which way the mountains lie).
 function addLandmarks(world, st, v, roadPts, waters, toLocal) {
-  const marks = landmarksOf(v); if (!marks.length) return;
+  const marks = landmarksOf(v).filter((m) => !m.outside); if (!marks.length) return;
   const c = st.center, Sx = world.settlements || [st];
   const free = (q, sea = true) => q.x > 40 && q.y > 40 && q.x < world.w - 40 && q.y < world.h - 40
     && !Sx.some((s2) => insideTown(s2, q, 60))
@@ -4541,7 +4566,7 @@ function buildOverview(list) {
     if (onMountain(p) || onMountain(V(p.x, p.y - 50))) return true;
     return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
   }, O);
-  addLumberCamps(world, S, waters, roadPts);   // (after the woods are planted: a camp stands at their edge)
+  addOutposts(world, S, waters, roadPts, list);   // (after the woods are planted: they stand at the woods' edge)
   return world;
 }
 
@@ -5161,7 +5186,7 @@ function refreshUI() {
   syncLabels();
 }
 // the next thing a town's tokens will bring, and how far it is from the one before (for the panel)
-const MILESTONES = [[20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
+const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
   [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
   ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
 function nextMilestone(tokens) {
@@ -5503,6 +5528,7 @@ function draw(dt, dpr, vs) {
     const inV = (p, m = 40) => p.x > view.x - m && p.x < view.x + view.w + m && p.y > view.y - m && p.y < view.y + view.h + 80;
     if (cam.zoom >= 0.4) {
       for (const w of world.jobs.all) if (!w.hidden && inV(w)) list.push({ type: "worker", w, x: w.x, y: w.y });
+      for (const L of world.lodges || []) if (inV(L, 120)) list.push({ type: "rack", L, x: L.rack.x, y: L.rack.y + 2 });
       for (const c of world.jobs.camps) { if (inV(c, 200)) { list.push({ type: "pile", c, x: c.pile.x, y: c.pile.y + 5 }); for (const t of c.lot) list.push({ type: "lottree", t, x: t.x, y: t.y }); } }
       for (const s of world.jobs.stations) if (inV(s) && s.st && (s.kind === "smith" || s.kind === "tanner") && hour() >= 7 && hour() < 18.5) list.push({ type: "station", s, x: s.x, y: s.y + (s.kind === "tanner" ? -1 : 1) });
     }
@@ -5569,6 +5595,7 @@ function draw(dt, dpr, vs) {
       drawBeast(ctx, o.b, ss, tnow);
     } else if (o.type === "lottree") { drawLotTree(ctx, o.t, ss, tnow);
     } else if (o.type === "pile") { drawCampPile(ctx, o.c);
+    } else if (o.type === "rack") { drawLodgeRack(ctx, o.L);
     } else if (o.type === "station") { drawStation(ctx, o.s, ss, tnow, day);
     } else if (o.type === "worker") {
       const w = o.w, x = Math.round(w.x), y = Math.round(w.y + (w.bob || 0));
@@ -5983,6 +6010,10 @@ function jobsFor(world) {
     const st = world.settlements.find((s2) => s2.key === c.key); if (!st) continue;
     for (let k = 0; k < 2; k++) { const w = mk("woodcutter", st, { camp: c, wait: 2 + k * 9, body: 0 }); w.x = c.door.x + k * 6; w.y = c.door.y; }
   }
+  for (const L of world.lodges || []) {   // the hunting lodge's hunters
+    const st = world.settlements.find((s2) => s2.key === L.key); if (!st) continue;
+    for (let k = 0; k < 2; k++) mk("hunter", st, { lodge: L, body: 0, row: 1 + k * 2, wait: 6 + k * 40 + R.range(0, 20) });
+  }
   for (const st of world.settlements) {
     const g = st.graph; if (!g || !g.pts || !g.pts.length) continue;
     const mine = world.objects.find((o) => o.type === "building" && o.id === "mine" && o.town === st.key);
@@ -5999,7 +6030,6 @@ function jobsFor(world) {
       for (let k = 0; k < 2 + (st.size > 12 ? 1 : 0); k++) mk("miner", st, { mouth, nn, home: homes[R.int(homes.length)], drop: smithy ? doorOf(smithy) : null, wait: 3 + k * 14 });
     }
     if (tavern) { const d = g.pts[doorOf(tavern)]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
-    if ((st.size || 0) >= 3) mk("hunter", st, { home: homes[R.int(homes.length)], drop: tanner ? doorOf(tanner) : null, body: 0, row: 1, wait: 8 + R.range(0, 30) });
   }
   return J;
 }
@@ -6024,6 +6054,7 @@ function jobsTick(world, J, dt) {
     }
     c.cart = (c.cart || 0) + dt; if (c.cart > 80) { c.cart = 0; if (c.logs > 4) c.logs -= 2; }
   }
+  for (const L of world.lodges || []) { L.eat = (L.eat || 0) + dt; if (L.eat > 240) { L.eat = 0; if (L.game > 0) L.game--; } }   // the game goes to the town's tables
   for (const w of J.all) {
     if (w.wait > 0) { w.wait -= dt; continue; }
     const g = g0(w);
@@ -6071,45 +6102,46 @@ function jobsTick(world, J, dt) {
       w.pose = m < 2 ? 20 : m < 6 ? (w.k % 3 === 0 ? 2 : 6) : (Math.floor(w.ph * 4) % 2);   // drinking, sitting or chatting, and a dance
       if (m > 6) w.flip = Math.floor(w.ph * 2) % 2 === 0; else w.flip = (w.k % 2) === 0;
       w.bob = m > 6 && Math.floor(w.ph * 4) % 2 ? -1 : 0;
-    } else if (w.kind === "hunter") {
+    } else if (w.kind === "hunter") {   // out from the lodge after a deer (or ducks on the river), and home with it
+      const L = w.lodge;
       if (w.state === "home") {
         if (!day || !F) { w.hidden = true; w.wait = 20; continue; }
-        const c = w.st.center, rng = (w.st.radius || 200) + 900;
-        const deer = F.deer.filter((d) => !d.dead && Math.hypot(d.x - c.x, (d.y - c.y) * 2) < rng && !F.wolves.some((wf) => Math.hypot(wf.x - d.x, wf.y - d.y) < 200));
-        const ducks = F.ducks.filter((gr) => !gr.fly && gr.ducks.length > 1 && (() => { const p = riverAt(gr.wt, gr.s); return Math.hypot(p.x - c.x, (p.y - c.y) * 2) < rng - 200; })());
+        const rng = 1100, far = (p) => Math.hypot(p.x - L.x, (p.y - L.y) * 2) < rng;
+        const deer = F.deer.filter((d) => !d.dead && far(d) && !d.hunted && !F.wolves.some((wf) => Math.hypot(wf.x - d.x, wf.y - d.y) < 200));
+        const ducks = F.ducks.filter((gr) => !gr.fly && gr.ducks.length > 1 && far(riverAt(gr.wt, gr.s)));
         const pickDuck = ducks.length && (!deer.length || R() < 0.35);
         if (!deer.length && !ducks.length) { w.hidden = true; w.wait = 60; continue; }
         w.prey = pickDuck ? { gr: ducks[Math.floor(R() * ducks.length)] } : { deer: deer[Math.floor(R() * deer.length)] };
-        const p = g.pts[w.home]; w.x = p.x; w.y = p.y; w.hidden = false; const tp = huntAt(w.prey); routeTo(w, w.home, nearNode(g, tp)); w.state = "out"; w.chase = 0;
-      } else if (w.state === "out" || w.state === "stalk") {
+        if (w.prey.deer) w.prey.deer.hunted = true;
+        w.x = L.door.x; w.y = L.door.y; w.hidden = false; w.state = "stalk"; w.chase = 0;
+      } else if (w.state === "stalk") {
         w.pose = 17 + (Math.floor(w.anim * 5) % 2); w.chase += dt;
-        const tp = huntAt(w.prey); if (!tp || w.chase > 120) { w.prey = null; w.path = []; w.state = "giveup"; continue; }
-        if (w.state === "out") { if (jobGo(w, dt, JOB_SPEED.walk)) w.state = "stalk"; }
-        else {
-          const d = Math.hypot(tp.x - w.x, tp.y - w.y);
-          if (d < (w.prey.gr ? 60 : 75)) { w.state = "aim"; w.t = 0; w.flip = tp.x < w.x; }
-          else { w.path = [V(tp.x, tp.y)]; jobGo(w, dt, JOB_SPEED.walk * 0.8); }
-        }
+        const tp = huntAt(w.prey); if (!tp || w.chase > 150) { w.state = "giveup"; continue; }
+        const d = Math.hypot(tp.x - w.x, tp.y - w.y);
+        if (d < (w.prey.gr ? 60 : 75)) { w.state = "aim"; w.t = 0; w.flip = tp.x < w.x; }
+        else { w.path = [V(tp.x, tp.y)]; jobGo(w, dt, d > 200 ? JOB_SPEED.walk : JOB_SPEED.walk * 0.6); }
       } else if (w.state === "aim") {
         w.pose = 19; w.t += dt; const tp = huntAt(w.prey);
         if (!tp) { w.state = "giveup"; continue; }
         w.flip = tp.x < w.x;
         if (w.t > 2.6) {
           J.arrows.push({ x0: w.x + (w.flip ? -5 : 5), y0: w.y - 9, x1: tp.x, y1: tp.y - (w.prey.gr ? 1 : 5), t: 0 });
-          if (w.prey.deer) { const d = w.prey.deer; if (R() < 0.75) { d.dead = 140; d.fear = null; w.kill = V(d.x, d.y); } else { d.fear = V(w.x, w.y); d.state = "run"; w.kill = null; } }
-          else { const gr = w.prey.gr; gr.calm = 0; w.kill = null; if (R() < 0.6 && gr.ducks.length > 1) { gr.ducks.pop(); w.duck = true; } }
+          w.kill = null;
+          if (w.prey.deer) { const d = w.prey.deer; d.hunted = false; if (R() < 0.75) { d.dead = 140; d.fear = null; w.kill = V(d.x, d.y); } else { d.fear = V(w.x, w.y); d.state = "run"; } }
+          else { const gr = w.prey.gr; gr.calm = 0; if (R() < 0.6 && gr.ducks.length > 1) { const dk = gr.ducks.pop(); const ai = F.all.indexOf(dk); if (ai >= 0) F.all.splice(ai, 1); w.duck = true; } }
           w.state = "shot"; w.wait = 0.8; w.pose = 0;
         }
       } else if (w.state === "shot") {
-        if (w.kill) { w.path = [V(w.kill.x - 4, w.kill.y + 2)]; w.state = "fetch"; } else { w.state = w.duck ? "giveup" : "giveup"; }
-      } else if (w.state === "fetch") { w.pose = 17 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.pose = 2; w.wait = 4; w.state = "carry"; w.deer = true; w.kill = null; } }
-      else if (w.state === "giveup" || w.state === "carry") {
-        const to = w.drop != null && (w.deer || w.duck) ? w.drop : w.home, nn = nearNode(g, w);
-        w.path = [V(g.pts[nn].x, g.pts[nn].y)].concat(g.route(nn, to).slice(1)); w.state = "back";
-      } else if (w.state === "back") {
+        if (w.kill) { w.path = [V(w.kill.x - 4, w.kill.y + 2)]; w.state = "fetch"; } else w.state = "giveup";
+      } else if (w.state === "fetch") { w.pose = 17 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.pose = 2; w.wait = 4; w.state = "giveup"; w.deer = true; w.kill = null; } }
+      else if (w.state === "giveup") { if (w.prey && w.prey.deer) w.prey.deer.hunted = false; w.prey = null; w.path = [V(L.rack.x + 6, L.rack.y + 4)]; w.state = "back"; }
+      else if (w.state === "back") {
         w.pose = w.deer ? 25 + (Math.floor(w.anim * 5) % 2) : 17 + (Math.floor(w.anim * 5) % 2);
-        if (jobGo(w, dt, w.deer ? JOB_SPEED.haul : JOB_SPEED.walk)) { w.deer = false; w.duck = false; w.hidden = true; w.state = "home"; w.wait = 60 + R() * 120; }
-      }
+        if (jobGo(w, dt, w.deer ? JOB_SPEED.haul : JOB_SPEED.walk)) {
+          if (w.deer || w.duck) L.game = Math.min(4, L.game + 1);
+          w.deer = false; w.duck = false; w.pose = 0; w.wait = 2; w.path = [V(L.door.x, L.door.y)]; w.state = "in";
+        }
+      } else if (w.state === "in") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk)) { w.hidden = true; w.state = "home"; w.wait = 60 + R() * 120; } }
     }
   }
   for (let i = J.arrows.length - 1; i >= 0; i--) { const a = J.arrows[i]; a.t += dt / 0.35; if (a.t >= 1.6) J.arrows.splice(i, 1); }
@@ -6163,6 +6195,20 @@ function drawCampPile(g, c) {   // the cut lengths stacked by the cabin, as many
     const x = x0 + col * 2.2 - row * 0.2, y = y0 - row * 2.4 + col * 1.1;
     g.fillStyle = "#6e4d30"; g.fillRect(x - 5, y - 2.4, 10, 2.4); g.fillStyle = "#dcbc8c"; g.beginPath(); g.ellipse(x + 5, y - 1.2, 0.9, 1.2, 0, 0, Math.PI * 2); g.fill();
   }
+}
+function drawLodgeRack(g, L) {   // a pole rack beside the lodge, the day's game hung from it
+  g.save(); g.translate(L.rack.x, L.rack.y + 2); g.scale(1.7, 1.7);
+  const x = 0, y = 0;
+  g.strokeStyle = "#4e3826"; g.lineWidth = 0.9; g.lineCap = "round";
+  g.beginPath(); g.moveTo(x - 7, y); g.lineTo(x - 7, y - 12); g.moveTo(x + 7, y); g.lineTo(x + 7, y - 12); g.moveTo(x - 8, y - 11.5); g.lineTo(x + 8, y - 11.5); g.stroke();
+  for (let i = 0; i < (L.game | 0); i++) {
+    const hx = x - 4.5 + i * 3;
+    g.strokeStyle = "#6a5a44"; g.lineWidth = 0.3; g.beginPath(); g.moveTo(hx, y - 11.5); g.lineTo(hx, y - 10); g.stroke();
+    if (i % 2 === 0) { g.fillStyle = "#9a6a42"; g.beginPath(); g.ellipse(hx, y - 7, 1.2, 3, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = "#6e4a30"; g.fillRect(hx - 0.3, y - 4.4, 0.6, 1.6); }   // a haunch of venison
+    else { g.fillStyle = "#7a6248"; g.beginPath(); g.ellipse(hx, y - 8, 0.9, 1.8, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = "#2f6b3e"; g.beginPath(); g.arc(hx, y - 6, 0.6, 0, Math.PI * 2); g.fill(); }   // a brace of duck
+  }
+  g.fillStyle = "#b8895a"; g.beginPath(); g.moveTo(x + 2, y - 11); g.lineTo(x + 6, y - 11); g.lineTo(x + 5.6, y - 5); g.lineTo(x + 2.4, y - 5.4); g.closePath(); g.fill();   // a hide drying
+  g.restore();
 }
 function drawStation(g, s, ss, tnow, day) {   // the smith's anvil and the tanner's hide frame
   const d = s.flip ? 1 : -1, x = s.x + d * 7, y = s.y + 1;
