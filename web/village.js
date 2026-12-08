@@ -147,6 +147,7 @@ function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = p
   const bd = body ?? Math.floor(row / 6) % 3;
   let sp = A3.figure(bd, row % 6, figPose, !!flip, ss);
   if (!sp) for (const q of [0, 1, 4, 2]) if ((sp = A3.figurePeek(bd, row % 6, q, !!flip, ss))) break;   // its pose not made yet: the same person standing, rather than the old pixel sheet
+  if (!sp) sp = A3.figureNow(bd, row % 6, figPose, !!flip, ss);   // nobody like them made yet: made at once (two a frame at most)
   if (sp) { ctx.drawImage(sp.c, x + sp.ox * FIG_K, y + sp.oy * FIG_K, sp.w * FIG_K, sp.h * FIG_K); return; }
   if (!sheet.complete) return;
   if (flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
@@ -3057,6 +3058,74 @@ function addOutposts(world, S, waters, roadPts, list) {
     }
   });
 }
+// ---- farm stock, earned like everything else: a pigsty (a mud pen and a shack), a sheepfold (a pen, a shepherd's hut,
+// and a pasture out on the grass the flock goes to by day) and a dairy (a paddock by a barn). Each stands just outside its
+// town on open grass; the beasts live with the wild ones (faunaFor) and the keepers with the other trades (jobsFor).
+const PEN_KIND = { sty: { U: 15, V: 10, shed: "shack", n: [3, 5], sp: "pig" }, fold: { U: 24, V: 15, shed: "hut", n: [5, 8], sp: "sheep" }, dairy: { U: 30, V: 18, shed: "barn", n: [3, 5], sp: "cow" } };
+const penXY = (P, u, v) => V(P.x + u - v, P.y + (u + v) / 2);
+function addPens(world, S, waters, roadPts, list) {
+  world.pens = [];
+  const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
+  const wetAt = (q, pad) => waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + pad) || (world.sea && seaF(world.sea, q) > -60) || (world.onMountain && world.onMountain(q));
+  const cover = world.objects.filter((ob) => ob.type === "forest" || ob.type === "bush" || ob.type === "wall");
+  const open = (q, pad) => !wetAt(q, pad) && !nearRoad(roadPts, q, pad + 16, pad * 0.5 + 10) && !S.some((s2) => insideTown(s2, q, 40))
+    && !cover.some((ob) => ob.type === "wall" ? segDist(q, ob.pa, ob.pb) < pad + 30 : gd(ob, q) < pad + 30);
+  S.forEach((st, i) => {
+    const v = list && list[i], marks = v ? landmarksOf(v).map((mk) => mk.id) : [];
+    for (const kind of ["sty", "fold", "dairy"]) {
+      if (!marks.includes(kind)) continue;
+      const K = PEN_KIND[kind], m = spriteMeta({ id: K.shed }), ext = K.U + K.V, sd = hashStr(st.key + kind);
+      let P = null;
+      for (let t = 0; t < 120 && !P; t++) {
+        const a = ((sd >>> 3) % 628) / 100 + t * 0.71, r = st.radius + 80 + (t % 6) * 30;
+        const p = V(Math.round(st.center.x + Math.cos(a) * r), Math.round(st.center.y + Math.sin(a) * r * 0.5));
+        const shed = V(p.x - ext - m.w * 0.32, p.y - 2);   // the shed at the pen's left end
+        const box = { x: p.x - ext - 6, y: p.y - ext / 2 - 8, w: ext * 2 + 12, h: ext + 14 }, sb = { x: shed.x - m.w * 0.45, y: shed.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 };
+        if (!open(p, ext) || !open(shed, m.w * 0.4)) continue;
+        if (world.blockers.some((b) => rectsHit(box, b) || rectsHit(sb, b))) continue;
+        if (world.objects.some((ob) => ob.type === "building" && ob.m && ob.y > p.y && ob.y - (ob.m.h || 80) < p.y && Math.abs(ob.x - p.x) < (ob.m.w || 80) / 2 + ext)) continue;   // not hidden behind a tall building
+        P = { kind, key: st.key, x: p.x, y: p.y, U: K.U, V: K.V, sp: K.sp, shed, sm: m, box, sb, sd, feed: 0, out: false };
+      }
+      if (!P) continue;
+      P.gate = penXY(P, P.U + 6, 0); P.trough = penXY(P, P.U - 5, -P.V * 0.35); P.door = V(P.shed.x + 6, P.shed.y + 8);
+      if (kind === "fold") {   // a pasture out on the open grass, away from the town
+        const dx = P.x - st.center.x, dy = (P.y - st.center.y) * 2, l = Math.hypot(dx, dy) || 1;
+        for (const d of [160, 220, 120, 260]) for (const sw of [0, 0.6, -0.6, 1.2, -1.2]) {
+          if (P.past) break;
+          const a = Math.atan2(dy / l, dx / l) + sw, q = V(Math.round(P.x + Math.cos(a) * d), Math.round(P.y + Math.sin(a) * d * 0.5));
+          if (open(q, 80) && !world.blockers.some((b) => rectsHit({ x: q.x - 40, y: q.y - 20, w: 80, h: 40 }, b))) P.past = q;
+        }
+      }
+      world.objects.push({ type: "building", id: K.shed, stage: 0, x: P.shed.x, y: P.shed.y, m: P.sm, variant: P.sd % 12, face: "v", pen: true, town: st.key, out: true });
+      world.blockers.push(P.box, P.sb); world.pens.push(P);
+    }
+  });
+}
+// the pen's fence: posts and two rails, the back two sides drawn behind what is in it (with the floor: mud, straw or
+// grass), the front two in front
+function drawPen(g, P, front, ssn) {
+  const c = (u, v) => penXY(P, u, v), U = P.U, Vd = P.V, winter = ssn === "winter";
+  if (!front) {
+    g.fillStyle = P.kind === "sty" ? (winter ? "rgba(120,104,90,0.55)" : "rgba(96,70,44,0.75)") : P.kind === "fold" ? (winter ? "rgba(200,190,160,0.35)" : "rgba(196,170,96,0.45)") : "rgba(110,96,60,0.25)";
+    g.beginPath(); const q = [c(-U, -Vd), c(U, -Vd), c(U, Vd), c(-U, Vd)]; g.moveTo(q[0].x, q[0].y); for (const p of q) g.lineTo(p.x, p.y); g.closePath(); g.fill();
+    if (P.kind === "sty") { g.fillStyle = winter ? "rgba(90,80,70,0.5)" : "rgba(70,50,30,0.6)"; for (let k = 0; k < 4; k++) { const p = c(((P.sd >> k) % 20) - 10, ((P.sd >> (k + 4)) % 12) - 6); g.beginPath(); g.ellipse(p.x, p.y, 4, 1.6, 0, 0, Math.PI * 2); g.fill(); } }   // wallows
+    if (P.kind !== "fold") {   // the trough
+      const t = P.trough; g.fillStyle = "#5a4028"; g.fillRect(t.x - 4, t.y - 2, 8, 2.4); g.fillStyle = P.kind === "sty" ? "#a08a5a" : "#7a9aa8"; g.fillRect(t.x - 3.4, t.y - 1.8, 6.8, 0.9);
+    }
+  }
+  const sides = front ? [[c(U, -Vd), c(U, Vd)], [c(-U, Vd), c(U, Vd)]] : [[c(-U, -Vd), c(U, -Vd)], [c(-U, -Vd), c(-U, Vd)]];
+  const post = winter ? "#5e4a38" : "#6a5038", rail = winter ? "#8a765e" : "#9a7a52";
+  for (const [a, b] of sides) {
+    const n = Math.max(2, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 7));
+    const gateSide = front && a.x === c(U, -Vd).x && a.y === c(U, -Vd).y;
+    for (const hgt of [2.4, 4.4]) { g.strokeStyle = rail; g.lineWidth = 0.7; g.beginPath();
+      if (gateSide) { const m1 = V(a.x + (b.x - a.x) * 0.38, a.y + (b.y - a.y) * 0.38), m2 = V(a.x + (b.x - a.x) * 0.62, a.y + (b.y - a.y) * 0.62);
+        g.moveTo(a.x, a.y - hgt); g.lineTo(m1.x, m1.y - hgt); g.moveTo(m2.x, m2.y - hgt); g.lineTo(b.x, b.y - hgt); }
+      else { g.moveTo(a.x, a.y - hgt); g.lineTo(b.x, b.y - hgt); }
+      g.stroke(); }
+    for (let k = 0; k <= n; k++) { const x = a.x + (b.x - a.x) * k / n, y = a.y + (b.y - a.y) * k / n; g.fillStyle = post; g.fillRect(x - 0.5, y - 5.6, 1, 5.8); g.fillStyle = winter ? "#e8ecf0" : "#7e6248"; g.fillRect(x - 0.5, y - 5.8, 1, 0.5); }
+  }
+}
 // a farm lane runs on the flat: never up over the shoulder of a mountain to reach the road
 function laneUp(world, lane) {
   if (!world.onMountain) return false;
@@ -3662,6 +3731,8 @@ function buildVillage(v) {
 const KEEP_AT = [500e6, 1.5e9, 4e9, 10e9], DOCK_AT = [30e6, 300e6, 1.2e9], MINE_AT = [30e6, 300e6, 1.2e9];
 // out in the woods, earned the same way: a lumber camp, then a hunting lodge (placed by addOutposts, not as landmarks)
 const CAMP_AT = 40e6, LODGE_AT = 100e6;
+// and at the town's edge, its farm stock: a pigsty, then a sheepfold, then a dairy (placed by addPens)
+const STY_AT = 25e6, FOLD_AT = 50e6, DAIRY_AT = 70e6;
 const COAST_NEAR = 1500, HILLS_NEAR = 1500;
 function landmarksOf(v) {
   if (!v || v.outskirts) return [];
@@ -3671,6 +3742,9 @@ function landmarksOf(v) {
   if (townOpts(v, planBuildings(v)).walls) out.push({ id: "keep", stage: stage(KEEP_AT) });
   if (t >= CAMP_AT) out.push({ id: "camp", stage: 1, outside: true });
   if (t >= LODGE_AT) out.push({ id: "lodge", stage: 1, outside: true });
+  if (t >= STY_AT) out.push({ id: "sty", stage: 1, outside: true });
+  if (t >= FOLD_AT) out.push({ id: "fold", stage: 1, outside: true });
+  if (t >= DAIRY_AT) out.push({ id: "dairy", stage: 1, outside: true });
   const pl = placeVillages(settlementList()).get(v.key);
   if (!pl) return out;
   const L = landscape();
@@ -4593,7 +4667,8 @@ function buildOverview(list) {
     if (onMountain(p) || onMountain(V(p.x, p.y - 50))) return true;
     return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
   }, O);
-  addOutposts(world, S, waters, roadPts, list);   // (after the woods are planted: they stand at the woods' edge)
+  addOutposts(world, S, waters, roadPts, list);
+  addPens(world, S, waters, roadPts, list);   // (after the woods are planted: they stand at the woods' edge)
   return world;
 }
 
@@ -5213,7 +5288,7 @@ function refreshUI() {
   syncLabels();
 }
 // the next thing a town's tokens will bring, and how far it is from the one before (for the panel)
-const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
+const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [STY_AT, "a pigsty"], [FOLD_AT, "a sheepfold"], [DAIRY_AT, "a dairy"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
   [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
   ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
 function nextMilestone(tokens) {
@@ -5556,6 +5631,7 @@ function draw(dt, dpr, vs) {
     if (cam.zoom >= 0.4) {
       for (const w of world.jobs.all) if (!w.hidden && inV(w)) list.push({ type: "worker", w, x: w.x, y: w.y });
       for (const L of world.lodges || []) if (inV(L, 120)) list.push({ type: "rack", L, x: L.rack.x, y: L.rack.y + 2 });
+      for (const P of world.pens || []) if (inV(P, 120)) { const e = (P.U + P.V) / 2; list.push({ type: "pen", P, front: false, x: P.x, y: P.y, sort: P.y - e - 1 }, { type: "pen", P, front: true, x: P.x, y: P.y, sort: P.y + e + 1 }); }
       for (const c of world.jobs.camps) { if (inV(c, 200)) { list.push({ type: "pile", c, x: c.pile.x, y: c.pile.y + 5 }); for (const t of c.lot) list.push({ type: "lottree", t, x: t.x, y: t.y }); } }
       for (const s of world.jobs.stations) if (inV(s) && s.st && (s.kind === "smith" || s.kind === "tanner") && hour() >= 7 && hour() < 18.5) list.push({ type: "station", s, x: s.x, y: s.y + (s.kind === "tanner" ? -1 : 1) });
     }
@@ -5623,11 +5699,16 @@ function draw(dt, dpr, vs) {
     } else if (o.type === "lottree") { drawLotTree(ctx, o.t, ss, tnow);
     } else if (o.type === "pile") { drawCampPile(ctx, o.c);
     } else if (o.type === "rack") { drawLodgeRack(ctx, o.L);
+    } else if (o.type === "pen") { drawPen(ctx, o.P, o.front, ss);
     } else if (o.type === "station") { drawStation(ctx, o.s, ss, tnow, day);
     } else if (o.type === "worker") {
       const w = o.w, x = Math.round(w.x), y = Math.round(w.y + (w.bob || 0));
       figShadow(ctx, x, Math.round(w.y), day);
       drawFig(ctx, sheet, w.row, 0, x, y, w.flip, ss, sharp, w.body, w.pose);
+      if (w.pail) { const px = x + (w.flip ? -3.2 : 3.2), py = y - (w.pose === 2 ? 0.4 : 4.6);   // a wooden pail at the hand (under the cow when milking)
+        ctx.fillStyle = "#7a5a38"; ctx.beginPath(); ctx.moveTo(px - 1.3, py - 2.2); ctx.lineTo(px + 1.3, py - 2.2); ctx.lineTo(px + 1, py); ctx.lineTo(px - 1, py); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#4a3420"; ctx.fillRect(px - 1.3, py - 1.4, 2.6, 0.35); ctx.strokeStyle = "#3a2a1a"; ctx.lineWidth = 0.3; ctx.beginPath(); ctx.arc(px, py - 2.2, 1.2, Math.PI, 0); ctx.stroke();
+        if (w.full || w.kind === "swineherd") { ctx.fillStyle = w.kind === "milkmaid" ? "#f4f0e6" : "#9a8458"; ctx.fillRect(px - 1.1, py - 2.2, 2.2, 0.5); } }
       if (w.duck && w.kind === "hunter") { ctx.fillStyle = "#6a5a44"; ctx.beginPath(); ctx.ellipse(x + (w.flip ? 3 : -3), y - 6, 1.2, 2.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#2f6b3e"; ctx.beginPath(); ctx.arc(x + (w.flip ? 3 : -3), y - 3.6, 0.8, 0, Math.PI * 2); ctx.fill(); }
     } else if (o.type === "traveller") {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
@@ -5809,6 +5890,15 @@ function faunaFor(world) {
     for (let k = 0; k < n; k++) { const a = { kind: "stock", sp, herd: h, rad, x: h.x + r2.range(-rad, rad), y: h.y + r2.range(-rad, rad) * 0.5, ph: r2.range(0, 6), flip: r2() < 0.5, wait: r2.range(0, 12), state: "graze", pied: r2() < 0.5 };
       a.tx = a.x; a.ty = a.y; F.stock.push(a); F.all.push(a); }
   }
+  for (const P of world.pens || []) {   // the beasts in the pens, and the fold's dog
+    const r2 = rngOf(P.sd), K = PEN_KIND[P.kind];
+    for (let k = 0; k < K.n[0] + r2.int(K.n[1] - K.n[0] + 1); k++) {
+      const q = penXY(P, r2.range(-P.U + 3, P.U - 3), r2.range(-P.V + 2, P.V - 2));
+      const a = { kind: "stock", sp: P.sp, pen: P, slot: k, x: q.x, y: q.y, tx: q.x, ty: q.y, ph: r2.range(0, 6), flip: r2() < 0.5, wait: r2.range(0, 10), state: "graze" };
+      F.stock.push(a); F.all.push(a);
+    }
+    if (P.kind === "fold") { const a = { kind: "stock", sp: "dog", pen: P, dog: true, x: P.gate.x, y: P.gate.y + 3, tx: P.gate.x, ty: P.gate.y, ph: 0, flip: false, wait: 0, state: "rest", ang: 0 }; F.stock.push(a); F.all.push(a); P.dog = a; }
+  }
   return F;
 }
 const STOCK_SPEED = { cow: 3.5, sheep: 4.5, goat: 6, hen: 6, pig: 4, dog: 20 };
@@ -5871,6 +5961,33 @@ function faunaTick(F, dt, movers) {
   }
   // farm beasts: graze a while, amble a few yards, graze again; hens dart about and peck
   for (const a of F.stock || []) {
+    const P = a.pen;
+    if (P) {   // a penned beast: about its pen; pigs to the trough when fed; the flock out to its pasture by day with the dog
+      if (a.dog) {
+        const sh = P.shepherd, out = P.out && P.past;
+        if (!out) { a.state = faunaGo(a, P.gate.x - 4, P.gate.y + 4, STOCK_SPEED.dog * 0.5, dt) ? "rest" : "walk"; continue; }
+        a.ang += dt * 0.5; const cx = P.flockAt ? P.flockAt.x : P.past.x, cy = P.flockAt ? P.flockAt.y : P.past.y;   // circling the flock
+        const tx = cx + Math.cos(a.ang) * 30, ty = cy + Math.sin(a.ang) * 14;
+        a.state = faunaGo(a, tx, ty, STOCK_SPEED.dog, dt) ? "rest" : "run"; continue;
+      }
+      if (a.hold) { a.state = "rest"; continue; }   // being milked
+      const atPast = P.kind === "fold" && P.out && P.past;
+      if (P.kind === "sty" && P.feed > 0) { a.state = faunaGo(a, P.trough.x + ((a.slot % 5) - 2) * 2.6, P.trough.y + 2 + (a.slot % 2) * 2.4, 6, dt) ? "graze" : "walk"; continue; }
+      if (atPast && a.state !== "drove" && Math.hypot(a.x - P.past.x, (a.y - P.past.y) * 2) > 70) { a.state = "drove"; a.tx = P.past.x + (R() - 0.5) * 50; a.ty = P.past.y + (R() - 0.5) * 22; a.wait = 0; if (Math.hypot(a.x - P.x, (a.y - P.y) * 2) < P.U + P.V) a.via = P.gate; }
+      if (!atPast && P.kind === "fold" && a.state !== "drove" && !pointInPoly(a, [penXY(P, -P.U, -P.V), penXY(P, P.U, -P.V), penXY(P, P.U, P.V), penXY(P, -P.U, P.V)])) { a.state = "drove"; const q = penXY(P, R() * (P.U * 2 - 8) - P.U + 4, R() * (P.V * 2 - 6) - P.V + 3); a.via = P.gate; a.tx = q.x; a.ty = q.y; a.wait = 0; }
+      if (a.state === "drove") {
+        if (a.via) { if (faunaGo(a, a.via.x, a.via.y, 9, dt)) a.via = null; a.state = "drove"; continue; }
+        if (faunaGo(a, a.tx, a.ty, 9, dt)) { a.state = "graze"; a.wait = 2 + R() * 6; } else a.state = "drove";
+        continue;
+      }
+      if (a.wait > 0) { a.wait -= dt; a.state = Math.sin(F.t * 0.3 + a.ph) > -0.4 ? "graze" : "rest"; continue; }
+      if (a.state !== "walk") {
+        const q = atPast ? V(P.past.x + (R() - 0.5) * 60, P.past.y + (R() - 0.5) * 26) : penXY(P, R() * (P.U * 2 - 6) - P.U + 3, R() * (P.V * 2 - 4) - P.V + 2);
+        a.tx = q.x; a.ty = q.y; a.state = "walk";
+      }
+      if (faunaGo(a, a.tx, a.ty, STOCK_SPEED[a.sp] || 4, dt)) { a.state = "graze"; a.wait = 4 + R() * 14; }
+      continue;
+    }
     if (a.wait > 0) { a.wait -= dt; a.state = a.sp === "hen" ? (Math.sin(F.t * 3 + a.ph * 5) > 0.2 ? "graze" : "rest") : Math.sin(F.t * 0.3 + a.ph) > -0.4 ? "graze" : "rest"; continue; }
     if (a.state !== "walk") { const h = a.herd, an = R() * 6.3, r = R() * a.rad; a.tx = h.x + Math.cos(an) * r; a.ty = h.y + Math.sin(an) * r * 0.5; a.state = "walk"; }
     if (faunaGo(a, a.tx, a.ty, STOCK_SPEED[a.sp] || 4, dt)) { a.state = "graze"; a.wait = a.sp === "hen" ? 1 + R() * 4 : 6 + R() * 20; }
@@ -5936,7 +6053,7 @@ function drawBeast(g, a, ssn, t) {
   }
   if (a.dead) return;
   if (a.kind === "duck") { drawDuck(g, a, t, winter); return; }
-  const mv = a.state === "walk" || a.state === "run" || a.state === "hunt" || a.state === "roam", sw = mv ? Math.sin(a.ph * 2.2) : 0;
+  const mv = a.state === "walk" || a.state === "run" || a.state === "hunt" || a.state === "roam" || a.state === "drove", sw = mv ? Math.sin(a.ph * 2.2) : 0;
   {   // the painted one, when it loaded: a bob in its stride, a lunge at a run, the head down to graze
     const key = a.kind === "stock" ? a.sp : a.kind === "deer" && a.buck ? "stag" : a.kind;
     if (ANIMAL_SPR[key]) {
@@ -6109,6 +6226,11 @@ function jobsFor(world) {
     const st = world.settlements.find((s2) => s2.key === L.key); if (!st) continue;
     for (let k = 0; k < 2; k++) mk("hunter", st, { lodge: L, body: 0, row: 1 + k * 2, wait: 6 + k * 40 + R.range(0, 20) });
   }
+  for (const P of world.pens || []) {   // the keepers: a swineherd, a shepherd (and the dog), a milkmaid
+    const st = world.settlements.find((s2) => s2.key === P.key); if (!st) continue;
+    const w = mk(P.kind === "sty" ? "swineherd" : P.kind === "fold" ? "shepherd" : "milkmaid", st, { pen: P, body: P.kind === "dairy" ? 2 : 0, row: P.kind === "dairy" ? 3 : 5, x: P.door.x, y: P.door.y, wait: R.range(2, 12) });
+    if (P.kind === "fold") P.shepherd = w;
+  }
   for (const st of world.settlements) {
     const g = st.graph; if (!g || !g.pts || !g.pts.length) continue;
     const mine = world.objects.find((o) => o.type === "building" && o.id === "mine" && o.town === st.key);
@@ -6149,6 +6271,7 @@ function jobsTick(world, J, dt) {
     }
     c.cart = (c.cart || 0) + dt; if (c.cart > 80) { c.cart = 0; if (c.logs > 4) c.logs -= 2; }
   }
+  for (const P of world.pens || []) if (P.feed > 0) P.feed -= dt;
   for (const L of world.lodges || []) { L.eat = (L.eat || 0) + dt; if (L.eat > 240) { L.eat = 0; if (L.game > 0) L.game--; } }   // the game goes to the town's tables
   for (const w of J.all) {
     if (w.wait > 0) { w.wait -= dt; continue; }
@@ -6197,6 +6320,32 @@ function jobsTick(world, J, dt) {
       w.pose = m < 2 ? 20 : m < 6 ? (w.k % 3 === 0 ? 2 : 6) : (Math.floor(w.ph * 4) % 2);   // drinking, sitting or chatting, and a dance
       if (m > 6) w.flip = Math.floor(w.ph * 2) % 2 === 0; else w.flip = (w.k % 2) === 0;
       w.bob = m > 6 && Math.floor(w.ph * 4) % 2 ? -1 : 0;
+    } else if (w.kind === "swineherd") {   // a pail of swill to the pigs' trough now and then; the pigs crowd round it
+      const P = w.pen;
+      if (w.state === "home") { if (!day) { w.hidden = true; w.wait = 20; continue; } w.hidden = false; w.x = P.door.x; w.y = P.door.y; w.pail = true; w.path = [V(P.gate.x + 2, P.gate.y + 2)]; w.state = "go"; }
+      else if (w.state === "go") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk * 0.8)) { w.state = "pour"; w.t = 0; w.flip = true; P.feed = 40; } }
+      else if (w.state === "pour") { w.pose = 0; w.t += dt; if (w.t > 7) { w.pail = false; w.path = [V(P.door.x, P.door.y)]; w.state = "back"; } }
+      else if (w.state === "back") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk)) { w.hidden = true; w.state = "home"; w.wait = 70 + R() * 80; } }
+    } else if (w.kind === "shepherd") {   // the flock out to the pasture by day, the shepherd and dog with it; back in the fold at dusk
+      const P = w.pen, outT = day && h < 17.2 && !!P.past;
+      if (w.state === "home") { if (!outT) { w.hidden = true; P.out = false; w.wait = 10; continue; } w.hidden = false; w.x = P.door.x; w.y = P.door.y; w.path = [V(P.gate.x + 3, P.gate.y + 1)]; w.state = "gate"; }
+      else if (w.state === "gate") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk * 0.7)) { P.out = true; w.wait = 4; w.path = [V(P.past.x + 14, P.past.y + 8)]; w.state = "lead"; } }
+      else if (w.state === "lead") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk * 0.45)) { w.state = "watch"; w.t = 0; } }
+      else if (w.state === "watch") {
+        w.t += dt; w.pose = Math.floor(w.t / 6) % 3 === 2 ? 2 : 0;   // stands watching, sits a while
+        if (!outT) { P.out = false; w.path = [V(P.gate.x + 3, P.gate.y + 1), V(P.door.x, P.door.y)]; w.state = "back"; }
+        else if (w.t > 25 && R() < dt * 0.05) { w.t = 0; w.path = [V(P.past.x + (R() - 0.5) * 50, P.past.y + 6 + (R() - 0.5) * 20)]; w.state = "lead"; }
+      } else if (w.state === "back") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk * 0.5)) { w.hidden = true; w.state = "home"; w.wait = 30; } }
+    } else if (w.kind === "milkmaid") {   // out to a cow with a stool and a pail, milks it, and carries the milk back to the barn
+      const P = w.pen, F2 = world.fauna;
+      if (w.state === "home") {
+        if (!day || !F2) { w.hidden = true; w.wait = 20; continue; }
+        const cows = F2.stock.filter((a) => a.pen === P && !a.hold); if (!cows.length) { w.wait = 30; continue; }
+        const c = cows[Math.floor(R() * cows.length)]; c.hold = true; c.state = "rest"; w.cow = c; w.hidden = false; w.x = P.door.x; w.y = P.door.y; w.pail = true;
+        w.path = [V(P.gate.x, P.gate.y), V(c.x + (c.flip ? 4 : -4), c.y + 2)]; w.state = "go";
+      } else if (w.state === "go") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk * 0.8)) { w.state = "milk"; w.t = 0; w.flip = w.cow.x < w.x; } }
+      else if (w.state === "milk") { w.pose = 2; w.t += dt; if (w.t > 22) { w.cow.hold = false; w.cow = null; w.path = [V(P.gate.x, P.gate.y), V(P.door.x, P.door.y)]; w.state = "back"; w.full = true; } }
+      else if (w.state === "back") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk * 0.7)) { w.hidden = true; w.pail = false; w.full = false; w.state = "home"; w.wait = 60 + R() * 90; } }
     } else if (w.kind === "hunter") {   // out from the lodge after a deer (or ducks on the river), and home with it
       const L = w.lodge;
       if (w.state === "home") {

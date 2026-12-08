@@ -2043,7 +2043,7 @@ const A3 = (() => {
   const cache = new Map();
   // a sprite let go: its canvases emptied at once, so the graphics memory comes back now and not whenever they are collected
   const free = (sp) => { if (sp) for (const v of Object.values(sp)) if (v instanceof HTMLCanvasElement) v.width = v.height = 0; };
-  let deadline = Infinity;   // sprites are built a few at a time, so a new view never stalls a frame for long
+  let deadline = Infinity, nowLeft = 2;   // sprites are built a few at a time, so a new view never stalls a frame for long
   // small things seen up close (people, carts, market stalls) are drawn at more pixels per unit, so they stay crisp at street zoom
   const fine = (k, make) => () => { const o = OUT; if (OUT === OUT_HI) OUT = OUT_HI * k; try { return make(); } finally { OUT = o; } };
   const get = (key, make) => { key = OUT + key; let v = cache.get(key); if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); } return v; };
@@ -2067,7 +2067,7 @@ const A3 = (() => {
     detail: (d) => { const was = OUT === OUT_HI ? "hi" : "lo"; if (d) OUT = d === "hi" ? OUT_HI : OUT_LO; return was; },
     has: (key) => cache.has(key),
     meta,
-    frameStart: (ms) => { deadline = performance.now() + ms; },
+    frameStart: (ms) => { deadline = performance.now() + ms; nowLeft = 2; },
     // let go of every picture made for another season: kept, they pile up with each change of season until the browser
     // has no room left for new ones, and the map comes up as bare ground and lamps
     purge: (keep) => { const other = ["spring", "summer", "autumn", "winter"].filter((s) => s !== keep); for (const k of [...cache.keys()]) if (!k.includes(keep) && other.some((s) => k.includes(s))) { free(cache.get(k)); cache.delete(k); } },
@@ -2100,6 +2100,7 @@ const A3 = (() => {
     watermill: (axis, side, fr, season) => get(`wm${axis}${side}|${fr}|${season}`, () => render(watermillModel(axis, side, fr), season)),
     WM_FR,
     cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, fine(2, () => render(turned(cartModel(load), dir), season))),
+    figureNow(body, tone, pose, flip, season) { if (nowLeft <= 0) return null; nowLeft--; const d = deadline; deadline = Infinity; try { return this.figure(body, tone, pose, flip, season); } finally { deadline = d; } },   // made now, whatever this frame's budget
     figurePeek: (body, tone, pose, flip, season) => cache.get(OUT + `fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`) || null,   // only if already made
     figure: (body, tone, pose, flip, season) => get(`fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`, fine(3, () => { let m = figureModel(body, tone, pose); if (flip) m = m.mirror(); return render(m, season); })),
   };
