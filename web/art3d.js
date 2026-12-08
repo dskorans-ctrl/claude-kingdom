@@ -44,6 +44,8 @@ const A3 = (() => {
     roof_tile_old: 168, plaster_old: 180, thatch_old: 120, brick: 132, siding: 150 };
   const TREE_IMG = { broad: ["kv-tree-broadleaf-1-4", "kv-tree-broadleaf-2-4", "kv-tree-broadleaf-3-4", "kv-tree-broadleaf-4-4"], birch: ["kv-tree-birch-1-2", "kv-tree-birch-2-2"],
     spruce: ["kv-tree-spruce-1-3", "kv-tree-spruce-2-3", "kv-tree-spruce-3-3"], bush: ["kv-bush-1-3", "kv-bush-2-3", "kv-bush-3-3"] };
+  const TREE_IMG_W = { broad: ["kv-tree-broadleaf-w-1-3", "kv-tree-broadleaf-w-2-3", "kv-tree-broadleaf-w-3-3"], birch: ["kv-tree-birch-w-1-2", "kv-tree-birch-w-2-2"],   // winter: bare, and the spruces in snow
+    spruce: ["kv-tree-spruce-w-1-3", "kv-tree-spruce-w-2-3", "kv-tree-spruce-w-3-3"], bush: ["kv-bush-w-1-2", "kv-bush-w-2-2"] };
   const loadImg = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
   async function loadTextures(base = "assets/gen/") {
     await Promise.all(Object.entries(TEX_SPEC).map(async ([k, n]) => {
@@ -55,6 +57,7 @@ const A3 = (() => {
       const m = d.length / 4; TEX.t[k] = { w: n, h: n, d, mean: [r / m, gg / m, b / m] };
     }));
     await Promise.all(Object.entries(TREE_IMG).map(async ([k, fs]) => { TEX.img[k] = (await Promise.all(fs.map((f) => loadImg(base + "trees/" + f + ".png")))).filter(Boolean); }));
+    TEX.imgW = {}; await Promise.all(Object.entries(TREE_IMG_W).map(async ([k, fs]) => { TEX.imgW[k] = (await Promise.all(fs.map((f) => loadImg(base + "trees/" + f + ".png")))).filter(Boolean); }));
     TEX.ready = Object.keys(TEX.t).length === Object.keys(TEX_SPEC).length;
     cache.clear();
     return TEX.ready;
@@ -1302,10 +1305,11 @@ const A3 = (() => {
       }
     }
     // painted trees: each one a generated sprite standing on its root, nearest drawn last
-    const useImg = TEX.ready && season !== "winter" && TEX.img.broad.length > 0 && TEX.img.spruce.length > 0;
+    const IM = season === "winter" ? TEX.imgW : TEX.img;
+    const useImg = TEX.ready && IM && IM.broad && IM.broad.length > 0 && IM.spruce.length > 0 && IM.bush.length > 0;
     const placed = [];
     if (useImg) for (const t of trees) {
-      const base = proj([t.u, t.v, 0]), set = t.pine ? TEX.img.spruce : t.bush ? TEX.img.bush : (rng(120 + t.k) < 0.28 && TEX.img.birch.length ? TEX.img.birch : TEX.img.broad);
+      const base = proj([t.u, t.v, 0]), set = t.pine ? IM.spruce : t.bush ? IM.bush : (rng(120 + t.k) < 0.28 && IM.birch.length ? IM.birch : IM.broad);
       const sq = t.pine ? 1 : t.bush ? 0.78 + 0.55 * rng(160 + t.k) : 0.88 + 0.26 * rng(160 + t.k);   // squat and spreading or tall and narrow: the same painting stretched, so no two shrubs share a shape
       const im = set[Math.floor(rng(130 + t.k) * set.length)], H = (t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3) * (t.bush ? 1.12 - 0.3 * (sq - 0.78) : 1), Wd = H * im.width / im.height * sq;
       placed.push({ im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H, pine: t.pine, bush: t.bush, vb: rng(140 + t.k), vh: rng(150 + t.k) });
@@ -1321,7 +1325,7 @@ const A3 = (() => {
       for (const p of placed) {
         // a spruce's painting is dark by nature: lifted a little, each its own shade, so the conifers read as trees and not holes
         const vb = p.pine ? 0.13 + (p.vb - 0.5) * 0.1 : (p.vb - 0.5) * (p.bush ? 0.2 : 0.12), vh = p.pine ? (p.vh - 0.5) * 8 : (p.vh - 0.5) * (p.bush ? 26 : 16);
-        g.filter = season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
+        g.filter = season === "winter" ? `saturate(0.9) brightness(${(p.pine ? 0.97 : 1) + vb * 0.6})` : season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
         g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
       }
       g.filter = "none";
