@@ -39,7 +39,7 @@ const A3 = (() => {
   // Each texture is scaled once to the size it is sampled at (about 3 pixels per world unit for walls and roofs,
   // 1 per unit for the ground), so sampling is a plain lookup. Without them the procedural materials below are used.
   const TEX = { ready: false, t: {}, img: {} };
-  const TEX_SPEC = { grass: 256, dirt: 256, cobble: 110, wheat: 96, vegetables: 64, sunflowers: 72,
+  const TEX_SPEC = { canvas: 256, grass: 256, dirt: 256, cobble: 110, wheat: 96, vegetables: 64, sunflowers: 72,
     roof_tile: 168, slate: 150, thatch: 120, plaster: 180, stone: 144, planks: 120,
     roof_tile_old: 168, plaster_old: 180, thatch_old: 120, brick: 132, siding: 150 };
   const TREE_IMG = { broad: ["kv-tree-broadleaf-1-4", "kv-tree-broadleaf-2-4", "kv-tree-broadleaf-3-4", "kv-tree-broadleaf-4-4"], birch: ["kv-tree-birch-1-2", "kv-tree-birch-2-2"],
@@ -210,7 +210,11 @@ const A3 = (() => {
     if (k === "awning") return mul(Math.floor(s / 1.6) % 2 ? m.c : m.c2, 0.9 + 0.1 * vn(s / 2, t) - (t < 0.8 ? 0.12 : 0));
     if (k === "flat") return m.c;
     if (k === "heap") { const hv = hash(Math.floor(s * 1.6) + seed, Math.floor(t * 1.6)); return mul(m.c, hv < 0.18 ? 0.62 : 0.84 + 0.36 * hv); }   // a heap of produce: each apple, onion or loaf its own shade, dark gaps between
-    if (k === "cloth") return mul(m.c, 0.82 + 0.26 * vn(s / 0.8 + seed * 0.1, t / 4.5) + 0.06 * hash(Math.floor(s * 3), Math.floor(t * 3)));   // folds hanging down the cloth, and its weave
+    if (k === "cloth") {   // painted canvas: its wrinkles and weave, fine on a coat, broad on an awning; and a fold hanging down the cloth
+      if (hasTex("canvas")) { const q = m.fine ? 4 : 1, T = TEX.t.canvas, x = texAt("canvas", s * 3 * q + seed * 17, -t * 3 * q + seed * 5), l = (x[0] + x[1] + x[2]) / (T.mean[0] + T.mean[1] + T.mean[2]), k2 = Math.max(0.45, 1 + (l - 1) * (m.fine ? 2.4 : 2.0));   // the canvas light and dark, drawn up so its folds read
+        return mul(m.c, k2 * (0.9 + 0.18 * vn(s / 0.8 + seed * 0.1, t / 4.5))); }
+      return mul(m.c, 0.82 + 0.26 * vn(s / 0.8 + seed * 0.1, t / 4.5) + 0.06 * hash(Math.floor(s * 3), Math.floor(t * 3)));
+    }
     return [255, 0, 255];
   }
   function stone(s, t, seed, base) {
@@ -937,7 +941,7 @@ const A3 = (() => {
   const CLOTH = [[138, 68, 52], [164, 128, 70], [98, 108, 58], [74, 92, 122], [122, 92, 66], [112, 74, 88]];   // madder, weld yellow, olive, woad, undyed brown, a dull plum: the dyes of a village
   const OVER = [[176, 166, 142], [96, 70, 50], [132, 60, 46], [150, 142, 112], [80, 88, 64], [70, 78, 98]];   // a hood, shawl or apron over them, in a second colour
   const SKIN = [[226, 184, 146], [204, 158, 118], [168, 122, 88]], HAIR = [[78, 52, 32], [44, 34, 28], [156, 116, 64], [110, 80, 50]];
-  const fl = (c) => ({ k: "flat", c }), clo = (c) => ({ k: "cloth", c });
+  const fl = (c) => ({ k: "flat", c }), clo = (c) => ({ k: "cloth", c, fine: 1 });
   // body 0: a man in a belted tunic; 1: a farmhand with a pitchfork; 2: a woman in a long dress and apron, a basket on her head;
   // 3: a traveller with a pack and a staff. pose: 0, 1 walking; 2 sitting; 3 at work; 4 carrying a log; 5 carrying a stone.
   function figureModel(body, tone, pose) {
