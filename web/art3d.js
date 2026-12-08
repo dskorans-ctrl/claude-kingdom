@@ -108,6 +108,12 @@ const A3 = (() => {
       // wear that reads from afar: each roof its own tint, broad dark weathering, moss and soot, rain streaks down the slope
       const tr = hash(seed, 13), tg = hash(seed, 29);
       c = [c[0] * (0.9 + tr * 0.16), c[1] * (0.92 + tg * 0.12), c[2] * (0.92 + (1 - tr) * 0.12)];
+      if (k === "tile") {   // tiles from different kilns and of different ages: some weathered to brown, some pale and sandy, some a deep burnt red
+        const fam = hash(seed, 17);
+        if (fam < 0.3) c = mix(c, [128, 96, 76], 0.4);
+        else if (fam < 0.5) c = mix(c, [198, 150, 112], 0.3);
+        else if (fam < 0.65) c = mul(mix(c, [150, 62, 44], 0.3), 0.9);
+      }
       const bl = vn(s / 9 + seed * 0.7, t / 7 + 3);
       if (bl > 0.52) c = mix(mul(c, 1 - (bl - 0.52) * 0.6 * old), k === "thatch" ? [92, 86, 52] : [92, 96, 68], Math.min(0.35, (bl - 0.52) * 0.9 * old));
       else if (bl < 0.26 && k !== "thatch") c = mix(c, [190, 176, 150], (0.26 - bl) * 0.6 * old);   // sun-bleached
