@@ -743,10 +743,12 @@ class Ground {
         if (f > -80 && f < 160) pts = pts.concat([V(e.x + this.sea.n.x * (170 - f), e.y + this.sea.n.y * (170 - f))]);
       }
       const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y));
-      const off = (pts[0].x * 0.37 + pts[0].y * 0.61) % 997;   // each river its own phase
+      const off = ((pts[0].x + (this.ox || 0)) * 0.37 + (pts[0].y + (this.oy || 0)) * 0.61) % 997;   // each river its own phase (from where it starts on the whole ground, so a patch painted close up matches the ground round it)
       // the current's own coordinates: distance down the river and out from its line, continuous round every bend (a
       // rotation of the plain x, y by each reach's angle would jump where one reach hands over to the next)
-      field(we, wr, pts, width / 2, 24, (i, dx, dy, k, t, rx, ry) => { const L = Math.hypot(dx, dy) || 1; wa[i] = Math.atan2(dy, dx); ws[i] = off + cum[k] + t * L; wx[i] = (rx * dy - ry * dx) / L; });
+      field(we, wr, pts, width / 2, 24, (i, dx, dy, k, t, rx, ry) => { const L = Math.hypot(dx, dy) || 1; wa[i] = Math.atan2(dy, dx); ws[i] = off + cum[k] + t * L;
+        const px = (rx * dy - ry * dx) / L;   // out from the line; past a reach's end (round the outside of a bend) the true distance from the corner, so the banks curve round it instead of stepping out at every joint
+        wx[i] = t > 0 && t < 1 ? px : (px < 0 ? -1 : 1) * Math.hypot(rx - dx * t, ry - dy * t); });
     }
     // no river runs like a canal: it swings a little from side to side within its course, widens into pools and narrows
     // over riffles, and its banks are ragged where they have slumped or been trodden down
@@ -755,11 +757,23 @@ class Ground {
       const a = hn(ix, iy), b = hn(ix + 1, iy), c = hn(ix, iy + 1), d = hn(ix + 1, iy + 1); return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy; };
     for (let i = 0; i < N; i++) {
       if (we[i] > 22 || !wr[i]) continue;
-      const r = wr[i], d = ws[i], X = ((i % cw) + 0.5) * C, Y = (Math.floor(i / cw) + 0.5) * C;
+      const r = wr[i], d = ws[i], X = ((i % cw) + 0.5) * C + (this.ox || 0), Y = (Math.floor(i / cw) + 0.5) * C + (this.oy || 0);   // (in the whole ground's units)
       const sh = r * 0.3 * (vn(d / 90, 3.1) * 2 - 1), wd = r * (1 + 0.22 * (vn(d / 55, 7.7) * 2 - 1));
       const rag = 1.8 * (vn(X / 14, Y / 14) * 2 - 1) + 0.8 * (vn(X / 5, Y / 5) * 2 - 1);
       const e0 = we[i], lim = r * 0.6 + 2;
       we[i] = Math.max(e0 - lim, Math.min(e0 + lim, Math.abs(wx[i] - sh) - wd + rag));   // kept near the true course, so the river's ends and bends stay whole
+    }
+    {   // and the banks drawn smooth: the distance field softened over its neighbours twice, so no reach hands over to the next with a step
+      const tmp = new Float32Array(we.length);
+      for (let pass = 0; pass < 2; pass++) {
+        tmp.set(we);
+        for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+          const i = y * cw + x; if (!wr[i] || we[i] > 22) continue;
+          let sum = 0, n = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * cw + dx; if (wr[j] && tmp[j] < 1e8) { const wgt = dx && dy ? 1 : 2; sum += tmp[j] * wgt; n += wgt; } }
+          if (n) we[i] = sum / n;
+        }
+      }
     }
     for (const [c, rx0, ry0, sty0] of this.plazas) {
       const sty = sty0 ?? plazaStyle(c);
@@ -774,7 +788,7 @@ class Ground {
       for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(ch - 1, Math.ceil(Math.max(...ys))); y++)
         for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(cw - 1, Math.ceil(Math.max(...xs))); x++) {
           const i = y * cw + x; if (ze[i] && ze[i] < 1) continue;
-          if (pointInPoly(V(x + 0.5, y + 0.5), q)) { ze[i] = 0.62; zs[i] = sty; }
+          if (pointInPoly(V(x + 0.5, y + 0.5), q)) { ze[i] = 0.62; zs[i] = sty; za[i] = NaN; }   // (NaN: a street, not the square)
         }
     }
     for (const [c, rx0, ry0] of this.rock) {
@@ -1164,7 +1178,23 @@ class Ground {
         const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.3 + (vn(X / 4, Y / 4) - 0.5) * 0.1 : z;   // a ragged, worn rim instead of a drawn circle
         const sty = winter ? 0 : zs[i];
         if (zr < 1) cobK = 0;   // the square paints over any road that runs into it
-        if (zr < 1 && sty === 1) {   // great flagstones, pale and worn, with dark joints and earth in the cracks
+        if (winter && z < 1.18) {
+          // under snow: the square is lying snow, trodden into grey slush along the ways in from the roads and in a ring
+          // round the middle, the setts showing through dark and wet only where the most feet have gone; its rim is no
+          // rim at all, the snow running on unbroken into the snow round it
+          const zz = z + (vn(X / 16, Y / 12) - 0.5) * 0.22;
+          const a = Number.isNaN(za[i]) ? 0 : za[i], spk = Math.abs(((a + Math.PI / 4 + (vn(z * 4, 3.3) - 0.5) * 0.4) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4) * z * 30;
+          const lane = Number.isNaN(za[i]) ? 0.35 + 0.55 * vn(X / 22, Y / 16) : Math.max(0, 1 - spk / (7 + 4 * vn(X / 9, Y / 9))) * Math.min(1, z * 3);   // the ways in (a walled town's streets: trodden in patches)
+          const ring = Math.max(0, 1 - Math.abs(zz - 0.42) / 0.16);                              // round the middle
+          let tr = Math.max(lane, ring * 0.85) * (0.55 + 0.6 * vn(X / 7 + 3, Y / 6)) * Math.max(0, Math.min(1, (1.02 - zz) * 4));
+          tr += (vn(X / 3.2, Y / 2.6) - 0.5) * 0.25;   // footprints breaking up the edges
+          if (tr > 0.25) {
+            const k = Math.min(1, (tr - 0.25) * 2.2), slush = mulc([168, 164, 156], 0.92 + 0.1 * vn(X / 4, Y / 4));
+            let c2 = lerp(col, slush, k * 0.85);
+            if (tr > 0.72) { cobble(X, Y, 5.2); const st = mulc(lerp(ramp(STN, 0.25 + cobId * 0.4), [92, 96, 104], 0.35), 0.85 + cobLit * 0.35); c2 = lerp(c2, cobEdge < 0.14 ? mulc(st, 0.6) : st, Math.min(0.8, (tr - 0.72) * 3)); }
+            col = c2;
+          } else if (tr > 0.12) col = mulc(col, 1 - (tr - 0.12) * 0.25);   // the snow scuffed and shadowed at the trodden edge
+        } else if (zr < 1 && sty === 1) {   // great flagstones, pale and worn, with dark joints and earth in the cracks
           const gx = X / 9.5, gy = (Y * 2) / 9.5, row = Math.floor(gy), off = (row % 2) * 0.5 + h(row, 41) * 0.3, cx0 = Math.floor(gx + off), fx = gx + off - cx0, fy = gy - row;
           const fh = h(cx0 * 7 + 3, row * 13 + 1), joint = Math.min(fx, 1 - fx, fy * 1.3, (1 - fy) * 1.3);
           let c2 = mulc(lerp(ramp(STN, 0.55 + fh * 0.35), [196, 184, 158], 0.25), 0.9 + 0.12 * vn(X / 3, Y / 3) + (fh > 0.9 ? -0.12 : 0));
@@ -1197,7 +1227,7 @@ class Ground {
           } else if (TXC) { dirK = 0.85; if (pe2 > 0.55) c2 = mulc(lerp(c2, MUD, 0.12), 0.96); c2 = lerp(c2, SANDY, 0.16 * Math.max(0, 1 - Math.abs(z - 0.62) / 0.22)); }   // packed earth with its grit; trodden pale in a ring round the paving, where people walk   // packed earth with its grit; damp and dark where it meets the old stones else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
           else if (pt > 0.58) c2 = mulc(c2, 0.94);   // the earth trodden thin at the patch's edge
           // worn paths in from the four roads to the middle: paler, packed hard, a pair of cart ruts down each
-          { const a = za[i], sp = Math.abs(((a + Math.PI / 4 + (vn(z * 4, 3.3) - 0.5) * 0.35) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4) * z * 30;   // distance (in land units, roughly) from the nearest spoke
+          { const a = za[i] || 0, sp = Math.abs(((a + Math.PI / 4 + (vn(z * 4, 3.3) - 0.5) * 0.35) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4) * z * 30;   // distance (in land units, roughly) from the nearest spoke
             if (z > 0.3 && sp < 7 && !(cobK > 0.5)) { const pk = (1 - sp / 7) * Math.min(1, (z - 0.3) * 4); c2 = mulc(lerp(c2, SANDY, 0.42 * pk), 1 + 0.08 * pk); if (Math.abs(sp - 2.4) < 0.8 && pk > 0.25) c2 = mulc(c2, 0.8); } }
           // straw dropped from the carts in loose wisps, and pebbles trodden into the earth
           { const gx = X / 5, gy = Y / 4, ix = Math.floor(gx), iy = Math.floor(gy), hc = h(ix * 13 + 7, iy * 5 + 3), dx = X - (ix + 0.2 + 0.6 * h(ix + 9, iy)) * 5, dy = Y - (iy + 0.25 + 0.5 * h(iy + 4, ix)) * 4;
@@ -1259,7 +1289,7 @@ class Ground {
         } else {
           const al = ws[i], ac = wx[i];
           const depth = Math.min(1, -we0 / Math.max(3, rr * 0.75));
-          const iceW = Math.min(rr * 0.42, 3.5 + 2.5 * vn(al / 34 + 3, ac > 0 ? 1 : 7) + 1.2 * vn(al / 9, ac > 0 ? 3 : 9));   // shelf ice out from each bank, its edge wandering smoothly along the river
+          const iceW = Math.min(rr * 0.42, 3.5 + 2.5 * vn(X / 34 + 3, Y / 26 + 1) + 1.2 * vn(X / 9 + 5, Y / 7));   // shelf ice out from each bank, its edge wandering smoothly along the river
           if (winter && -we0 < iceW) {   // ice from the banks, open water in the channel
             col = ramp(ICE, 0.35 + vn(X / 20, Y / 20) * 0.45 + vn(X / 7, Y / 6) * 0.12);
             const eg = iceW + we0;   // how far in from the ice's edge
@@ -2043,7 +2073,32 @@ function drawFlames(g, o, t) {
   if (Math.sin(t * 3 + o.seed) > 0.6) { g.fillStyle = "rgba(255,200,90,0.9)"; g.fillRect(x + Math.sin(t * 7) * 3, y - 9 - ((t * 9) % 6), 0.8, 0.8); }   // a spark
 }
 // a wisp of smoke: puffs that rise, drift with the wind, swell and fade
-function drawSmoke(g, x, y, seed, t, k = 1) {
+// the painted smoke puffs (Summer), each in a dark fresh-smoke tone and a pale one, made once
+let smokeTex = null;
+function smokeTextures() {
+  if (smokeTex !== null) return smokeTex;
+  if (!PROP_SPR.smoke1 || !PROP_SPR.smoke2) return null;
+  const tint = (im, col) => { const c = document.createElement("canvas"); c.width = im.width; c.height = im.height; const g = c.getContext("2d"); g.drawImage(im, 0, 0); g.globalCompositeOperation = "source-atop"; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); return c; };
+  smokeTex = [PROP_SPR.smoke1, PROP_SPR.smoke2].map((im) => ({ dark: tint(im, "#55524f"), mid: tint(im, "#86837f"), light: tint(im, "#bdbab5") }));
+  return smokeTex;
+}
+function drawSmoke(g, x, y, seed, t, k = 1, d = 1) {
+  const T = smokeTextures();
+  if (T) {   // a rising plume of soft puffs: dark and dense at the chimney, swelling, paling and thinning as they rise and drift downwind
+    const wind = 0.6 + (weather.k > 0 ? weather.k : 0) * 1.6;
+    for (let i = 0; i < 12; i++) {
+      const a = (t * 0.1 + i / 12 + seed * 0.1373) % 1, wob = Math.sin(a * 4 + seed + t * 0.5) * 3.5 * a;
+      const px = x + a * a * 40 * k * wind + a * 7 * k + wob, py = y - a * 64 * k * (1 - 0.25 * Math.min(1, wind - 0.6)), r = (3.2 + a * 13) * k;
+      const al = Math.min(1, 0.95 * d * Math.pow(1 - a, 1.1) * Math.min(1, a * 8));
+      const tx = T[(i + Math.round(seed)) & 1], rot = (i * 1.7 + seed) + t * 0.15 * (i % 2 ? 1 : -1);
+      g.save(); g.translate(px, py); g.rotate(rot);
+      const dk = 0.55 + 0.25 * (d - 1);   // a denser plume stays dark for longer
+      g.globalAlpha = al; g.drawImage(a < 0.45 * d ? tx.mid : tx.light, -r, -r, r * 2, r * 2);
+      if (a < dk) { g.globalAlpha = Math.min(1, al * (1 - a / dk) * 0.9 * d); g.drawImage(tx.dark, -r, -r, r * 2, r * 2); }
+      g.restore();
+    }
+    g.globalAlpha = 1; return;
+  }
   for (let i = 0; i < 9; i++) {
     const a = (t * 0.13 + i / 9 + seed * 0.1373) % 1, wob = Math.sin(a * 5 + seed + t * 0.7) * 3 * a;
     const px = x + a * 20 * k + wob, py = y - a * 42 * k, r = (1.6 + a * 6.5) * k, al = 0.5 * (1 - a) * Math.min(1, a * 5);
@@ -2978,11 +3033,20 @@ function addWatermills(world, S, waters, roadPts) {
         world.objects.push(o); world.blockers.push(hb); used.add(st.key); total++;
         world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - o.x, (r.y - o.y) * 2) < 56));   // no rushes or boulders in the mill race
         // a cart track up from the mill door to the nearest road
-        const door = WM_XY(o, 0, -24); let best = null, bd = 260;
-        for (const q of roadPts) { const d = Math.hypot(q.x - door.x, (q.y - door.y) * 2); if (d < bd) { bd = d; best = q; } }
-        if (best) {
-          const lane = [door, V(Math.round((door.x + best.x) / 2), Math.round((door.y + best.y) / 2 + 4)), best];
-          if (!laneUp(world, lane) && !waters.some((w2) => w2.pts.some((q, j) => j > 0 && (segX2(lane[0], lane[1], w2.pts[j - 1], q) || segX2(lane[1], lane[2], w2.pts[j - 1], q))))) world.ground.addPath(lane, 9);
+        //   (the nearest road it can reach without fording the river or climbing a mountain: tried nearest first, out to
+        //   a long way off, the lane bowed a little to either side if the straight one will not do)
+        const door = WM_XY(o, 0, -24), cand = [];
+        for (let qi = 0; qi < roadPts.length; qi += 2) { const q = roadPts[qi], d = Math.hypot(q.x - door.x, (q.y - door.y) * 2); if (d < 1100) cand.push([d, q]); }
+        cand.sort((a, b) => a[0] - b[0]);
+        const wet2 = (lane) => waters.some((w2) => w2.pts.some((q, j) => j > 0 && lane.some((p0, li) => li > 0 && segX2(lane[li - 1], p0, w2.pts[j - 1], q))));
+        let laid = false;
+        for (let ci = 0; ci < cand.length && ci < 400 && !laid; ci += Math.max(1, ci >> 3)) {
+          const best = cand[ci][1], dx = best.x - door.x, dy = best.y - door.y;
+          for (const bow of [0, 0.18, -0.18, 0.35, -0.35]) {
+            const lane = [door, V(Math.round(door.x + dx * 0.5 - dy * 2 * bow), Math.round(door.y + dy * 0.5 + dx * bow / 2 + 4)), best];
+            if (laneUp(world, lane) || wet2(lane)) continue;
+            world.ground.addPath(lane, 9); laid = true; break;
+          }
         }
         break;
       }
@@ -5742,9 +5806,9 @@ function draw(dt, dpr, vs) {
   // 2b. smoke: from every chimney in winter, from the campfires all year, and all year from the chimneys of a town where
   // work is going on now (a live session), so a busy town shows from across the map
   const liveT = new Set(data && data.villages ? data.villages.filter((v) => ((v.real || v).live | 0) > 0).map((v) => v.key) : []);
-  const smokers = tiled && (ss === "winter" || liveT.size) ? list.concat(world.objects.filter((o) => o.type === "building" && o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h)) : list;   // (in the tiled view the houses are not in the list)
+  const smokers = tiled ? [...new Set(list.concat(world.objects.filter((o) => (o.type === "campfire" || (o.type === "building" && (ss === "winter" || liveT.size))) && o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h + 20)))] : list;   // (in the tiled view the houses and campfires are not in the list)
   for (const o of smokers) {
-    if (o.type === "campfire") drawSmoke(ctx, o.x + 1, o.y - 8, o.seed, tnow, 0.8);
+    if (o.type === "campfire") drawSmoke(ctx, o.x + 1, o.y - 7, o.seed, tnow, 0.95, 1.45);
     else if (o.type === "building" && (ss === "winter" || (liveT.has(o.town) && (o.x * 7 + o.y) % 3 < 2))) {
       const sp = spriteOf(o); if (!sp || !sp.chims) continue;
       sp.chims.forEach((c, i) => drawSmoke(ctx, o.x + c[0], o.y + c[1] - 1, (o.x * 7 + o.y + i * 31) % 97, tnow, 0.85));
@@ -5992,6 +6056,25 @@ function faunaTick(F, dt, movers) {
     if (a.state !== "walk") { const h = a.herd, an = R() * 6.3, r = R() * a.rad; a.tx = h.x + Math.cos(an) * r; a.ty = h.y + Math.sin(an) * r * 0.5; a.state = "walk"; }
     if (faunaGo(a, a.tx, a.ty, STOCK_SPEED[a.sp] || 4, dt)) { a.state = "graze"; a.wait = a.sp === "hen" ? 1 + R() * 4 : 6 + R() * 20; }
   }
+  // nobody stands inside anybody: beasts of one herd, flock or pen that overlap on screen ease apart (an ellipse a body
+  // long and half that deep, so they may stand close one behind another but not through each other)
+  if (!F.groups) { const m = new Map(); for (const a of (F.stock || []).concat(F.deer)) { const k = a.herd ?? a.pen; if (k == null) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(a); } F.groups = [...m.values()].filter((g) => g.length > 1); }
+  const bodyL = (a) => { const k = a.kind === "stock" ? a.sp : a.kind === "deer" && a.buck ? "stag" : a.kind, im = ANIMAL_SPR[k]; return im ? ANIMAL_H[k] * im.width / im.height * 1.0 : 8; };
+  for (const g of F.groups) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
+    const a = g[i], b = g[j]; if (a.dead || b.dead) continue;
+    const L = (bodyL(a) + bodyL(b)) / 2, dx = b.x - a.x, dy = b.y - a.y, nx = dx / L, ny = dy / (L * 0.65), d2 = nx * nx + ny * ny;
+    if (d2 >= 1) continue;
+    const d = Math.sqrt(d2) || 0.01, push = Math.min(1, (1 - d) * 10 * dt), ux = d2 > 1e-4 ? nx / d : 1, uy = d2 > 1e-4 ? ny / d : 0;
+    const mx = ux * L * push * 0.5, my = uy * L * 0.65 * push * 0.5, ah = a.hold ? 0 : 1, bh = b.hold ? 0 : 1;
+    a.x -= mx * ah * (bh ? 1 : 2); a.y -= my * ah * (bh ? 1 : 2); b.x += mx * bh * (ah ? 1 : 2); b.y += my * bh * (ah ? 1 : 2);
+  }
+  for (const a of F.stock || []) {   // and none pushed out through its pen's fence
+    const P = a.pen; if (!P || a.dog || a.state === "drove" || (P.kind === "fold" && P.out)) continue;
+    const dx = a.x - P.x, dy = a.y - P.y, u = (dx + 2 * dy) / 2, v = (2 * dy - dx) / 2;
+    if (Math.abs(u) > P.U + 4 || Math.abs(v) > P.V + 4) continue;   // (one on its way in or out at the gate)
+    const cu = Math.max(-P.U + 2.5, Math.min(P.U - 2.5, u)), cv = Math.max(-P.V + 1.8, Math.min(P.V - 1.8, v));
+    if (cu !== u || cv !== v) { const q = penXY(P, cu, cv); a.x = q.x; a.y = q.y; }
+  }
   // ducks: paddle along; anything that comes close (a walker, a cart, a deer, a wolf) puts them up, and they come down
   // again on another stretch of water a little way off
   for (const gr of F.ducks) {
@@ -6019,7 +6102,7 @@ function faunaTick(F, dt, movers) {
 // painted animals (assets/gen/animals, generated with Summer): each drawn at its height against a person (about 17 world
 // units), feet on the ground; they face right and are flipped to go left. Without them the code-drawn ones are used.
 const ANIMAL_SPR = {}, ANIMAL_H = { bear: 10.2, cow: 13, deer: 12, stag: 17, dog: 5.8, goat: 9.2, hen: 3.9, pig: 8.2, sheep: 8.7, wolf: 8.2, "duck-mallard": 3.2, "duck-white": 3.3, cave: 44 };
-const PROP_SPR = {}, PROP_IMG = { pit: "kv-campfire-pit", seat: "kv-log-seat", flame: "kv-flame" };   // painted campfire pieces (assets/gen/props)
+const PROP_SPR = {}, PROP_IMG = { pit: "kv-campfire-pit", seat: "kv-log-seat", flame: "kv-flame", smoke1: "kv-smoke-1", smoke2: "kv-smoke-2" };   // painted campfire pieces (assets/gen/props)
 function loadAnimals(base = "assets/gen/animals/") {
   const one = (src, set) => new Promise((res) => { const i = new Image(); i.onload = () => { set(i); res(); }; i.onerror = () => res(); i.src = src; });
   return Promise.all(Object.keys(ANIMAL_H).map((k) => one(base + "kv-animal-" + k + ".png", (i) => { ANIMAL_SPR[k] = i; }))
