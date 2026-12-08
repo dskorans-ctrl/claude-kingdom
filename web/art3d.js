@@ -209,6 +209,7 @@ const A3 = (() => {
     if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
     if (k === "awning") return mul(Math.floor(s / 1.6) % 2 ? m.c : m.c2, 0.9 + 0.1 * vn(s / 2, t) - (t < 0.8 ? 0.12 : 0));
     if (k === "flat") return m.c;
+    if (k === "heap") { const hv = hash(Math.floor(s * 1.6) + seed, Math.floor(t * 1.6)); return mul(m.c, hv < 0.18 ? 0.62 : 0.84 + 0.36 * hv); }   // a heap of produce: each apple, onion or loaf its own shade, dark gaps between
     if (k === "cloth") return mul(m.c, 0.82 + 0.26 * vn(s / 0.8 + seed * 0.1, t / 4.5) + 0.06 * hash(Math.floor(s * 3), Math.floor(t * 3)));   // folds hanging down the cloth, and its weave
     return [255, 0, 255];
   }
@@ -1488,14 +1489,14 @@ const A3 = (() => {
       const ng = design === 3 ? 4 : 5;
       for (let i = 0; i < ng; i++) {   // the goods: a shallow basket or crate on the counter, heaped with produce
         const cu = (-L + 1.8 + i * 2.6) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], hh = hash(seed * 7 + i, 3);
-        if (hh < 0.5) { m.prism(cu, 0, 1.1 * K, 1.2 * K, 4.6 * K, 5.4 * K, 7, { k: "planks", c: [150, 116, 72] }); blob(m, [cu, 0, 5.4 * K], 1.05 * K, 1.05 * K, (0.6 + hh) * K, { k: "flat", c: gc }, 7, 3); }
-        else { m.box(cu - 1.2 * K, cu + 1.2 * K, -1.8 * K, 1.8 * K, 4.6 * K, 5.5 * K, { k: "planks", c: [138, 104, 66] }, {}); for (const dv of [-0.9, 0.9]) blob(m, [cu, dv * K, 5.5 * K], 0.95 * K, 0.85 * K, 0.55 * K, { k: "flat", c: mul(gc, dv < 0 ? 1 : 0.9) }, 6, 3); }
+        if (hh < 0.5) { m.prism(cu, 0, 1.1 * K, 1.2 * K, 4.6 * K, 5.4 * K, 7, { k: "planks", c: [150, 116, 72] }); blob(m, [cu, 0, 5.4 * K], 1.05 * K, 1.05 * K, (0.6 + hh) * K, { k: "heap", c: gc }, 7, 3); }
+        else { m.box(cu - 1.2 * K, cu + 1.2 * K, -1.8 * K, 1.8 * K, 4.6 * K, 5.5 * K, { k: "planks", c: [138, 104, 66] }, {}); for (const dv of [-0.9, 0.9]) blob(m, [cu, dv * K, 5.5 * K], 0.95 * K, 0.85 * K, 0.55 * K, { k: "heap", c: mul(gc, dv < 0 ? 1 : 0.9) }, 6, 3); }
       }
       // the cloth sags between the poles (two panels a stripe, the middle let down), and at its low edge hangs a scalloped valance
       const W = L + 1, strip = (c, z0, z1, v0, v1, val = z1 < z0) => {
         const vm = (v0 + v1) / 2, zm = (z0 + z1) / 2 - 0.55;
         for (let i = 0; i < 6; i++) {
-          const u0 = (-W + i * 2 * W / 6) * K, u1 = u0 + 2 * W / 6 * K, ce = [(u0 + u1) / 2, (v0 + v1) / 2 * K, 0], mt = { k: "flat", c: c(i) };
+          const u0 = (-W + i * 2 * W / 6) * K, u1 = u0 + 2 * W / 6 * K, ce = [(u0 + u1) / 2, (v0 + v1) / 2 * K, 0], mt = { k: "cloth", c: c(i) };   // canvas: folds and weave, not a flat sheet
           m.face([[u0, v0 * K, z0 * K], [u1, v0 * K, z0 * K], [u1, vm * K, zm * K], [u0, vm * K, zm * K]], mt, ce);
           m.face([[u0, vm * K, zm * K], [u1, vm * K, zm * K], [u1, v1 * K, z1 * K], [u0, v1 * K, z1 * K]], mt, ce);
           if (val) { const z = z1 * K, um = (u0 + u1) / 2; m.face([[u0, v1 * K, z], [u1, v1 * K, z], [u1, v1 * K, z - 0.7 * K], [um, v1 * K, z - 1.4 * K], [u0, v1 * K, z - 0.7 * K]], { k: "flat", c: mul(c(i), 0.9) }, [um, (v1 - 2) * K, z], { eave: false }); }
