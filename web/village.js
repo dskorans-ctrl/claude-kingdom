@@ -1222,7 +1222,8 @@ class Ground {
       px[i * 4] = col[0]; px[i * 4 + 1] = col[1]; px[i * 4 + 2] = col[2]; px[i * 4 + 3] = 255;
       if (!winter) {   // how much of this is open meadow, for the fine grass laid over it at screen resolution (see grassDetail)
         const m = fK || rm[i] || (ze[i] && ze[i] < 1.2) || f > -40 ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
-        mpx[i * 4 + 3] = m * 255;
+        const mg = !winter && zs[i] === 2 && ze[i] && ze[i] < 0.46 && !fK ? Math.min(0.85, (0.46 - ze[i]) / 0.08) : 0;   // a green's lawn takes the crisp grass too
+        mpx[i * 4 + 3] = Math.max(m, mg) * 255;
         const fk = fK ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
         if ((fk === 0 || fk === 3) && !fEdge) cpx[i * 4 + 3] = 255;
         if (cobK > 0 && !fK && !(we0 < 0)) bpx[i * 4 + 3] = cobK * 255;
