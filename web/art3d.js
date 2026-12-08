@@ -943,11 +943,12 @@ const A3 = (() => {
   const SKIN = [[226, 184, 146], [204, 158, 118], [168, 122, 88]], HAIR = [[78, 52, 32], [44, 34, 28], [156, 116, 64], [110, 80, 50]];
   const fl = (c) => ({ k: "flat", c }), clo = (c) => ({ k: "cloth", c, fine: 1 });
   // body 0: a man in a belted tunic; 1: a farmhand with a pitchfork; 2: a woman in a long dress and apron, a basket on her head;
-  // 3: a traveller with a pack and a staff. pose: 0, 1 walking; 2 sitting; 3 at work; 4 carrying a log; 5 carrying a stone.
+  // 3: a traveller with a pack and a staff. pose: 0, 1 walking; 2 sitting; 3 at work; 4 carrying a log; 5 carrying a stone;
+  // standing about at market: 6 at rest, hands clasped before them; 7 haggling, a hand held out, the other on the hip; 8 a basket on the arm.
   function figureModel(body, tone, pose) {
     const m = new Model(5000 + body * 100 + tone * 10 + pose), CT = body === 2 ? CLOTH[(tone + 3) % 6] : CLOTH[tone], cl = clo(CT), over = clo(OVER[(tone + body) % 6]), dk = fl(mul(CT, 0.62)), slv = clo(mul(CT, 0.8)), skin = fl(SKIN[(tone + body) % 3]);
     const hair = fl(HAIR[(tone * 3 + body) % 4]), hose = fl(tone % 2 ? [74, 60, 46] : [96, 84, 66]), shoe = fl([52, 40, 32]), wood = fl([128, 96, 62]), stoneM = { k: "stone", c: [150, 144, 132] };
-    const woman = body === 2, sit = pose === 2, walk = pose === 0 || pose === 1 || pose >= 4, ph = pose === 1 ? -1 : 1, st = walk ? ph * 1.1 : 0;
+    const woman = body === 2, sit = pose === 2, walk = pose === 0 || pose === 1 || pose === 4 || pose === 5, ph = pose === 1 ? -1 : 1, st = walk ? ph * 1.1 : 0;
     const hip = sit ? 1.6 : 6, dz = hip - 6;   // a seated figure drops onto its haunches
     // legs
     if (sit) { for (const sd of [-0.65, 0.65]) { limb(m, [0, sd, 1.4], [3.4, sd, 1.2], 1.15, hose); limb(m, [3.4, sd, 1.2], [3.8, sd, 0.2], 1.1, hose); limb(m, [3.6, sd, 0.3], [4.6, sd, 0.3], 0.9, shoe); } }
@@ -987,6 +988,14 @@ const A3 = (() => {
       arm(1, [1.8, 0.9, 7.6], [0.9, 1.7, 8.2]); arm(-1, [1.8, -0.9, 7.6], [0.9, -1.7, 8.2]);
       blob(m, [2.4, 0, 7.4], 1.4, 1.6, 1.2, stoneM, 6, 3);
     } else if (sit) { arm(1, [2.6, 1.0, 3.0], [1.0, 1.7, 4.2]); arm(-1, [2.6, -1.0, 3.0], [1.0, -1.7, 4.2]); }
+    else if (pose === 6) { arm(1, [1.75, 0.35, 6.6], [0.5, 2.05, 7.8]); arm(-1, [1.75, -0.35, 6.5], [0.5, -2.05, 7.8]); }
+    else if (pose === 7) { arm(1, [3.4, 1.3, 9.0], [1.3, 2.1, 8.0]); arm(-1, [0.3, -2.0, 6.2], [-0.5, -2.8, 7.6]); }
+    else if (pose === 8) {
+      arm(-1, [1.7, -2.15, 6.8], [0.4, -2.3, 7.6]); arm(1, [0.2, 2.15, 5.7]);
+      const wick = { k: "planks", c: [168, 132, 82] };
+      m.prism(1.7, -2.5, 1.25, 1.45, 3.6, 5.6, 9, wick); blob(m, [1.7, -2.5, 5.7], 1.15, 1.15, 0.5, fl([tone % 2 ? 168 : 112, tone % 2 ? 60 : 136, 52]), 7, 3);
+      limb(m, [0.7, -2.5, 5.6], [1.7, -2.5, 7.4], 0.25, wick); limb(m, [1.7, -2.5, 7.4], [2.7, -2.5, 5.6], 0.25, wick);
+    }
     else {
       arm(1, [-st * 0.8 + 0.2, 2.15, 5.7]); arm(-1, [st * 0.8 + 0.2, -2.15, 5.7]);
       const fork = false;   // (no pitchforks among the shoppers: a farmhand comes to market with a sack)
@@ -1533,7 +1542,7 @@ const A3 = (() => {
         }
       }
       // the stallholder behind the counter, facing the street
-      { const fk = 1.3, vd = figureModel(seed % 2 ? 2 : 0, (seed * 5 + 1) % 6, 0), du = ((seed % 3) - 1) * 2.2 * K, dv = -2.4 * K;
+      { const fk = 1.3, vd = figureModel(seed % 2 ? 2 : 0, (seed * 5 + 1) % 6, seed % 3 ? 7 : 6), du = ((seed % 3) - 1) * 2.2 * K, dv = -2.4 * K;
         for (const f of vd.f) { const pts = f.pts.map((p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]), n = [-f.n[1], f.n[0], f.n[2]];
           const V = (p) => [du - p[1] * fk, dv + p[0] * fk, p[2] * fk]; m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { ...FIG, sm: f.sm && { a: V(f.sm.a), b: V(f.sm.b) } }); } }
       // a cloth hung over the front of the counter, and strings of goods hanging from the awning beam

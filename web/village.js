@@ -2716,6 +2716,40 @@ function buildingRects(world) {
     return [c.u - U / 2, c.u + U / 2, c.v - Vd / 2, c.v + Vd / 2];
   });
 }
+// Buildings are placed in several passes (town houses, then bridges over the streets, then farms and homesteads), and a
+// later pass can land a footprint over an earlier one. Settle them: each that overlaps a bridge or another building's
+// footprint is nudged out the shortest way, the smaller giving way to the larger (a town's rows and its keep never move),
+// and never into the water.
+function settleBuildings(world, waters) {
+  const blds = world.objects.filter((o) => o.type === "building");
+  const box = (o) => {
+    const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = o.face === "u" ? mt.V : mt.U, Vd = o.face === "u" ? mt.U : mt.V;
+    const c = UVOF(V(o.x, o.y - (mt.U + mt.V) / 4));
+    return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) };
+  };
+  const bridges = world.objects.filter((o) => o.type === "bridge").map((o) => { const c = UVOF(V(o.x, o.y)), h = (o.len / 2 + 8) / 1.414 + 4; return { u0: c.u - h, u1: c.u + h, v0: c.v - h, v1: c.v + h, area: 1e9, fixed: true }; });
+  const wet = (o) => waters.some((wt) => polyDist(V(o.x, o.y), wt.pts) < wt.w / 2 + 6) || (world.sea && seaF(world.sea, V(o.x, o.y)) > -20);
+  const move = (b, du, dv) => { b.o.x += du - dv; b.o.y += (du + dv) / 2; b.u0 += du; b.u1 += du; b.v0 += dv; b.v1 += dv; };
+  for (let pass = 0; pass < 6; pass++) {
+    const bs = blds.map(box); let moved = 0;
+    for (let i = 0; i < bs.length; i++) {
+      const a = bs[i]; if (a.fixed) continue;
+      for (const b of bs.slice(0, i).concat(bs.slice(i + 1), bridges)) {
+        if (b === a) continue;
+        const ou = Math.min(a.u1, b.u1) - Math.max(a.u0, b.u0), ov = Math.min(a.v1, b.v1) - Math.max(a.v0, b.v0);
+        if (ou <= -1 || ov <= -1) continue;
+        if (!b.fixed && (b.area < a.area || (b.area === a.area && bs.indexOf(b) > i))) continue;   // of two that can move, the smaller one gives way (the later one if equal)
+        const su = (a.u0 + a.u1) / 2 > (b.u0 + b.u1) / 2 ? 1 : -1, sv = (a.v0 + a.v1) / 2 > (b.v0 + b.v1) / 2 ? 1 : -1;
+        const [du, dv] = ou < ov ? [su * (ou + 2), 0] : [0, sv * (ov + 2)];
+        const x0 = a.o.x, y0 = a.o.y; move(a, du, dv);
+        if (wet(a.o)) { move(a, -du, -dv); const [eu, ev] = ou < ov ? [0, sv * (ov + 2)] : [su * (ou + 2), 0]; move(a, eu, ev); if (wet(a.o)) { move(a, -eu, -ev); a.o.x = x0; a.o.y = y0; continue; } }
+        moved++;
+      }
+    }
+    if (!moved) break;
+  }
+  for (const o of blds) { o.x = Math.round(o.x); o.y = Math.round(o.y); }
+}
 // street lamps: in step along the paved streets of cities, and here and there beside a country road
 function addLamps(world, rng, waters) {
   const rects = buildingRects(world), lamps = [];
@@ -3209,6 +3243,7 @@ function buildVillage(v) {
   const n = plan.length;
   addFarms(world, rng, st, roads.concat(mainRoads), Math.min(14, 3 + Math.floor(n / 2.5)), waters, n >= 8 ? 1 + Math.floor(n / 14) : 0);
   const footPts = addTracks(world, rngOf(hashInt(Math.round(cx) * 7919 + Math.round(cy))), [st], waters, roadPts);
+  settleBuildings(world, waters);
   addWear(world);
   addYards(world, rng, waters);
   addLamps(world, rng, waters);
@@ -4150,6 +4185,7 @@ function buildOverview(list) {
   addLivestock(world, S, waters, roadPts);
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts);
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
+  settleBuildings(world, waters);
   addWear(world);
   addYards(world, rng, waters);
   addLamps(world, rng, waters);
@@ -5093,7 +5129,7 @@ function draw(dt, dpr, vs) {
     } else if (o.type === "folk") {   // market-goers standing about: they turn now and then to talk to someone else
       const x = Math.round(o.x), y = Math.round(o.y), fl = o.flip !== (Math.floor(tnow / (5 + o.seed % 7) + o.seed) % 4 === 0);
       figShadow(ctx, x, y, day);
-      drawFig(ctx, sheet, o.row, o.pose, x, y, fl, ss, sharp);
+      drawFig(ctx, sheet, o.row, o.pose, x, y, fl, ss, sharp, undefined, o.pose === 2 ? 2 : [6, 7, 8, 6, 7][o.seed % 5]);   // at rest, haggling, or a basket on the arm
     } else if (o.type === "villager") {
       const v = o.vg, x = Math.round(v.x), y = Math.round(v.y + v.bob - bridgeLift(v.x, v.y));
       figShadow(ctx, x, Math.round(v.y - bridgeLift(v.x, v.y)), day);
