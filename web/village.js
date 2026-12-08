@@ -3839,7 +3839,13 @@ function worldSignature(m = mode, k = villageKey) {
 // background (a town as soon as you zoom towards it) and swapped in with a cross-fade, so zooming never stops to load.
 const loaderEl = document.getElementById("loader"), loaderBar = document.getElementById("lbar"), loaderText = document.getElementById("ltext");
 let buildToken = 0, building = false, navToken = 0;
-const pause = () => new Promise((r) => setTimeout(r, 0));
+// give the page back for a moment. A message to itself, not setTimeout: browsers slow timers in a tab that is not on
+// show to about one a second (and later one a minute), which made a load left in the background all but stop
+const pause = (() => {
+  const ch = new MessageChannel(), q = [];
+  ch.port1.onmessage = () => { const r = q.shift(); if (r) r(); };
+  return () => new Promise((r) => { q.push(r); ch.port2.postMessage(0); });
+})();
 function loader(show, p, text) {
   loaderEl.style.display = show ? "flex" : "none";
   if (show) { loaderBar.style.width = `${Math.round(p * 100)}%`; if (text) loaderText.textContent = text; }
@@ -3940,6 +3946,10 @@ async function goTo(m, k, how = {}) {
   swapTo(W, m, k, { fade: !first, place: how.place, reset: how.reset });
   if (first) {   // the loading screen stays until the scene has been drawn (its tiles painted) and the frames come quick
     loader(true, 1, "Lighting the lamps");
+    if (document.hidden) {   // built while the tab was in the background: say so in its title until it is looked at
+      const t0 = document.title; document.title = "✓ Ready · " + t0;
+      document.addEventListener("visibilitychange", function back() { if (!document.hidden) { document.title = t0; document.removeEventListener("visibilitychange", back); } });
+    }
     const raf = () => new Promise((r) => requestAnimationFrame(r));
     for (let i = 0, t = performance.now(), quick = 0; i < 120 && quick < 3; i++) { await raf(); const n = performance.now(); quick = n - t < 40 ? quick + 1 : 0; t = n; }
   }
