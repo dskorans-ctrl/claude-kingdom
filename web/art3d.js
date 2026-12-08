@@ -902,9 +902,11 @@ const A3 = (() => {
     const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d) || 1, t = d.map((x) => x / L);
     let s0 = Math.abs(t[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1];
     const p = nrm(cross(t, s0)), q = nrm(cross(t, p));
-    const ring = (o, r) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => [o[0] + (p[0] * i + q[0] * j) * r / 2, o[1] + (p[1] * i + q[1] * j) * r / 2, o[2] + (p[2] * i + q[2] * j) * r / 2]);
+    // round in section (eight sides for a body, six for an arm or a leg), so a figure reads as cloth over a body, not as boxes
+    const n = Math.max(w, w2) >= 1.8 ? 8 : 6, CS = Array.from({ length: n }, (_, k) => [Math.cos((k + 0.5) / n * Math.PI * 2), Math.sin((k + 0.5) / n * Math.PI * 2)]);
+    const ring = (o, r) => CS.map(([i, j]) => [o[0] + (p[0] * i + q[0] * j) * r / 2, o[1] + (p[1] * i + q[1] * j) * r / 2, o[2] + (p[2] * i + q[2] * j) * r / 2]);
     const A = ring(a, w), B = ring(b, w2), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-    for (let k = 0; k < 4; k++) m.face([A[k], A[(k + 1) % 4], B[(k + 1) % 4], B[k]], mat, c, FIG);
+    for (let k = 0; k < n; k++) m.face([A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]], mat, c, FIG);
     m.face([...A].reverse(), mat, c, FIG); m.face(B, mat, c, FIG);
   }
   function blob(m, c, rx, ry, rz, mat, nu = 8, nv = 5, top = mat) {   // a rounded lump (an ellipsoid of quads)
@@ -1468,8 +1470,21 @@ const A3 = (() => {
       for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.5) * K, (u + 0.5) * K, (v - 0.5) * K, (v + 0.5) * K, 0, (v < 0 ? hb : hf) * K, post, {});
       m.box(-L * K, L * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
       const ng = design === 3 ? 4 : 5;
-      for (let i = 0; i < ng; i++) m.box((-L + 1 + i * 2.6) * K, (-L + 2.6 + i * 2.6) * K, -2.4 * K, 2.4 * K, 4.6 * K, (5.8 + hash(seed * 7 + i, 3) * 1.4) * K, { k: "flat", c: GOODS[(i * 3 + seed) % GOODS.length] }, {});
-      const W = L + 1, strip = (c, z0, z1, v0, v1) => { for (let i = 0; i < 6; i++) { const u0 = (-W + i * 2 * W / 6) * K, u1 = u0 + 2 * W / 6 * K; m.face([[u0, v0 * K, z0 * K], [u1, v0 * K, z0 * K], [u1, v1 * K, z1 * K], [u0, v1 * K, z1 * K]], { k: "flat", c: c(i) }, [(u0 + u1) / 2, (v0 + v1) / 2 * K, 0]); } };
+      for (let i = 0; i < ng; i++) {   // the goods: a shallow basket or crate on the counter, heaped with produce
+        const cu = (-L + 1.8 + i * 2.6) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], hh = hash(seed * 7 + i, 3);
+        if (hh < 0.5) { m.prism(cu, 0, 1.1 * K, 1.2 * K, 4.6 * K, 5.4 * K, 7, { k: "planks", c: [150, 116, 72] }); blob(m, [cu, 0, 5.4 * K], 1.05 * K, 1.05 * K, (0.6 + hh) * K, { k: "flat", c: gc }, 7, 3); }
+        else { m.box(cu - 1.2 * K, cu + 1.2 * K, -1.8 * K, 1.8 * K, 4.6 * K, 5.5 * K, { k: "planks", c: [138, 104, 66] }, {}); for (const dv of [-0.9, 0.9]) blob(m, [cu, dv * K, 5.5 * K], 0.95 * K, 0.85 * K, 0.55 * K, { k: "flat", c: mul(gc, dv < 0 ? 1 : 0.9) }, 6, 3); }
+      }
+      // the cloth sags between the poles (two panels a stripe, the middle let down), and at its low edge hangs a scalloped valance
+      const W = L + 1, strip = (c, z0, z1, v0, v1, val = z1 < z0) => {
+        const vm = (v0 + v1) / 2, zm = (z0 + z1) / 2 - 0.55;
+        for (let i = 0; i < 6; i++) {
+          const u0 = (-W + i * 2 * W / 6) * K, u1 = u0 + 2 * W / 6 * K, ce = [(u0 + u1) / 2, (v0 + v1) / 2 * K, 0], mt = { k: "flat", c: c(i) };
+          m.face([[u0, v0 * K, z0 * K], [u1, v0 * K, z0 * K], [u1, vm * K, zm * K], [u0, vm * K, zm * K]], mt, ce);
+          m.face([[u0, vm * K, zm * K], [u1, vm * K, zm * K], [u1, v1 * K, z1 * K], [u0, v1 * K, z1 * K]], mt, ce);
+          if (val) { const z = z1 * K, um = (u0 + u1) / 2; m.face([[u0, v1 * K, z], [u1, v1 * K, z], [u1, v1 * K, z - 0.7 * K], [um, v1 * K, z - 1.4 * K], [u0, v1 * K, z - 0.7 * K]], { k: "flat", c: mul(c(i), 0.9) }, [um, (v1 - 2) * K, z], { eave: false }); }
+        }
+      };
       if (design === 0) strip((i) => i % 2 ? [226, 214, 186] : cloth, 11.4, 9.2, -5, 5);   // a striped cloth sloping to the front
       else if (design === 1) { strip(() => cloth, 10.6, 13.6, -5.4, 0); strip(() => mul(cloth, 0.92), 13.6, 10.6, 0, 5.4); }   // a plain canvas pitched like a tent
       else if (design === 2) { strip((i) => i % 2 ? cloth : mul(cloth, 0.62), 11.4, 9.2, -5, 5); m.face([[-W * K, 5 * K, 9.2 * K], [W * K, 5 * K, 9.2 * K], [W * K, 5 * K, 7.8 * K], [-W * K, 5 * K, 7.8 * K]], { k: "flat", c: mul(cloth, 0.8) }, [0, 0, 9 * K], { eave: false, zb: -9 }); }   // a two-tone cloth with a valance
