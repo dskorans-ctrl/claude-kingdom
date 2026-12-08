@@ -650,6 +650,70 @@ const A3 = (() => {
       // the hanging sign
       m.box(-2, 7, V / 2, V / 2 + 7, 22, 23, { k: "flat", c: C.dtimber });
       m.box(1, 6, V / 2 + 6, V / 2 + 6.8, 15, 21.5, { k: "planks", c: [140, 96, 52] }, {});
+    } else if (id === "school") {   // the school: one tall schoolroom of brick, high windows to light the desks, a bell in a cote on the gable
+      U = 50; V = 28; const H = 19;
+      const walls = { k: "brick", plinth: 2.5, pc: C.dstone };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [adoor(6, 0, 6, 10), awin(16, 5, 4.4, 10), awin(25, 5, 4.4, 10), awin(34, 5, 4.4, 10), awin(43, 5, 4.4, 10)], u: [awin(V / 2 - 2.2, 5, 4.4, 10)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 14, "u", { k: "slate" }, 2.5, walls);
+      m.box(U / 2 - 4.5, U / 2 + 0.5, -2.5, 2.5, H + 9, H + 15, { k: "stone", c: [176, 168, 150] }, { top: null, dec: { u: [{ k: "win", s: 1, t: H + 10, w: 3, h: 4, arch: true }] } });   // the bell-cote
+      m.pyramid(U / 2 - 4.5, U / 2 + 0.5, -2.5, 2.5, H + 15, 4, { k: "slate" }, 0.8);
+      m.chimney(-U / 2 + 7, 0, H + 18);
+      doorHood(m, -U / 2 + 6, V / 2, 6.5, 11.6, { k: "slate" });
+      for (let i = 0; i < 6; i++) m.box(-U / 2 + 8 + i * 6, -U / 2 + 8.8 + i * 6, V / 2 + 9, V / 2 + 9.8, 0, 3.6, { k: "planks", c: [104, 80, 56] }, {});   // the playground's railing
+      m.box(-U / 2 + 8, -U / 2 + 39, V / 2 + 9, V / 2 + 9.8, 2.8, 3.6, { k: "planks", c: [104, 80, 56] }, {});
+    } else if (id === "smithy") {   // the blacksmith: a stone forge with its great chimney, an open-fronted shoeing shed, the anvil out by the door
+      U = 34; V = 24; const H = 14;
+      const walls = { k: "stone", c: mix(C.stone, [126, 118, 106], 0.5) };
+      m.box(-U / 2, U / 2 - 12, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(4, 0, 5, 9, [70, 54, 40]), win(13, 4, 3.6, 4)] } });
+      m.gable(-U / 2, U / 2 - 12, -V / 2, V / 2, H, 10, "u", { k: "slate" }, 2.5, walls);
+      m.box(-U / 2 + 2, -U / 2 + 8, -4, 2, 0, H + 18, walls, { top: { k: "flat", c: [40, 36, 34] } }); m.chims.push([-U / 2 + 5, -1, H + 19]);   // the forge chimney
+      // the open shed: posts, a sloping roof, the forge's glow inside and a dark back wall
+      const sh = { k: "planks", c: [98, 74, 52] }, u0 = U / 2 - 12, u1 = U / 2;
+      m.face([[u0, -V / 2, 0], [u0, V / 2, 0], [u0, V / 2, 10], [u0, -V / 2, 10]], { k: "flat", c: [44, 38, 34] }, [u0 - 3, 0, 5], { eave: false });
+      m.box(u0 + 1, u0 + 6, -V / 2 + 3, -V / 2 + 9, 0, 4, { k: "stone", c: [96, 86, 76] }, { top: { k: "flat", c: [232, 126, 52] } });   // the hearth, glowing
+      for (const [pu, pv] of [[u1 - 0.8, -V / 2 + 0.8], [u1 - 0.8, V / 2 - 0.8]]) m.box(pu - 0.6, pu + 0.6, pv - 0.6, pv + 0.6, 0, 9.6, sh, {});
+      m.face([[u0 - 1, -V / 2 - 1, H - 1], [u1 + 1.5, -V / 2 - 1, 9.5], [u1 + 1.5, V / 2 + 1, 9.5], [u0 - 1, V / 2 + 1, H - 1]], { k: "shingle", c: [94, 78, 62] }, [u0 + 6, 0, 0]);
+      m.box(u1 + 2, u1 + 4.6, -2, 0, 0, 2.6, { k: "stone", c: [110, 100, 90] }, {}); m.box(u1 + 1.6, u1 + 5, -2.3, 0.3, 2.6, 3.6, { k: "flat", c: [48, 48, 50] }, {});   // the anvil on its block
+      m.box(u1 + 2, u1 + 7, 4, 6.5, 0, 1.8, { k: "planks", c: [86, 66, 46] }, { top: { k: "flat", c: [70, 92, 104] } });   // the quenching trough
+    } else if (id === "tanner") {   // the tannery: a long timber shed, hides stretched on frames to dry, the vats in a row
+      U = 40; V = 22; const H = 13;
+      const walls = { k: "planks", c: [116, 92, 66], plinth: 2, pc: C.dstone };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(6, 0, 6, 9, [84, 62, 42]), win(18, 5, 3.6, 3.6), win(30, 5, 3.6, 3.6)], u: [door(V / 2 - 3, H - 5, 5, 4, [70, 52, 36])] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 11, "u", { k: "thatch", c: mix(C.thatch, [140, 124, 92], 0.5) }, 3, walls);
+      const fr = { k: "planks", c: [96, 74, 52] }, HIDES = [[150, 112, 78], [128, 92, 62], [170, 138, 100], [112, 80, 56]];
+      for (let i = 0; i < 3; i++) {   // drying frames, each with a hide laced in it
+        const u = -U / 2 + 4 + i * 11, v = V / 2 + 8;
+        m.box(u - 0.4, u + 0.4, v - 0.4, v + 0.4, 0, 9, fr, {}); m.box(u + 7.6, u + 8.4, v - 0.4, v + 0.4, 0, 9, fr, {});
+        m.box(u, u + 8, v - 0.3, v + 0.3, 8.4, 9, fr, {});
+        m.face([[u + 0.8, v, 2.2], [u + 7.2, v, 2.6], [u + 7, v, 8], [u + 1, v, 7.6]], { k: "flat", c: HIDES[(i + Math.floor(r(5) * 4)) % 4] }, [u + 4, v - 2, 5], { eave: false });
+        m.face([[u + 0.8, v, 2.2], [u + 1, v, 7.6], [u + 7, v, 8], [u + 7.2, v, 2.6]], { k: "flat", c: mul(HIDES[(i + Math.floor(r(5) * 4)) % 4], 0.85) }, [u + 4, v + 2, 5], { eave: false });
+      }
+      for (let i = 0; i < 3; i++) {   // the vats
+        const vu = U / 2 + 5, vv = -V / 2 + 4 + i * 7;
+        m.prism(vu, vv, 3, 3, 0, 3.2, 10, { k: "planks", c: [104, 80, 56] });
+        m.face(Array.from({ length: 10 }, (_, k) => { const t = k / 10 * Math.PI * 2 + 0.3; return [vu + Math.cos(t) * 2.7, vv + Math.sin(t) * 2.7, 2.8]; }), { k: "flat", c: [[96, 70, 44], [118, 96, 58], [82, 66, 50]][i] }, [vu, vv, 0], { nosnow: true });
+      }
+    } else if (id === "bakery") {   // the bakery: a rendered shop and house, the bread oven bulging out of its gable end, a wide window of loaves under an awning
+      U = 34; V = 26; const H = 24, fl = 12;
+      const walls = { k: "plaster", c: [226, 206, 168], plinth: 3, pc: C.dstone, fresh: true };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, walls, { top: null, dec: { v: [door(4, 0, 5.5, 10), { k: "win", s: 12, t: 3, w: 14, h: 6 }, win(6, fl + 3), win(16, fl + 3), win(26, fl + 3)], u: [win(V / 2 - 2, fl + 3)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 13, "u", { k: "tile", c: mix(C.tile, [170, 100, 66], 0.4) }, 3, walls);
+      m.prism(-U / 2 - 4, -2, 6, 6, 0, 6, 10, { k: "brick" }); m.cone(-U / 2 - 4, -2, 6.4, 6, 5, 10, { k: "brick" });   // the oven
+      m.box(-U / 2 - 5.5, -U / 2 - 2.5, -3.5, -0.5, 6, H + 10, { k: "brick" }, { top: { k: "flat", c: [40, 36, 34] } }); m.chims.push([-U / 2 - 4, -2, H + 11]);
+      m.face([[-U / 2 + 10, V / 2, 10.5], [-U / 2 + 28, V / 2, 10.5], [-U / 2 + 28, V / 2 + 5, 8], [-U / 2 + 10, V / 2 + 5, 8]], { k: "awning", c: [168, 62, 52], c2: [228, 214, 186] }, [-U / 2 + 19, V / 2 - 3, 0], { eave: false });
+      m.box(-U / 2 + 10, -U / 2 + 28, V / 2, V / 2 + 3, 0, 3, { k: "planks", c: [120, 92, 62] }, { top: { k: "heap", c: [196, 150, 86] } });   // the loaves set out on the board
+      m.box(1, 7, V / 2, V / 2 + 0.6, 13.5, 16.5, { k: "flat", c: [196, 160, 72] }, {});   // its sign: a golden loaf
+    } else if (id === "shop") {   // a shop: a tall timber-framed house over a broad shop window, its goods out under a striped awning
+      U = 28; V = 26; const H = 30, fl = 13, dark = r(1) < 0.4;
+      const walls = { k: "timber", c: dark ? C.ochre : C.white, tc: dark ? C.dtimber : C.timber, floors: [fl], post: 9, brace: r(2) > 0.5, plinth: 3, pc: C.dstone };
+      jettied(m, -U / 2, U / 2, -V / 2, V / 2, H, fl, walls, { v: [door(3, 0, 5, 10), { k: "win", s: 10, t: 2.5, w: 14, h: 7 }, win(5, fl + 4), win(14, fl + 4), win(22, fl + 4)], u: [win(V / 2 - 2, fl + 4)] }, true, true, 2);
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 15, "v", r(3) < 0.6 ? { k: "tile", c: mix(C.tile, [168, 96, 66], r(4) * 0.6) } : { k: "slate" }, 3, walls);
+      m.chimney(-U / 2 + 5, 0, H + 20);
+      const AW = [[[60, 96, 140], [226, 214, 190]], [[150, 54, 48], [226, 214, 190]], [[70, 116, 72], [232, 220, 196]], [[176, 132, 48], [236, 226, 200]]][Math.floor(r(5) * 4)];
+      m.face([[-U / 2 + 8, V / 2, 11], [U / 2 - 1, V / 2, 11], [U / 2 - 1, V / 2 + 6, 8.5], [-U / 2 + 8, V / 2 + 6, 8.5]], { k: "awning", c: AW[0], c2: AW[1] }, [4, V / 2 - 3, 0], { eave: false });
+      const GOODS = [[180, 70, 56], [208, 176, 90], [110, 140, 70], [150, 110, 160], [92, 120, 160]];
+      for (let i = 0; i < 4; i++) m.box(-U / 2 + 9 + i * 4.2, -U / 2 + 12.4 + i * 4.2, V / 2 + 1, V / 2 + 4, 0, 2 + r(6 + i) * 1.6, { k: "planks", c: [110, 84, 58] }, { top: { k: "heap", c: GOODS[Math.floor(r(9 + i) * 5)] } });
+      m.box(U / 2 - 1, U / 2 - 0.4, V / 2 + 1, V / 2 + 6, 15, 15.6, { k: "flat", c: C.dtimber }, {}); m.box(U / 2 - 1, U / 2 - 0.5, V / 2 + 3, V / 2 + 6, 11.8, 15, { k: "planks", c: [150, 110, 60] }, {});   // a hanging sign
     } else if (id === "town_hall") {
       U = 64; V = 44; const H = 38, fl = 17;
       const walls = { k: "stone", c: [150, 142, 126] };
