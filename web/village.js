@@ -9,7 +9,7 @@ const LIVE_COLOR = "#8fe07a";
 const PALETTES = {
   summer: { grass: ["#425a24", "#52702c", "#637f34", "#76913c", "#8a9f4a"], dirt: ["#6a5236", "#7d6242", "#93774f", "#a88a60", "#b89a6a"], speck: ["#d8d0b0", "#a88ac0", "#e0c040", "#c86a8a"], field: ["#b0913f", "#c8a64b", "#8c7a33"] },
   autumn: { grass: ["#4a4a25", "#5c5a2a", "#6f6a30", "#857536", "#9a7d3a"], dirt: ["#523829", "#664632", "#7c573b", "#906746", "#a27852"], speck: ["#c0702f", "#d08a3a", "#a8452a"], field: ["#a77a35", "#bf8f42", "#7d5a2a"] },
-  winter: { grass: ["#c3d1e2", "#cfdbe9", "#dbe5f0", "#e6eef6", "#f1f6fb"], dirt: ["#7d89a3", "#8b97b0", "#99a5bc", "#a8b3c8", "#b6c0d3"], speck: ["#ffffff", "#b9c9dc", "#a9bbd1"], field: ["#d9e4f0", "#eef4fa", "#b9c9db"] },
+  winter: { grass: ["#cdd9e7", "#d8e2ee", "#e3ebf3", "#edf2f8", "#f7fafd"], dirt: ["#7d89a3", "#8b97b0", "#99a5bc", "#a8b3c8", "#b6c0d3"], speck: ["#ffffff", "#b9c9dc", "#a9bbd1"], field: ["#d9e4f0", "#eef4fa", "#b9c9db"] },
   spring: { grass: ["#466a2c", "#527a31", "#5f8936", "#6d973c", "#7da443"], dirt: ["#5d4330", "#704f37", "#866241", "#9a754c", "#ab8758"], speck: ["#f4a6c8", "#fff1f6", "#f2e27a"], field: ["#6f9a3c", "#83ad46", "#5d8433"] },
 };
 const COTTAGES = ["cottage_thatch", "cottage_red", "cottage_moss"];
@@ -129,11 +129,12 @@ function grassDetailLive(ctx, gr, seen) {
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "overlay"; ctx.globalAlpha = Math.min(0.85, 0.5 + 0.25 * (L - 0.75)); ctx.drawImage(t, 0, 0); ctx.restore();
 }
-function aoSprite() {
-  if (aoCanvas) return aoCanvas;
-  const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, "rgba(22,20,14,0.85)"); gr.addColorStop(0.55, "rgba(22,20,14,0.5)"); gr.addColorStop(1, "rgba(22,20,14,0)");
+function aoSprite() {   // on snow the shade is a cool blue, as shadow on snow is (a brown one reads as dirt)
+  const w = season() === "winter";
+  if (aoCanvas && aoCanvas._w === w) return aoCanvas;
+  const c = document.createElement("canvas"); c.width = c.height = 64; c._w = w; const g = c.getContext("2d");
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32), k = w ? "46,62,104" : "22,20,14";
+  gr.addColorStop(0, `rgba(${k},${w ? 0.6 : 0.85})`); gr.addColorStop(0.55, `rgba(${k},${w ? 0.34 : 0.5})`); gr.addColorStop(1, `rgba(${k},0)`);
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); aoCanvas = c; return c;
 }
 // a person's shadow: a soft little stroke laid on the ground away from the sun, dark at the feet
@@ -199,11 +200,16 @@ function weatherKind() {
 }
 const wxName = () => { const k = weatherKind(), w = season() === "winter"; return k === "storm" ? (w ? "blizzard" : "thunderstorm") : k === "wet" ? (w ? "snow" : "rain") : w ? "light snow" : "clear"; };
 const overcast = () => window.kvPlain ? 0 : Math.round(Math.max(0, weather.k) * 4) / 4;   // 0, 0.25 .. 1: how far cloud has dimmed the sun's shadows
-const weather = { k: -1, kind: "clear", flash: 0, nextBolt: 4, bolt: null };
+const weather = { k: -1, kind: "clear", flash: 0, nextBolt: 4, bolt: null, snow: -1 };
 function weatherTick(dt) {
   weather.kind = weatherKind();
   const goal = weather.kind === "storm" ? 1 : weather.kind === "wet" ? 0.5 : 0;
   weather.k = weather.k < 0 ? goal : weather.k + (goal - weather.k) * (1 - Math.exp(-dt / 8));
+  // fresh snow: it piles up while it snows (fast in a blizzard) and settles back slowly after; ?snow=0..1 holds it
+  const sg = season() !== "winter" ? 0 : weather.kind === "storm" ? 1 : weather.kind === "wet" ? 0.6 : 0.12;
+  if (params.has("snow")) weather.snow = +params.get("snow");
+  else if (weather.snow < 0) weather.snow = sg * 0.4;   // on arrival: part way, so a fall is seen to build
+  else weather.snow += sg > weather.snow ? Math.min(sg - weather.snow, dt / (weather.kind === "storm" ? 240 : 600)) : Math.max(sg - weather.snow, -dt / 1500);
 }
 function ambient() {
   const k = daylight(), day = [255, 255, 255], dusk = [255, 199, 158];
@@ -4187,6 +4193,55 @@ const camMemory = {};
 const flakes = Array.from({ length: 700 }, (_, i) => ({ x: Math.random(), y: Math.random(), s: 1 + (i % 3), v: 0.03 + Math.random() * 0.04, ph: Math.random() * 6.3 }));
 const drops = Array.from({ length: 520 }, () => ({ x: Math.random(), y: Math.random(), l: 0.6 + Math.random() * 0.8, v: 1.1 + Math.random() * 0.6 }));
 const splashes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), t: Math.random() }));
+// ---- fresh snow on the ground: a veil that fills the ruts and paths in, and drifts blown into long ridges, growing as
+// the snow piles up. Laid on the land only: a mask from the ground's own picture keeps it off open water
+function snowMask(g) {
+  if (g._snowMask && g._snowMask.season === g.season && g._snowMask.src === g.canvas.width) return g._snowMask.c;
+  const k = 4, w = Math.max(1, Math.round(g.canvas.width / k)), h = Math.max(1, Math.round(g.canvas.height / k));
+  const t = document.createElement("canvas"); t.width = w; t.height = h; const tg = t.getContext("2d", { willReadFrequently: true });
+  tg.drawImage(g.canvas, 0, 0, w, h);
+  const im = tg.getImageData(0, 0, w, h), d = im.data;
+  for (let i = 0; i < d.length; i += 4) {   // land (snow, and the paths through it) is light; water is darker and bluer
+    const L = (d[i] + d[i + 1] + d[i + 2]) / 3, a = Math.max(0, Math.min(1, (L - 128) / 22));
+    d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = Math.round(a * 255);
+  }
+  tg.putImageData(im, 0, 0);
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const cg = c.getContext("2d"); cg.filter = "blur(1.5px)"; cg.drawImage(t, 0, 0);
+  g._snowMask = { c, season: g.season, src: g.canvas.width }; return c;
+}
+let driftTex = null;
+function driftPattern() {   // a tile of drifts: long soft ridges across the wind, bright on top with a blue lee
+  if (driftTex) return driftTex;
+  const N = 512, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d");
+  let sd = 9137; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * N, y = rnd() * N, L = 30 + rnd() * 70, H = 4 + rnd() * 6, a = -0.32 + (rnd() - 0.5) * 0.3;
+    for (const [ox, oy] of [[0, 0], [N, 0], [-N, 0], [0, N], [0, -N]]) {
+      g.save(); g.translate(x + ox, y + oy); g.rotate(a); g.scale(L / H, 1);
+      const sh = g.createRadialGradient(0.6, 1.6, 0, 0.6, 1.6, H); sh.addColorStop(0, "rgba(120,146,196,0.5)"); sh.addColorStop(1, "rgba(120,146,196,0)");
+      g.fillStyle = sh; g.fillRect(-H, -H + 1.6, 2 * H, 2 * H);
+      const hi = g.createRadialGradient(-0.4, -0.6, 0, -0.4, -0.6, H); hi.addColorStop(0, "rgba(255,255,255,0.95)"); hi.addColorStop(0.6, "rgba(250,252,255,0.6)"); hi.addColorStop(1, "rgba(250,252,255,0)");
+      g.fillStyle = hi; g.fillRect(-H, -H, 2 * H, 2 * H);
+      g.restore();
+    }
+  }
+  return (driftTex = c);
+}
+let snowTmp = null;
+function drawSnowCover(ctx, g, s, tx, ty, seen) {
+  const a = weather.snow; if (!(a > 0.03) || !g.canvas || window.kvPlain) return;
+  const W = cv.width, H = cv.height, t = snowTmp || (snowTmp = document.createElement("canvas"));
+  if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
+  const tg = t.getContext("2d");
+  tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalCompositeOperation = "source-over"; tg.clearRect(0, 0, W, H);
+  tg.setTransform(s, 0, 0, s, tx, ty);
+  tg.globalAlpha = Math.min(0.55, 0.12 + 0.5 * a); tg.fillStyle = "#f6f9fd"; tg.fillRect(seen.x, seen.y, seen.w, seen.h);   // the veil
+  const pat = tg.createPattern(driftPattern(), "repeat"); pat.setTransform(new DOMMatrix().scaleSelf(1.6, 0.8));   // laid flat on the ground
+  tg.globalAlpha = Math.min(1, a * 1.15); tg.fillStyle = pat; tg.fillRect(seen.x, seen.y, seen.w, seen.h);
+  tg.globalAlpha = 1; tg.globalCompositeOperation = "destination-in"; tg.imageSmoothingEnabled = true;
+  tg.drawImage(snowMask(g), 0, 0, g.cw * g.cell, g.ch * g.cell);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(t, 0, 0); ctx.restore();
+}
 // the weather over the picture, in screen space: grey skies, rain or snow, and in a storm the lightning
 function drawWeather(ctx, ss, dt, dpr) {
   const wk = weather.k, W = cv.width, H = cv.height, winter = ss === "winter";
@@ -4751,7 +4806,7 @@ class Tiles {
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
     greenShade(g, list, day, (o) => spriteFor(o, ss), 0.85);
-    g.globalAlpha = (0.38 + 0.42 * day) * (1 - 0.75 * overcast());   // under cloud the sun's shadows fade to a soft trace
+    g.globalAlpha = (0.38 + 0.42 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1);   // under cloud the sun's shadows fade to a soft trace
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp || !sp.shadow) continue;
       const [x, y] = objAt(o), sd = (o.type === "forest" || o.type === "bush") && o.flip && sp.flipShadow ? sp.flipShadow : sp;
@@ -4830,6 +4885,7 @@ function draw(dt, dpr, vs) {
     { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; g.drawFlow(ctx, seen, performance.now() / 1000); ctx.imageSmoothingEnabled = sm; }   // the ripples are drawn smooth, never as blocks
     if (world.terrain) { ctx.save(); ctx.beginPath(); ctx.rect(0, -4000, world.w, world.h + 4000); ctx.clip(); ctx.imageSmoothingEnabled = true; for (const t of world.terrain) t.draw(ctx, view); ctx.restore(); }   // mountains are cut off at the map's sides and foot, but may rise above its top
   }
+  if (ss === "winter") drawSnowCover(ctx, g, s, tx, ty, seen);
   ctx.imageSmoothingEnabled = cam.zoom < 0.99;
   const list = [];
   for (const o of world.objects) {
@@ -4870,7 +4926,7 @@ function draw(dt, dpr, vs) {
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   greenShade(ctx, list, day, spriteOf);
-  ctx.globalAlpha = (0.4 + 0.36 * day) * (1 - 0.75 * overcast());   // cast shadows: clear, but open enough to see the ground through; faint under cloud
+  ctx.globalAlpha = (0.4 + 0.36 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1);   // (on snow lighter: the sky's blue fills them)   // cast shadows: clear, but open enough to see the ground through; faint under cloud
   for (const o of list) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
@@ -4898,7 +4954,7 @@ function draw(dt, dpr, vs) {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
         A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
-        if (sp.shadow) { ctx.globalAlpha = (0.3 + 0.28 * day) * (1 - 0.75 * overcast()); ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
+        if (sp.shadow) { ctx.globalAlpha = (0.3 + 0.28 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1); ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
         ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
       } else {   // a traveller on foot, a pack on the back and a staff in hand
         figShadow(ctx, x, y, day);
@@ -4932,9 +4988,9 @@ function draw(dt, dpr, vs) {
   if (day > 0.05 && day < 1) { ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = `rgba(255,170,90,${0.35 * (1 - Math.abs(day - 0.5) * 2)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (day > 0.5) { ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(200,205,190,${0.06 + 0.06 * (cam.zoom < 0.5 ? 1 : 0)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   // a sunny grade: fuller colour and a little more punch by day (a CSS filter on the canvas costs nothing to draw)
-  { const wq = window.kvPlain ? 0 : Math.round(Math.max(0, weather.k) * 10) / 10, f = day > 0.5 ? `sepia(0.1) saturate(${(1.04 - 0.3 * wq).toFixed(2)}) contrast(${(1.15 - 0.08 * wq).toFixed(2)}) brightness(1.04)` : wq > 0 ? `saturate(${(1 - 0.25 * wq).toFixed(2)})` : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
+  { const wq = window.kvPlain ? 0 : Math.round(Math.max(0, weather.k) * 10) / 10, f = day > 0.5 ? `sepia(${ss === "winter" ? 0.03 : 0.1}) saturate(${(1.04 - 0.3 * wq).toFixed(2)}) contrast(${(1.15 - 0.08 * wq).toFixed(2)}) brightness(1.04)` : wq > 0 ? `saturate(${(1 - 0.25 * wq).toFixed(2)})` : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
   if (day > 0.5) {   // a warm key
-    ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = "rgba(255,230,170,0.12)"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = ss === "winter" ? "rgba(225,236,255,0.1)" : "rgba(255,230,170,0.12)"; ctx.fillRect(0, 0, cv.width, cv.height);   // on snow a cool, clear light
     if (!window.kvPlain) { // the light comes from the north-west: a touch warmer and brighter up there, cooler towards the far corner
       const W = cv.width, Hh = cv.height, lg = ctx.createLinearGradient(0, 0, W, Hh);
       lg.addColorStop(0, "rgba(255,236,196,0.16)"); lg.addColorStop(0.55, "rgba(128,128,128,0)"); lg.addColorStop(1, "rgba(70,90,120,0.16)");
