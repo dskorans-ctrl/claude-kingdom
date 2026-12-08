@@ -610,7 +610,7 @@ class Ground {
     const { cw, ch, cell: C } = this, N = cw * ch;
     const pe = new Float32Array(N).fill(1e9), pr = new Float32Array(N), pv = new Uint8Array(N);
     const we = new Float32Array(N).fill(1e9), wr = new Float32Array(N), wa = new Float32Array(N), ws = new Float32Array(N), wx = new Float32Array(N);   // ws, wx: along the river and across it, in world units
-    const te = new Float32Array(N).fill(1e9), fm = new Uint8Array(N), ze = new Float32Array(N), zs = new Uint8Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N);
+    const te = new Float32Array(N).fill(1e9), fm = new Uint8Array(N), ze = new Float32Array(N), za = new Float32Array(N), zs = new Uint8Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N);
     // for every cell near a polyline: distance past its edge (negative inside), the half-width, and the direction
     const field = (E, Rr, pts, r, reach, set, each) => {
       for (let k = 0; k < pts.length - 1; k++) {
@@ -662,7 +662,7 @@ class Ground {
       for (let y = Math.max(0, Math.floor((c.y - ry0 * 1.2 - 4) / C)); y <= Math.min(ch - 1, Math.ceil((c.y + ry0 * 1.2 + 4) / C)); y++)
         for (let x = Math.max(0, Math.floor((c.x - rx0 * 1.2 - 6) / C)); x <= Math.min(cw - 1, Math.ceil((c.x + rx0 * 1.2 + 6) / C)); x++) {
           const q = Math.hypot(((x + 0.5) * C - c.x) / rx0, ((y + 0.5) * C - c.y) / ry0), i = y * cw + x;
-          if (q < 1.18 && (!ze[i] || q < ze[i])) { ze[i] = Math.max(0.001, q); zs[i] = sty; }
+          if (q < 1.18 && (!ze[i] || q < ze[i])) { ze[i] = Math.max(0.001, q); zs[i] = sty; za[i] = Math.atan2(((y + 0.5) * C - c.y) / ry0, ((x + 0.5) * C - c.x) / rx0); }
         }
     }
     for (const [pi, poly] of this.paved.entries()) {   // within a town's walls the ground is setts or beaten earth, laid as the square's are (a little dirtier, away from the middle)
@@ -714,7 +714,7 @@ class Ground {
         if (best) trail(a, best);
       });
     }
-    this._m = { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, zs, rm, wm, te };
+    this._m = { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te };
   }
   // what the painted ground depends on: everything added to it, and the code that paints it
   storeKey(seasonName) {
@@ -785,7 +785,7 @@ class Ground {
   *steps(seasonName) {
     if (!this._m) this.masks();
     this.season = seasonName;
-    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, zs, rm, wm, te } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
+    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
     const G = P.grass.map(hexRGB), D = P.dirt.map(hexRGB), F = P.field.map(hexRGB), SPK = P.speck.map(hexRGB);
     const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[108, 98, 84], [138, 126, 106], [168, 154, 128]];
     const sd = Math.round(seed * 7919) | 0;
@@ -1064,7 +1064,7 @@ class Ground {
           else {
             let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.55 + vn(X / 6, Y / 6) * 0.3)), SANDY, 0.2) : ramp(D, 0.5 + r * 0.3);
             cobble(X, Y, 5.2);
-            const pv2 = vn(X / 11 + 4, Y / 8) * 0.75 + vn(X / 3.5, Y / 3) * 0.25;   // old setts still showing in patches, each stone crisp, earth in the joints
+            const pv2 = (vn(X / 11 + 4, Y / 8) * 0.75 + vn(X / 3.5, Y / 3) * 0.25) * 0.62 + Math.max(0, zr - 0.72) * 1.6 + 0.1;   // the setts come back toward the ring's outer edge, to meet the paving round it   // old setts still showing in patches, each stone crisp, earth in the joints
             if (pv2 > 0.58 && TXC) { c2 = mulc(ramp(STN, 0.5), 0.88 + 0.14 * vn(X / 9, Y / 7)); cobK = 1; if (pv2 < 0.62) { c2 = lerp(c2, ramp(D, 0.5), 0.45); cobK = 0.5; } }
             else if (pv2 > 0.58) { if (cobEdge > 0.14) { const t0 = ramp(STN, 0.36 + cobId * 0.34); c2 = mulc(TXC ? lerp(cobAt(X, Y, t0), t0, 0.5) : t0, 0.88 + cobLit * 0.45); if (pv2 < 0.62) c2 = lerp(c2, ramp(D, 0.5), 0.45); } else c2 = mulc(c2, 0.62); }
             if (pv2 <= 0.58) dirK = 0.85;
@@ -1080,7 +1080,15 @@ class Ground {
             const k = Math.min(1, (pe2 - 0.6) * 8); c2 = lerp(c2, mulc(ramp(STN, 0.48), 0.88 + 0.14 * vn(X / 9, Y / 7)), k); cobK = k * k; dirK = (1 - k) * 0.9;
           } else if (TXC) { dirK = 0.85; if (pe2 > 0.55) c2 = mulc(lerp(c2, MUD, 0.12), 0.96); c2 = lerp(c2, SANDY, 0.16 * Math.max(0, 1 - Math.abs(z - 0.62) / 0.22)); }   // packed earth with its grit; trodden pale in a ring round the paving, where people walk   // packed earth with its grit; damp and dark where it meets the old stones else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
           else if (pt > 0.58) c2 = mulc(c2, 0.94);   // the earth trodden thin at the patch's edge
-          if (h(x * 5 + 2, y * 3 + 9) > 0.93) c2 = lerp(c2, [206, 182, 112], 0.6);                  // straw
+          // worn paths in from the four roads to the middle: paler, packed hard, a pair of cart ruts down each
+          { const a = za[i], sp = Math.abs(((a + Math.PI / 4 + (vn(z * 4, 3.3) - 0.5) * 0.35) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4) * z * 30;   // distance (in land units, roughly) from the nearest spoke
+            if (z > 0.3 && sp < 7 && !(cobK > 0.5)) { const pk = (1 - sp / 7) * Math.min(1, (z - 0.3) * 4); c2 = mulc(lerp(c2, SANDY, 0.42 * pk), 1 + 0.08 * pk); if (Math.abs(sp - 2.4) < 0.8 && pk > 0.25) c2 = mulc(c2, 0.8); } }
+          // straw dropped from the carts in loose wisps, and pebbles trodden into the earth
+          { const gx = X / 5, gy = Y / 4, ix = Math.floor(gx), iy = Math.floor(gy), hc = h(ix * 13 + 7, iy * 5 + 3), dx = X - (ix + 0.2 + 0.6 * h(ix + 9, iy)) * 5, dy = Y - (iy + 0.25 + 0.5 * h(iy + 4, ix)) * 4;
+            if (hc < 0.07 && !(cobK > 0.5)) { const ang = h(ix, iy * 3) * Math.PI, along = dx * Math.cos(ang) + dy * Math.sin(ang), across = -dx * Math.sin(ang) + dy * Math.cos(ang); if (Math.abs(along) < 2.2 && Math.abs(across) < 0.75) c2 = lerp(c2, [212, 186, 116], 0.7 - Math.abs(across) * 0.5); }
+            else if (hc > 0.95 && !(cobK > 0.5)) { const d = Math.hypot(dx, dy * 1.3); if (d < 1.1) c2 = lerp(c2, dx + dy < 0 ? ramp(STN, 0.8) : ramp(STN, 0.42), 0.8); else if (d < 1.9 && dx > 0 && dy > 0) c2 = mulc(c2, 0.82); } }
+          // a puddle or two in the lowest hollows: the sky in it, dark wet earth round it
+          { const pd = vn(X / 26 + 9, Y / 19 + 2) + (vn(X / 6, Y / 6) - 0.5) * 0.1; if (pd > 0.8 && z > 0.25 && !(cobK > 0.5)) { const w = Math.min(1, (pd - 0.8) * 30); c2 = lerp(mulc(lerp(c2, MUD, 0.4), 0.78), lerp([118, 132, 140], [170, 182, 186], vn(X / 3, Y / 9)), w * 0.9); dirK *= 1 - w; } else if (pd > 0.76 && z > 0.25) c2 = mulc(lerp(c2, MUD, 0.2), 0.9); }
           { const dh = vn(X / 30, Y / 22); if (dh > 0.66) c2 = mulc(lerp(c2, MUD, Math.min(0.14, (dh - 0.66) * 0.7)), 1 - Math.min(0.05, (dh - 0.66) * 0.25)); }   // damp hollows, faint
           col = c2;
         } else if (zr < 1) {   // setts: each stone its own tone and lit on its rounded top, dark joints, earth filling the joints before it buries the stones
@@ -1090,7 +1098,7 @@ class Ground {
           const jt = !cobK && cobEdge < 0.16, earth = TXD && !winter ? dirtAt(X, Y, ramp(D, 0.42)) : ramp(D, 0.45);
           if (jt) c2 = lerp(mulc(c2, 0.55), mulc(earth, 0.7), 0.5);
           if (!TXC && z > 0.965) c2 = mulc(ramp(STN, 0.4 + 0.3 * h(Math.floor(Math.atan2(Y, X) * 400), 1)), 0.85);   // kerb ring
-          const mud = vn(X / 22, Y / 16) * 0.65 + vn(X / 5, Y / 5) * 0.35, m = mud - 0.6 + z * 0.42;   // earth and dust trodden over the setts, thickest at the rim
+          const mud = vn(X / 40, Y / 30) * 0.6 + vn(X / 12, Y / 9) * 0.25 + vn(X / 4, Y / 4) * 0.15, m = mud - 0.7 + z * 0.48;   // earth and dust trodden over the setts, thickest at the rim
           if (!winter && m > 0) {   // earth takes the joints first, then whole stones one by one (each sunk a little deeper or higher), so its edge follows the setts instead of smearing over them
             const sunk = 0.17 + (cobId || 0) * 0.24;
             if (jt) { const ma = Math.min(0.92, 0.5 + m * 3); c2 = lerp(c2, lerp(earth, SANDY, 0.2), ma); cobK *= 1 - ma; }
