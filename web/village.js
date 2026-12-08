@@ -4715,6 +4715,39 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => keys.delete(e.key));
 
 // ------------------------------------------------------------ render
+// ---- lights at night, drawn in the world ("lighter" is set): lit window panes with a bloom round each window, a pool
+// of lamplight on the ground under every lamp with a halo round its glass and a faint shaft of light between, and a wide,
+// flickering ring of firelight round each campfire. In rain or snow the air scatters the light: the halos and shafts grow
+function litBlobs(sp) {   // the lit panes gathered into windows: [x, y, size] in world units from the sprite's corner
+  if (sp.litB) return sp.litB;
+  const k = sp.w / sp.c.width, cells = new Map();
+  for (const [x, y, n] of sp.lit) { const key = Math.floor(x * k / 5) + "," + Math.floor(y * k / 7); const c = cells.get(key) || { x: 0, y: 0, n: 0 }; c.x += (x + n / 2) * k * n; c.y += y * k * n; c.n += n; cells.set(key, c); }
+  return (sp.litB = [...cells.values()].map((c) => [c.x / c.n, c.y / c.n, Math.sqrt(c.n) * k]));
+}
+function nightLights(g, list, spriteOf, k, tnow, gt) {
+  const a = Math.min(1, k * 1.3), wet = Math.max(0, weather.k), haze = 1 + 0.8 * wet;
+  for (const o of list) {
+    if (o.type === "building" && !o.cons) {   // windows: the panes themselves, then a soft bloom
+      const sp = spriteOf(o); if (!sp || !sp.lit || !sp.c.width) continue;
+      const x = o.x + sp.ox, y = o.y + sp.oy, kk = sp.w / sp.c.width, fl = 0.9 + 0.1 * Math.sin(tnow * 1.3 + o.x * 0.07);
+      g.globalAlpha = a * 0.95 * fl; g.fillStyle = "rgb(255,196,112)";
+      for (const [rx, ry, n] of sp.lit) g.fillRect(x + rx * kk, y + ry * kk, n * kk, kk);
+      g.globalAlpha = a * 0.5 * fl;
+      for (const [bx, by, r] of litBlobs(sp)) { const R = (4 + r * 2.2) * haze; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
+    } else if (o.type === "lamp") {   // lamplight: halo, shaft and pool
+      const hx = o.x, hy = o.y - 14;
+      g.globalAlpha = a * 0.55; g.drawImage(gt, hx - 9 * haze, hy - 9 * haze, 18 * haze, 18 * haze);
+      g.globalAlpha = a * (0.12 + 0.18 * wet); const sh = g.createLinearGradient(0, hy, 0, o.y + 4); sh.addColorStop(0, "rgba(255,200,120,0.9)"); sh.addColorStop(1, "rgba(255,200,120,0.15)");
+      g.fillStyle = sh; g.beginPath(); g.moveTo(hx - 1.5, hy); g.lineTo(hx + 1.5, hy); g.lineTo(hx + 12, o.y + 3); g.lineTo(hx - 12, o.y + 3); g.closePath(); g.fill();
+      g.globalAlpha = a * 0.7; g.drawImage(gt, hx - 30, o.y - 13, 60, 30);
+    } else if (o.type === "campfire") {   // firelight on the ground all round, flickering
+      const f = 1 + 0.08 * Math.sin(tnow * 11 + o.seed) + 0.05 * Math.sin(tnow * 27 + o.seed * 3);
+      g.globalAlpha = a * 0.8; g.drawImage(gt, o.x - 70 * f, o.y - 4 - 35 * f, 140 * f, 70 * f);
+      g.globalAlpha = a * 0.25 * haze; g.drawImage(gt, o.x - 40 * f, o.y - 50 * f, 80 * f, 80 * f);   // the glow hanging in the smoke above
+    }
+  }
+  g.globalAlpha = a;
+}
 function glowSprite() {
   if (glowTex) return glowTex;
   const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
@@ -5025,8 +5058,10 @@ function draw(dt, dpr, vs) {
     ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.min(1, k * 1.3);
     const gt = glowSprite();
     ctx.setTransform(s, 0, 0, s, tx, ty);
+    ctx.globalAlpha = Math.min(1, k * 1.3) * 0.6;   // (the windows and lamps light themselves now: these are the general warmth about the houses)
     for (const gl of world.glows) if (gl.x > view.x && gl.x < view.x + view.w && gl.y > view.y && gl.y < view.y + view.h) ctx.drawImage(gt, gl.x - 32 * gl.s, gl.y - 25.6 * gl.s, 64 * gl.s, 51.2 * gl.s);
     for (const o of list) if (o.type === "campfire") { const f = 1.1 + 0.12 * Math.sin(tnow * 9 + o.seed) + 0.06 * Math.sin(tnow * 23); ctx.drawImage(gt, o.x - 32 * f, o.y - 6 - 25.6 * f, 64 * f, 51.2 * f); }
+    nightLights(ctx, list, spriteOf, k, tnow, gt);
     ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
   // light sources themselves stay bright: lantern glass and the fires

@@ -211,6 +211,7 @@ const A3 = (() => {
     if (e < 0.6 || ex < 0.6) c = mul(base, 0.62);
     return c;
   }
+  let LIT = 0;   // set by decal when the point is a window's glass that is lit at night
   // windows, doors, a clock: drawn on the face before its material
   function decal(f, s, t) {
     for (const d of f.dec || []) {
@@ -252,6 +253,7 @@ const A3 = (() => {
         const fr = f.mat && (f.mat.k === "plaster" || f.mat.k === "stone" || f.mat.k === "brick" || f.mat.k === "siding") ? [214, 208, 192] : C.frame;
         if (edge) return fr;
         if (Math.abs(x - d.w / 2) < 0.4 || Math.abs(y - d.h * 0.55) < 0.4) return fr;
+        LIT = hash(Math.floor(d.s * 7 + d.t * 3), Math.floor(d.w * 5 + f.n[0] * 11 + f.n[1] * 17)) < 0.7 ? 1 : 0;   // the glass: most panes lit after dark (see lit)
         if (y > d.h - 1.6) return mul(C.glass, 0.6);                                           // the recess under the head
         const g = mix(C.glass, [92, 104, 116], Math.max(0, 0.6 - (x / d.w) - (1 - y / d.h) * 0.4));
         return g;
@@ -390,7 +392,7 @@ const A3 = (() => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const f of faces) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
     x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1; x1 = Math.ceil(x1) + 1; y1 = Math.ceil(y1) + 1;
-    const W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3);
+    const W = (x1 - x0) * S, H = (y1 - y0) * S, zb = new Float32Array(W * H).fill(-1e9), cb = new Float32Array(W * H * 3), lb = new Uint8Array(W * H);
     for (const f of faces) {
       if (f.vis <= 0.02) continue;
       const q = f.pts.map((p) => { const r = proj(p); return [(r[0] - x0) * S, (r[1] - y0) * S]; });
@@ -410,7 +412,7 @@ const A3 = (() => {
         if (depth <= zb[i]) continue;
         zb[i] = depth;
         const s = dot(P, f.e1) - f.s0, t = f.wall ? P[2] : dot(P, f.e2) - f.t0;
-        let col = decal(f, s, t) || matColor(f.mat, s, t, f, model.seed);
+        LIT = 0; let col = decal(f, s, t) || matColor(f.mat, s, t, f, model.seed); lb[i] = LIT;
         let snowy = false;
         if (winter && f.roof && !f.nosnow && vn(s / 4, t / 4) + 0.35 > 0.5 && t > 1.5) { col = mul(C.snow, 0.94 + 0.06 * vn(s, t)); snowy = true; }
         let drift = false;
@@ -430,9 +432,11 @@ const A3 = (() => {
     // downsample to the sprite
     const w = x1 - x0, h = y1 - y0, c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
     const g = c.getContext("2d"), im = g.createImageData(c.width, c.height), px = im.data;
+    const lit = [];   // the lit window glass, as runs along the rows [x, y, length] in sprite pixels: drawn warm at night
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
-      let r = 0, gg = 0, b = 0, n = 0;
-      for (let j = 0; j < SS; j++) for (let k = 0; k < SS; k++) { const i = (y * SS + j) * W + (x * SS + k); if (zb[i] > -1e8) { r += cb[i * 3]; gg += cb[i * 3 + 1]; b += cb[i * 3 + 2]; n++; } }
+      let r = 0, gg = 0, b = 0, n = 0, nl = 0;
+      for (let j = 0; j < SS; j++) for (let k = 0; k < SS; k++) { const i = (y * SS + j) * W + (x * SS + k); if (zb[i] > -1e8) { r += cb[i * 3]; gg += cb[i * 3 + 1]; b += cb[i * 3 + 2]; n++; nl += lb[i]; } }
+      if (nl * 2 >= SS * SS) { const L = lit[lit.length - 1]; if (L && L[1] === y && L[0] + L[2] === x) L[2]++; else lit.push([x, y, 1]); }
       if (!n) continue;
       const o = (y * c.width + x) * 4; px[o] = r / n; px[o + 1] = gg / n; px[o + 2] = b / n; px[o + 3] = Math.round(255 * n / (SS * SS));
     }
@@ -458,7 +462,7 @@ const A3 = (() => {
     }
     const an = model.anchor || [0, 0];
     const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
-    return { c, chims, ox: x0 - an[0], oy: y0 - an[1], w, h, shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 };
+    return { c, chims, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 };
   }
 
   // ---------------------------------------------------------------- the buildings
