@@ -3233,12 +3233,14 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
   let best = null;
   const Rs = [1, 0.85, 0.72].map((f) => WARD_R[mk.stage] * f);
   for (const R of Rs) {
-    if (walled) {   // against the wall, bulging out of it
-      const gp = st.poly.map(GP), n = gp.length;
+    for (const ring of walled ? [st.inner || st.poly, st.poly].filter((r, i, a) => a.indexOf(r) === i) : [null]) {
+    if (best) break;
+    if (walled) {   // against the (inner) wall, bulging out of it; against the outer wall only where the inner has no room
+      const gp = ring.map(GP), n = gp.length;
       for (let i = 0; i < n; i++) {
         const a = gp[i], b = gp[(i + 1) % n], L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 30) continue;
         let nx = (b.y - a.y) / L, ny = -(b.x - a.x) / L;
-        const mid = V((a.x + b.x) / 2, (a.y + b.y) / 2); if (pointInPoly(SP(V(mid.x + nx * 6, mid.y + ny * 6)), st.poly)) { nx = -nx; ny = -ny; }
+        const mid = V((a.x + b.x) / 2, (a.y + b.y) / 2); if (pointInPoly(SP(V(mid.x + nx * 6, mid.y + ny * 6)), ring)) { nx = -nx; ny = -ny; }
         for (let t = 0.15; t <= 0.85; t += 0.1) for (const df of [0.6, 0.72]) {
           const e = V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), C = V(e.x + nx * R * df, e.y + ny * R * df);
           const w = tryWard(C, V(-nx, -ny), R); if (!w) continue;
@@ -3259,6 +3261,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
           break;
         }
       }
+    }
     }
     if (best) break;
   }
@@ -3289,6 +3292,17 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
   const face = gd.x < 0 ? "v" : "u";   // its door toward the gate
   world.objects.push({ type: "building", id: "keep", stage: mk.stage, x: Math.round(B.x), y: Math.round(B.y + U / 2), m: mt, variant: hashInt(seed + 77) % 6, face, lm: true, town: st.key });
   for (let k = 0; k < (mk.stage ? 3 + mk.stage * 2 : 0); k++) world.glows.push({ x: B.x + ((k % 3) - 1) * 18, y: B.y - U * 0.3 - Math.floor(k / 3) * 14, s: 0.6 });
+  if (mk.stage >= 1) {   // the court: a well, a cart and its load, barrels, crates and hay by the stables, a practice post
+    const kinds = ["well", "cartload", "barrels", "crates", "haystack", "barrels", "cart", "sacks"], Bg = GP(B);
+    for (let k = 0, n = 0; k < 40 && n < Math.min(kinds.length, 3 + mk.stage * 2); k++) {
+      const a = (hashInt(seed + k * 37) % 628) / 100, r = R * (0.45 + (hashInt(seed + k * 11) % 30) / 100), q = SP(V(C.x + Math.cos(a) * r, C.y + Math.sin(a) * r));
+      if (!inWard(w, q) || polyDist(q, poly.concat([poly[0]])) < 22) continue;
+      if (Math.hypot(GP(q).x - Bg.x, GP(q).y - Bg.y) < 70 * (1 + mk.stage * 0.25)) continue;   // clear of the keep and its ranges
+      if (world.objects.some((o) => o.court && Math.hypot(o.x - q.x, (o.y - q.y) * 2) < 26)) continue;
+      const kind = kinds[n++];
+      world.objects.push({ type: "prop", kind, seed: (seed + k) % 4, x: q.x, y: q.y + 2, px: q.x, py: q.y, rot: hashInt(seed + k) % 2 ? "v" : "", court: true });
+    }
+  }
   (world.wards || (world.wards = [])).push(w);
   const xs = poly.map((q) => q.x), ys = poly.map((q) => q.y);
   world.blockers.push({ x: Math.min(...xs) - 6, y: Math.min(...ys) - 40, w: Math.max(...xs) - Math.min(...xs) + 12, h: Math.max(...ys) - Math.min(...ys) + 46 });
@@ -3314,6 +3328,7 @@ function urbanize(world, S) {
   world.objects = world.objects.filter((o) => {
     if (o.type === "building" || o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill") return true;
     const p = V(o.x, o.y);
+    if (o.court) return true;
     if (wards.some((w) => inWard(w, p, 4))) return false;   // the ward is the keep's own: nothing of the town's in it
     const st = walled.find((s2) => pointInPoly(p, s2.inner)); if (!st || o.square) return true;   // (the garden market's beds stay)
     if (o.type === "bush") return false;

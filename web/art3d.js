@@ -696,6 +696,17 @@ const A3 = (() => {
       u: [awin(k - 2, h * 0.45, 3, 6), awin(k * 0.4, h * 0.78, 3, 6), awin(k * 1.4, h * 0.78, 3, 6)] } });
     if (roofed) { m.box(-k + 3, k - 3, -k + 3, k - 3, h, h + 12, mat, { top: null, dec: { v: [win(k - 5, h + 3, 3, 5), win(k + 1, h + 3, 3, 5)], u: [win(k - 3, h + 3, 3, 5)] } }); m.pyramid(-k + 3, k - 3, -k + 3, k - 3, h + 12, k * 0.9, { k: "slate" }, 1.5); }
     crenel(m, sq(-k, k, -k, k), h, mat, 5.5);
+    const band = { k: mat.k, c: mat.c.map((x) => Math.min(255, x + 14)) };
+    for (const z of [h * 0.36, h * 0.66]) m.box(-k - 0.8, k + 0.8, -k - 0.8, k + 0.8, z, z + 1.6, band, { top: null });   // string courses
+    m.box(-k - 1.2, k + 1.2, -k - 1.2, k + 1.2, h - 4, h, band);   // the parapet, corbelled out a little
+    for (const t of [-0.5, 0.5]) {   // pilaster buttresses up each face, thicker at the foot
+      m.box(t * k - 2.5, t * k + 2.5, k, k + 2.4, 0, h - 5, mat, { top: null }); m.box(k, k + 2.4, t * k - 2.5, t * k + 2.5, 0, h - 5, mat, { top: null });
+      m.box(t * k - 3.5, t * k + 3.5, k, k + 4, 0, 9, mat); m.box(k, k + 4, t * k - 3.5, t * k + 3.5, 0, 9, mat);
+    }
+    if (!roofed) {   // the lord's banner on its pole above the roof
+      m.box(-0.6, 0.6, -0.6, 0.6, h, h + 26, { k: "planks", c: [80, 62, 44] });
+      m.box(0.6, 11, -0.4, 0.4, h + 17, h + 25, { k: "flat", c: [158, 38, 36] }, { top: null });
+    }
     for (const [cu, cv] of [[-k, -k], [k, -k], [k, k], [-k, k]]) {   // corner turrets, corbelled out at the top
       m.prism(cu, cv, 3.6, 3.6, h - 10, h + 6, 8, mat); m.cone(cu, cv, 4.6, h + 6, 8, 8, { k: "slate" });
     }
