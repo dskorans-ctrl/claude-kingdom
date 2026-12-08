@@ -65,6 +65,8 @@ const A3 = (() => {
   };
   // the texture's detail, recoloured so that its average is base
   const texTint = (k, x, y, base) => { const T = TEX.t[k], c = texAt(k, x, y); return base ? [c[0] * base[0] / T.mean[0], c[1] * base[1] / T.mean[1], c[2] * base[2] / T.mean[2]] : c; };
+  // moss tints a roof rather than covering it: it takes the moss's hue at the tile's own brightness, so courses and gaps still show
+  const mossOn = (c, mc, a) => { const l = (c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15) / 100; return mix(c, mul(mc, Math.max(0.45, Math.min(1.35, l))), a); };
   const hasTex = (k) => TEX.ready && !!TEX.t[k];
 
   // ---------------------------------------------------------------- materials: albedo at a point on a face
@@ -113,7 +115,7 @@ const A3 = (() => {
       if (rs > 0.64) c = mul(c, 1 - (rs - 0.64) * 0.55);
       if (WEAR > 0.2) {
         const mo = vn(s / 5 + seed * 0.9, t / 4 + 1);   // moss spreading in cushions over the roof
-        if (mo > 0.68 - 0.16 * WEAR) c = mix(c, vn(s * 2, t * 2) > 0.5 ? [92, 106, 58] : [118, 124, 70], Math.min(0.6, (mo - 0.68 + 0.16 * WEAR) * 3) * WEAR);
+        if (mo > 0.68 - 0.16 * WEAR) c = mossOn(c, vn(s * 2, t * 2) > 0.5 ? [92, 106, 58] : [118, 124, 70], Math.min(0.5, (mo - 0.68 + 0.16 * WEAR) * 3) * WEAR);
         if (k !== "thatch" && hash(Math.floor(s / 4.4) * 13 + Math.floor(t / 3.8), seed + 7) > 0.985 - 0.035 * WEAR) c = mul(c, 0.5);   // a slipped tile, the dark batten showing
       }
     }
@@ -194,7 +196,8 @@ const A3 = (() => {
       const streak = vn(s / 2.2, t / 26);                                                   // rain streaks and soot down the slope
       if (streak > 0.68) c = mul(c, 1 - (streak - 0.68) * 0.9);
       const mz = vn(s / 7, t / 7) * 0.7 + vn(s / 2, t / 2) * 0.3, mt = m.moss ? 0.5 : k === "slate" ? 0.72 : 0.64;
-      if (mz > mt && t < (f.t1 || 99) * 0.7) c = mix(c, [92, 104, 60], Math.min(0.6, (mz - mt) * 2.2));   // moss, low on the roof
+      const lo = f.t1 ? Math.max(0, 1 - t / (f.t1 * 0.75)) : 1;                               // moss, thickest along the eaves and thinning up the slope
+      if (mz > mt - 0.08 * lo && lo > 0) c = mossOn(c, [92, 104, 60], Math.min(0.5, (mz - mt + 0.08 * lo) * 2.2) * (0.4 + 0.6 * lo));
       return c;
     }
     if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
