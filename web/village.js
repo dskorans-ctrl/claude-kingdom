@@ -137,12 +137,15 @@ function aoSprite() {   // on snow the shade is a cool blue, as shadow on snow i
   gr.addColorStop(0, `rgba(${k},${w ? 0.6 : 0.85})`); gr.addColorStop(0.55, `rgba(${k},${w ? 0.34 : 0.5})`); gr.addColorStop(1, `rgba(${k},0)`);
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); aoCanvas = c; return c;
 }
+// people stand a fifth larger than the scale the houses are built to, so they read beside the stalls and doors (the
+// way painted maps always cheat their figures up), scaled about their feet
+const FIG_K = 1.2;
 // a person's shadow: a soft little stroke laid on the ground away from the sun, dark at the feet
 // a person: the painted 3D figure (body from the row, unless given; tone from the row), or the old pixel sheet while it is being made
 function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = pose) {
   A3.detail(sharp ? "hi" : "lo");
   const sp = A3.figure(body ?? Math.floor(row / 6) % 3, row % 6, figPose, !!flip, ss);
-  if (sp) { ctx.drawImage(sp.c, x + sp.ox, y + sp.oy, sp.w, sp.h); return; }
+  if (sp) { ctx.drawImage(sp.c, x + sp.ox * FIG_K, y + sp.oy * FIG_K, sp.w * FIG_K, sp.h * FIG_K); return; }
   if (!sheet.complete) return;
   if (flip) { ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.drawImage(sheet, pose * 34, row * 34, 34, 34, -17, -32, 34, 34); ctx.restore(); }
   else ctx.drawImage(sheet, pose * 34, row * 34, 34, 34, x - 17, y - 32, 34, 34);
@@ -150,7 +153,7 @@ function drawFig(ctx, sheet, row, pose, x, y, flip, ss, sharp, body, figPose = p
 function figShadow(ctx, x, y, day) {
   if (day < 0.15) return;
   const ao = aoSprite(); ctx.save(); ctx.globalAlpha = (0.2 + 0.3 * day); ctx.translate(x, y); ctx.rotate(0.38);
-  ctx.drawImage(ao, -3, -2.2, 15, 4.4); ctx.drawImage(ao, -2.5, -1.6, 6, 3.2); ctx.restore();
+  ctx.scale(FIG_K, FIG_K); ctx.drawImage(ao, -3, -2.2, 15, 4.4); ctx.drawImage(ao, -2.5, -1.6, 6, 3.2); ctx.restore();
 }
 const STAGED = new Set(["church", "keep", "dock", "mine"]), stageOf = (o) => STAGED.has(o.id) ? o.stage || 0 : 0;
 function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
