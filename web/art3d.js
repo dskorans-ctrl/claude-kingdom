@@ -1710,6 +1710,8 @@ const A3 = (() => {
 
   // ---------------------------------------------------------------- caches and the public face
   const cache = new Map();
+  // a sprite let go: its canvases emptied at once, so the graphics memory comes back now and not whenever they are collected
+  const free = (sp) => { if (sp) for (const v of Object.values(sp)) if (v instanceof HTMLCanvasElement) v.width = v.height = 0; };
   let deadline = Infinity;   // sprites are built a few at a time, so a new view never stalls a frame for long
   const get = (key, make) => { key = OUT + key; let v = cache.get(key); if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); } return v; };
   const metaCache = new Map();
@@ -1735,7 +1737,9 @@ const A3 = (() => {
     frameStart: (ms) => { deadline = performance.now() + ms; },
     // let go of every picture made for another season: kept, they pile up with each change of season until the browser
     // has no room left for new ones, and the map comes up as bare ground and lamps
-    purge: (keep) => { const other = ["spring", "summer", "autumn", "winter"].filter((s) => s !== keep); for (const k of [...cache.keys()]) if (!k.includes(keep) && other.some((s) => k.includes(s))) cache.delete(k); },
+    purge: (keep) => { const other = ["spring", "summer", "autumn", "winter"].filter((s) => s !== keep); for (const k of [...cache.keys()]) if (!k.includes(keep) && other.some((s) => k.includes(s))) { free(cache.get(k)); cache.delete(k); } },
+    // every picture drawn again from scratch (the browser threw its canvases away when it ran short of graphics memory)
+    clear: () => cache.clear(),
     pending: () => performance.now() > deadline,
     building: (id, stage, variant, face, season, level = 0, wear = 0) => get(`b${id}|${stage}|${variant}|${face}|${season}|${level}|${wear}`, () => {
       let m = building3(modelOf(id, stage, variant), level);

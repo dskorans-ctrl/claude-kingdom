@@ -87,7 +87,8 @@ function neutralOf(img, k) {
   for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, Math.min(255, 128 + (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 - m) * k)); d[i] = d[i + 1] = d[i + 2] = v; }
   g.putImageData(im, 0, 0); return c;
 }
-for (const d of DETAIL) { const im = new Image(); d.img = im; d.ok = false; im.onload = () => { if (d.neutral) d.img = neutralOf(im, d.neutral); d.ok = true; liveKey = ""; }; im.src = d.src; }
+const loadDetail = () => { for (const d of DETAIL) { const im = new Image(); d.img = im; d.ok = false; im.onload = () => { if (d.neutral) d.img = neutralOf(im, d.neutral); d.ok = true; liveKey = ""; }; im.src = d.src; } };
+loadDetail();
 let detailTmp = null, liveDetail = null, liveKey = "";
 // paint every ready layer into t (a canvas as big as the target, transform M), masked
 function detailInto(t, M, gr, sx, sy, ex, ey) {
@@ -163,7 +164,7 @@ const clock = { forcedSeason: params.get("season") || "", forcedHour: params.has
 const SEASONS = ["spring", "summer", "autumn", "winter"];
 const TIMES = { morning: 8, day: 13, evening: 18.6, night: 22 };
 const settings = (() => {
-  const d = { seasons: "match", seasonLock: "summer", time: "match", timeLock: "day" };
+  const d = { seasons: "match", seasonLock: "summer", time: "match", timeLock: "day", weather: "auto" };
   try { return { ...d, ...JSON.parse(localStorage.getItem("kv-settings") || "{}") }; } catch (e) { return d; }
 })();
 const saveSettings = () => { try { localStorage.setItem("kv-settings", JSON.stringify(settings)); } catch (e) { /* private browsing: kept for this visit */ } };
@@ -185,6 +186,25 @@ function hour() {
 }
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 function daylight() { const h = hour(); if (h < 5 || h >= 20) return 0; if (h < 7.5) return smooth(5, 7.5, h); if (h >= 17.5) return 1 - smooth(17.5, 20, h); return 1; }
+// ---- the weather: clear, wet (rain; snow in winter) or a storm (thunder and rain; a blizzard in winter). "auto" draws a
+// new spell every three hours from the date, the same on every screen; the settings or ?weather= can keep one
+//   weather.k eases towards the spell's strength (0 clear, 0.5 wet, 1 storm), so a change rolls in over half a minute
+const WEATHERS = ["clear", "wet", "storm"];
+function weatherKind() {
+  const f = params.get("weather") || (settings.weather !== "auto" ? settings.weather : "");
+  if (WEATHERS.includes(f)) return f;
+  const blk = Math.floor(Date.now() / (3 * 3600e3)), r = (hashStr("wx" + blk) % 1000) / 1000, ss = season();
+  const wet = ss === "winter" ? 0.4 : ss === "autumn" ? 0.38 : ss === "spring" ? 0.32 : 0.22, storm = ss === "summer" ? 0.1 : 0.12;
+  return r < storm ? "storm" : r < storm + wet ? "wet" : "clear";
+}
+const wxName = () => { const k = weatherKind(), w = season() === "winter"; return k === "storm" ? (w ? "blizzard" : "thunderstorm") : k === "wet" ? (w ? "snow" : "rain") : w ? "light snow" : "clear"; };
+const overcast = () => window.kvPlain ? 0 : Math.round(Math.max(0, weather.k) * 4) / 4;   // 0, 0.25 .. 1: how far cloud has dimmed the sun's shadows
+const weather = { k: -1, kind: "clear", flash: 0, nextBolt: 4, bolt: null };
+function weatherTick(dt) {
+  weather.kind = weatherKind();
+  const goal = weather.kind === "storm" ? 1 : weather.kind === "wet" ? 0.5 : 0;
+  weather.k = weather.k < 0 ? goal : weather.k + (goal - weather.k) * (1 - Math.exp(-dt / 8));
+}
 function ambient() {
   const k = daylight(), day = [255, 255, 255], dusk = [255, 199, 158];
   const night = season() === "winter" ? [82, 97, 158] : [64, 79, 133];
@@ -282,7 +302,7 @@ function fillSettings() {
     const k = b.dataset.k, v = b.dataset.v;
     b.classList.toggle("on", k === "seasonLock" ? settings.seasons === "lock" && settings.seasonLock === v : k === "timeLock" ? settings.time === "lock" && settings.timeLock === v : settings[k] === v);
   }
-  const now = setEl.querySelector("#setnow"); if (now) now.textContent = `Now: ${season()}, ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}`;
+  const now = setEl.querySelector("#setnow"); if (now) now.textContent = `Now: ${season()}, ${wxName()}, ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}`;
 }
 function setSettings(ch) {
   const was = season();
@@ -4164,7 +4184,78 @@ let world = null, mode = "overview", villageKey = "", sig = "";
 const cam = { x: 0, y: 0, zoom: 1, target: 1, ax: 0, ay: 0, awx: 0, awy: 0 };
 const villagers = new Map();   // settlement key -> Villager[]
 const camMemory = {};
-const flakes = Array.from({ length: 220 }, (_, i) => ({ x: Math.random(), y: Math.random(), s: 1 + (i % 3), v: 0.03 + Math.random() * 0.04 }));
+const flakes = Array.from({ length: 700 }, (_, i) => ({ x: Math.random(), y: Math.random(), s: 1 + (i % 3), v: 0.03 + Math.random() * 0.04, ph: Math.random() * 6.3 }));
+const drops = Array.from({ length: 520 }, () => ({ x: Math.random(), y: Math.random(), l: 0.6 + Math.random() * 0.8, v: 1.1 + Math.random() * 0.6 }));
+const splashes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), t: Math.random() }));
+// the weather over the picture, in screen space: grey skies, rain or snow, and in a storm the lightning
+function drawWeather(ctx, ss, dt, dpr) {
+  const wk = weather.k, W = cv.width, H = cv.height, winter = ss === "winter";
+  if (wk > 0.02) {   // the sky closes over: greyer and darker, most in a storm
+    ctx.globalCompositeOperation = "multiply";
+    const g = winter ? [255 - 40 * wk, 255 - 34 * wk, 255 - 22 * wk] : [255 - 92 * wk, 255 - 86 * wk, 255 - 70 * wk];
+    ctx.fillStyle = `rgb(${g.map(Math.round)})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  if (winter) {   // snow: a few flakes on a clear day, a steady fall when wet, a blizzard driven sideways in a storm
+    const n = Math.round(70 + 330 * Math.min(1, wk * 2) + 300 * Math.max(0, wk * 2 - 1)), wind = 0.15 + 1.6 * Math.max(0, wk * 2 - 1), sp = 1 + 1.5 * Math.max(0, wk * 2 - 1);
+    if (wk > 0.55) {   // the whiteout, and gusts: broad veils of blown snow sweeping across
+      const b = (wk - 0.5) * 2, t = performance.now() / 1000;
+      ctx.fillStyle = `rgba(232,238,246,${0.16 * b})`; ctx.fillRect(0, 0, W, H);
+      for (let i = 0; i < 5; i++) {
+        const gx = ((t * (0.05 + i * 0.013) + i * 0.37) % 1.6 - 0.3) * W, gy = (0.15 + 0.19 * i + 0.05 * Math.sin(t * 0.3 + i)) * H, r = (0.25 + 0.06 * i) * Math.max(W, H);
+        const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, r); gr.addColorStop(0, `rgba(240,244,250,${0.3 * b})`); gr.addColorStop(1, "rgba(240,244,250,0)");
+        ctx.save(); ctx.translate(gx, gy); ctx.scale(1.8, 0.55); ctx.translate(-gx, -gy); ctx.fillStyle = gr; ctx.fillRect(gx - r, gy - r, 2 * r, 2 * r); ctx.restore();
+      }
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    for (let i = 0; i < n; i++) {
+      const f = flakes[i]; f.y += f.v * sp * dt; f.x += (f.v * wind + 0.004 * Math.sin(f.ph += dt * 1.7)) * dt;
+      if (f.y > 1) { f.y -= 1; f.x = Math.random(); }
+      const x = ((f.x % 1) + 1) % 1;
+      if (wind > 1) { ctx.globalAlpha = 0.35 + 0.15 * f.s; ctx.fillRect(Math.round(x * W) - f.s * dpr * 2, Math.round(f.y * H + 3 * Math.sin(f.ph)), f.s * dpr * (1.5 + wind * 1.2 * (0.5 + 0.5 * Math.sin(f.ph * 0.7 + i))), Math.max(1, f.s * dpr * 0.8)); ctx.globalAlpha = 1; }
+      else ctx.fillRect(Math.round(x * W), Math.round(f.y * H), f.s * dpr, f.s * dpr);
+    }
+    return;
+  }
+  if (wk > 0.25) {   // rain: long slanted streaks, and small rings where the drops land
+    const n = Math.round(drops.length * Math.min(1, (wk - 0.25) * 1.35)), slant = 0.18 + 0.22 * wk, L = (14 + 14 * wk) * dpr;
+    ctx.strokeStyle = `rgba(205,215,230,${0.22 + 0.16 * wk})`; ctx.lineWidth = dpr; ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const d = drops[i]; d.y += d.v * dt; d.x += d.v * slant * dt * H / W;
+      if (d.y > 1) { d.y -= 1; d.x = Math.random(); }
+      const x = (((d.x % 1) + 1) % 1) * W, y = d.y * H, l = L * d.l;
+      ctx.moveTo(x, y); ctx.lineTo(x - l * slant, y - l);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(215,225,238,0.35)"; ctx.beginPath();
+    for (let i = 0; i < Math.round(splashes.length * wk); i++) {
+      const sp = splashes[i]; sp.t += dt * 3; if (sp.t > 1) { sp.t = 0; sp.x = Math.random(); sp.y = Math.random(); }
+      const r = (1 + sp.t * 4) * dpr; ctx.moveTo(sp.x * W + r, sp.y * H); ctx.ellipse(sp.x * W, sp.y * H, r, r * 0.45, 0, 0, 6.283);
+    }
+    ctx.stroke();
+  }
+  if (wk > 0.8) {   // lightning: now and then a bolt and the land lit white for a moment, flickering twice
+    weather.nextBolt -= dt;
+    if (weather.nextBolt < 0) {
+      weather.nextBolt = 5 + Math.random() * 13; weather.flash = 1;
+      const pts = []; let x = W * (0.15 + Math.random() * 0.7), y = -10; const end = H * (0.25 + Math.random() * 0.4);
+      while (y < end) { pts.push([x, y]); y += (12 + Math.random() * 22) * dpr; x += (Math.random() - 0.5) * 34 * dpr; }
+      pts.push([x, y]); weather.bolt = pts;
+    }
+  }
+  if (weather.flash > 0) {
+    const f = weather.flash, a = f > 0.7 ? 0.55 * f : f > 0.5 ? 0.1 : 0.35 * f;   // a flash, a dip, a second flash fading
+    ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(215,225,255,${a})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+    if (f > 0.45 && weather.bolt) {
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (const [lw, c] of [[7, "rgba(170,190,255,0.35)"], [2.2, "rgba(245,248,255,0.95)"]]) {
+        ctx.strokeStyle = c; ctx.lineWidth = lw * dpr; ctx.beginPath(); weather.bolt.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+      }
+    }
+    weather.flash = Math.max(0, f - dt * 2.6);
+  }
+}
 let glowTex = null;
 
 function viewSize() { return V(cv.clientWidth, cv.clientHeight); }
@@ -4201,6 +4292,36 @@ function loader(show, p, text) {
 }
 const sceneKey = (m, k) => (m === "overview" ? "__overview__" : k);
 let lastSeason = null;
+// ---- graphics memory. The map's pictures are thousands of canvases; when the browser runs short of graphics memory it
+// throws whole canvases away (they come back blank), and the map shows as bare colour with only the lamps lit. So the
+// old season's big canvases are emptied the moment a new season is on show, and if canvases are lost anyway, everything
+// drawn is drawn again
+const emptyCanvases = (o) => { if (o instanceof HTMLCanvasElement) o.width = o.height = 0; else if (o) for (const v of Object.values(o)) if (v instanceof HTMLCanvasElement) v.width = v.height = 0; };
+function freeWorld(W) {
+  emptyCanvases(W.ground); emptyCanvases(W.fullGround);
+  if (W.patches) { for (const P of W.patches.values()) emptyCanvases(P.g); W.patches.clear(); }
+  if (W.tiles) { for (const t of W.tiles.map.values()) emptyCanvases(t); W.tiles = null; }
+  for (const t of W.terrain || []) emptyCanvases(t);
+}
+let lostTimer = 0, lostCount = 0;
+function canvasesLost() {
+  lostCount++;
+  if (lostTimer) return; lostTimer = setTimeout(() => {   // once the losses stop: draw it all again
+    lostTimer = 0; A3.clear(); mountCache.clear(); aoCanvas = null; glowTex = null; detailTmp = detailTmpB = liveDetail = null; liveKey = ""; loadDetail();
+    for (const [k, W2] of [...sceneCache]) if (W2 !== world) { freeWorld(W2); sceneCache.delete(k); }
+    const W = world; if (!W) return;
+    if (W.patches) W.patches.clear(); W.tiles = null;
+    if (W.ground) W.ground.season = "";   // the next frame paints the ground (and the mountains) again
+    window.kvLost = (window.kvLost || 0) + 1;
+  }, 400);
+}
+{ const gc = HTMLCanvasElement.prototype.getContext;   // hear of every 2D canvas that is lost
+  HTMLCanvasElement.prototype.getContext = function (type, opts) {
+    const c = gc.call(this, type, opts);
+    if (c && type === "2d" && !this._kvLost) { this._kvLost = true; this.addEventListener("contextlost", canvasesLost); }
+    return c;
+  };
+}
 const sceneCache = new Map(), inflight = new Map();   // built scenes, most recent last; scenes being built
 // build one scene in slices; progress(p, text) if someone is watching
 async function buildScene(m, k, progress) {
@@ -4272,6 +4393,7 @@ function swapTo(W, m, k, how = {}) {
   world = W; sig = W.sig;
   if (W.season && W.season !== lastSeason) {   // a new season on show: the pictures of the old one go
     lastSeason = W.season; A3.purge(W.season);
+    if (from && from !== W && from.season !== W.season) freeWorld(from);
     for (const k of [...mountCache.keys()]) if (!k.endsWith("," + W.season)) mountCache.delete(k);
     for (const [k2, W2] of [...sceneCache]) if (W2 !== W && W2.season !== W.season) sceneCache.delete(k2);
   }
@@ -4305,10 +4427,14 @@ async function goTo(m, k, how = {}) {
       const t0 = document.title; document.title = "✓ Ready · " + t0;
       document.addEventListener("visibilitychange", function back() { if (!document.hidden) { document.title = t0; document.removeEventListener("visibilitychange", back); } });
     }
-    const raf = () => new Promise((r) => requestAnimationFrame(r));
-    for (let i = 0, t = performance.now(), quick = 0; i < 120 && quick < 3; i++) { await raf(); const n = performance.now(); quick = n - t < 40 ? quick + 1 : 0; t = n; }
+    await settle();
   }
   loader(false);
+}
+// wait while the new scene's sprites are built, a few each frame: the frames come slow until they are all done
+async function settle() {
+  const raf = () => new Promise((r) => requestAnimationFrame(r));
+  for (let i = 0, t = performance.now(), quick = 0; i < 120 && quick < 3; i++) { await raf(); const n = performance.now(); quick = n - t < 40 ? quick + 1 : 0; t = n; }
 }
 // the scene on show has changed (new data, or the season): build it again in the background and swap it in in place
 async function rebuild(opts = {}) {
@@ -4318,9 +4444,11 @@ async function rebuild(opts = {}) {
   sceneCache.delete(sceneKey(m, k));
   building = true;
   const W = await sceneFor(m, k, opts.overlay ? (p, t) => loader(true, p, t) : null);
-  building = false; loader(false);
-  if (token !== buildToken || !W) return;
+  building = false;
+  if (token !== buildToken || !W) { loader(false); return; }
   swapTo(W, m, k, { keepCam: true, fade: !!opts.overlay });
+  if (opts.overlay) { loader(true, 1, "Lighting the lamps"); await settle(); }   // a new season: every sprite is drawn afresh, so the cover stays until they are
+  if (token === buildToken) loader(false);
 }
 async function finishGround(W) {
   const g = W.fullGround; if (!g || W.painting) return;
@@ -4438,7 +4566,7 @@ function trackFocus() {
 function refreshUI() {
   const live = data.villages.reduce((s, v) => s + (v.live | 0), 0);
   if (SIM) { const d = simDay(), M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]; ui.clock.textContent = `Simulation  ·  ${M[Math.min(11, Math.floor(d / 30.42))]}, day ${Math.min(365, Math.floor(d) + 1)} of 365  ·  ${data.villages.length} projects`; }
-  else ui.clock.textContent = `${season()[0].toUpperCase() + season().slice(1)}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
+  else ui.clock.textContent = `${season()[0].toUpperCase() + season().slice(1)}  ·  ${wxName()}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
   if (!villageKey) {
     ui.t1.textContent = "The Kingdom of Claude";
     ui.t2.textContent = `${data.villages.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}`;
@@ -4623,7 +4751,7 @@ class Tiles {
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
     greenShade(g, list, day, (o) => spriteFor(o, ss), 0.85);
-    g.globalAlpha = 0.38 + 0.42 * day;
+    g.globalAlpha = (0.38 + 0.42 * day) * (1 - 0.75 * overcast());   // under cloud the sun's shadows fade to a soft trace
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp || !sp.shadow) continue;
       const [x, y] = objAt(o), sd = (o.type === "forest" || o.type === "bush") && o.flip && sp.flipShadow ? sp.flipShadow : sp;
@@ -4639,7 +4767,7 @@ class Tiles {
   }
   // draw the tiles covering the view (world units); paints missing ones within a time budget, coarser ones stand in
   draw(ctx, view, s, ss) {
-    const day = Math.round(daylight() * 8) / 8, key = ss + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day;   // repainted as the season, the ground or the light changes
+    const day = Math.round(daylight() * 8) / 8, key = ss + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day + "|" + overcast();   // repainted as the season, the ground or the light changes
     if (key !== this.key || !this.grid) { this.map.clear(); if (!this.grid || !this.key.startsWith(ss + "|")) this.index(ss); this.key = key; this.day = day; }
     const L = Math.pow(2, Math.min(0, Math.ceil(Math.log2(Math.max(1 / 16, s))))), t0 = performance.now();
     const tilesAt = (lv) => { const Tw = TILE_PX / lv, out = []; for (let ty = Math.floor(view.y / Tw); ty <= Math.floor((view.y + view.h) / Tw); ty++) for (let tx = Math.floor(view.x / Tw); tx <= Math.floor((view.x + view.w) / Tw); tx++) out.push([lv, tx, ty]); return out; };
@@ -4715,7 +4843,7 @@ function draw(dt, dpr, vs) {
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
-  A3.frameStart(window.kvFull ? 1e9 : 10);   // a few sprites a frame, so moving stays smooth while detail fills in; kvFull: the picture service wants every sprite in this frame
+  A3.frameStart(window.kvFull ? 1e9 : loaderEl.style.display === "flex" ? 60 : 10);   // (behind the loading cover, many at once)   // a few sprites a frame, so moving stays smooth while detail fills in; kvFull: the picture service wants every sprite in this frame
   const sharp = s > 1.2;   // more than one screen pixel per world unit: the quick sprites would look soft
   const spriteOf0 = (o) => {
     if (sharp) { A3.detail("hi"); const sp = spriteFor(o, ss); if (sp) return sp; }
@@ -4742,7 +4870,7 @@ function draw(dt, dpr, vs) {
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   greenShade(ctx, list, day, spriteOf);
-  ctx.globalAlpha = 0.4 + 0.36 * day;   // cast shadows: clear, but open enough to see the ground through
+  ctx.globalAlpha = (0.4 + 0.36 * day) * (1 - 0.75 * overcast());   // cast shadows: clear, but open enough to see the ground through; faint under cloud
   for (const o of list) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
@@ -4770,7 +4898,7 @@ function draw(dt, dpr, vs) {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
         A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
-        if (sp.shadow) { ctx.globalAlpha = 0.3 + 0.28 * day; ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
+        if (sp.shadow) { ctx.globalAlpha = (0.3 + 0.28 * day) * (1 - 0.75 * overcast()); ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
         ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
       } else {   // a traveller on foot, a pack on the back and a staff in hand
         figShadow(ctx, x, y, day);
@@ -4804,7 +4932,7 @@ function draw(dt, dpr, vs) {
   if (day > 0.05 && day < 1) { ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = `rgba(255,170,90,${0.35 * (1 - Math.abs(day - 0.5) * 2)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   if (day > 0.5) { ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(200,205,190,${0.06 + 0.06 * (cam.zoom < 0.5 ? 1 : 0)})`; ctx.fillRect(0, 0, cv.width, cv.height); }
   // a sunny grade: fuller colour and a little more punch by day (a CSS filter on the canvas costs nothing to draw)
-  { const f = day > 0.5 ? "sepia(0.1) saturate(1.04) contrast(1.15) brightness(1.04)" : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
+  { const wq = window.kvPlain ? 0 : Math.round(Math.max(0, weather.k) * 10) / 10, f = day > 0.5 ? `sepia(0.1) saturate(${(1.04 - 0.3 * wq).toFixed(2)}) contrast(${(1.15 - 0.08 * wq).toFixed(2)}) brightness(1.04)` : wq > 0 ? `saturate(${(1 - 0.25 * wq).toFixed(2)})` : "none"; if (cv.style.filter !== f) cv.style.filter = f; }
   if (day > 0.5) {   // a warm key
     ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = "rgba(255,230,170,0.12)"; ctx.fillRect(0, 0, cv.width, cv.height);
     if (!window.kvPlain) { // the light comes from the north-west: a touch warmer and brighter up there, cooler towards the far corner
@@ -4838,10 +4966,7 @@ function draw(dt, dpr, vs) {
   // the picture service (kvPlain) takes the map in pieces laid side by side: nothing tied to the screen, which would
   // band where they meet (the corners darkened, the falling snow)
   if (!window.kvPlain) { ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height); }
-  if (ss === "winter" && !window.kvPlain) {
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    for (const f of flakes) { f.y += f.v * dt; f.x += f.v * 0.15 * dt; if (f.y > 1) { f.y -= 1; f.x = Math.random(); } ctx.fillRect(Math.round((f.x % 1) * cv.width), Math.round(f.y * cv.height), f.s * dpr, f.s * dpr); }
-  }
+  if (!window.kvPlain) { weatherTick(dt); drawWeather(ctx, ss, dt, dpr); }
   // the towns' names, while you look at the map from afar
   for (const st of world.settlements) {
     const el = tags.get(st.key); if (!el) continue;
