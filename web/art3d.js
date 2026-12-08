@@ -1027,7 +1027,7 @@ const A3 = (() => {
   function figureModel(body, tone, pose) {
     const m = new Model(5000 + body * 100 + tone * 10 + pose), CT = body === 2 ? CLOTH[(tone + 3) % 6] : CLOTH[tone], cl = clo(CT), over = clo(OVER[(tone + body) % 6]), dk = fl(mul(CT, 0.62)), slv = clo(mul(CT, 0.8)), skin = fl(SKIN[(tone + body) % 3]);
     const hair = fl(HAIR[(tone * 3 + body) % 4]), hose = fl(tone % 2 ? [74, 60, 46] : [96, 84, 66]), shoe = fl([52, 40, 32]), wood = fl([128, 96, 62]), stoneM = { k: "stone", c: [150, 144, 132] };
-    const woman = body === 2, sit = pose === 2, walk = pose === 0 || pose === 1 || pose === 4 || pose === 5, ph = pose === 1 ? -1 : 1, st = walk ? ph * 1.1 : 0;
+    const woman = body === 2, sit = pose === 2, walk = [0, 1, 4, 5, 9, 10, 11, 12, 17, 18, 25, 26].includes(pose), ph = [1, 10, 12, 18, 26].includes(pose) ? -1 : 1, st = walk ? ph * 1.1 : 0;
     const hip = sit ? 1.6 : 6, dz = hip - 6;   // a seated figure drops onto its haunches
     // legs
     if (sit) { for (const sd of [-0.65, 0.65]) { limb(m, [0, sd, 1.4], [3.4, sd, 1.2], 1.15, hose); limb(m, [3.4, sd, 1.2], [3.8, sd, 0.2], 1.1, hose); limb(m, [3.6, sd, 0.3], [4.6, sd, 0.3], 0.9, shoe); } }
@@ -1066,6 +1066,46 @@ const A3 = (() => {
     } else if (pose === 5) {   // a stone held to the chest
       arm(1, [1.8, 0.9, 7.6], [0.9, 1.7, 8.2]); arm(-1, [1.8, -0.9, 7.6], [0.9, -1.7, 8.2]);
       blob(m, [2.4, 0, 7.4], 1.4, 1.6, 1.2, stoneM, 6, 3);
+    } else if (pose >= 9 && pose <= 12) {   // walking out to work, an axe (9, 10) or a pick (11, 12) over the shoulder
+      const iron = fl([96, 94, 92]);
+      arm(1, [1.4, 1.6, 9.9 + dz], [0.6, 2.1, 8.4 + dz]); arm(-1, [st * 0.8 + 0.2, -2.15, 5.7]);
+      limb(m, [1.6, 1.5, 10.0], [-3.4, 1.5, 12.2], 0.35, wood);
+      if (pose <= 10) m.face([[-3.0, 1.5, 11.7], [-4.4, 1.5, 11.4], [-4.6, 1.5, 13.6], [-3.4, 1.5, 13.2]], iron, [-3.8, 0, 12.4], FIG);
+      else limb(m, [-4.2, 1.5, 10.6], [-2.9, 1.5, 13.8], 0.42, iron);
+    } else if (pose === 13 || pose === 14) {   // felling: the axe swung up over the head (13), then into the trunk (14)
+      const iron = fl([96, 94, 92]), up = pose === 13, h = up ? [0.2, 0, 13.4] : [3.0, 0, 7.2], e = up ? [-1.8, 0, 15.8] : [6.0, 0, 5.4];
+      arm(1, [h[0], 0.4, h[2]], up ? [0.3, 1.6, 11.6] : [1.4, 1.6, 8.6]); arm(-1, [h[0], -0.4, h[2] - 0.2], up ? [0.3, -1.6, 11.4] : [1.4, -1.6, 8.4]);
+      limb(m, h, e, 0.35, wood);
+      const bx = e[0], bz = e[2]; m.face([[bx - 0.3, 0, bz - 0.9], [bx + 1.2, 0, bz - 1.3], [bx + 1.3, 0, bz + 1.1], [bx - 0.3, 0, bz + 0.7]].map((q) => up ? [q[0] - 0.4, q[1], q[2]] : q), iron, [bx, -1, bz], FIG);
+    } else if (pose === 17 || pose === 18) {   // a hunter walking: bow in the left hand, a quiver on the back
+      arm(-1, [0.6, -2.3, 6.0]); arm(1, [-st * 0.8 + 0.2, 2.15, 5.7]);
+      limb(m, [0.9, -2.5, 3.0], [1.4, -2.5, 6.0], 0.3, wood); limb(m, [1.4, -2.5, 6.0], [0.9, -2.5, 9.0], 0.3, wood);
+      limb(m, [-1.6, 0.6, 6.4], [-2.0, 0.9, 10.8], 0.75, fl([110, 76, 44]));
+    } else if (pose === 19) {   // drawing the bow, an arrow on the string
+      arm(-1, [4.2, -0.4, 9.4], [2.0, -1.6, 9.4]); arm(1, [0.4, 0.6, 9.6], [1.6, 1.7, 9.2]);
+      limb(m, [4.0, -0.4, 6.6], [4.7, -0.4, 9.4], 0.3, wood); limb(m, [4.7, -0.4, 9.4], [4.0, -0.4, 12.2], 0.3, wood);
+      limb(m, [4.0, -0.4, 6.7], [0.5, 0.4, 9.5], 0.08, fl([210, 200, 180])); limb(m, [0.5, 0.4, 9.5], [4.0, -0.4, 12.1], 0.08, fl([210, 200, 180]));
+      limb(m, [0.4, 0.3, 9.5], [5.6, -0.4, 9.4], 0.16, fl([150, 120, 84]));
+      limb(m, [-1.6, 0.6, 6.4], [-2.0, 0.9, 10.8], 0.75, fl([110, 76, 44]));
+    } else if (pose === 20) {   // a tankard raised
+      arm(1, [1.2, 1.0, 12.6], [0.6, 1.9, 10.8]); arm(-1, [0.8, -2.2, 7.4], [-0.4, -2.4, 8.6]);
+      blob(m, [1.4, 1.0, 13.3], 0.7, 0.7, 0.9, fl([150, 142, 128]), 6, 3); blob(m, [1.4, 1.0, 14.1], 0.6, 0.6, 0.3, fl([236, 226, 200]), 6, 2);
+    } else if (pose === 21 || pose === 22) {   // at the anvil: the hammer up (21), then down (22), tongs in the left hand
+      const iron = fl([70, 68, 66]), up = pose === 21;
+      if (up) { arm(1, [0.6, 1.2, 12.6], [0.4, 1.9, 10.8]); limb(m, [0.6, 1.2, 12.4], [0.6, 1.2, 14.6], 0.35, wood); limb(m, [-0.2, 1.2, 14.8], [1.4, 1.2, 14.8], 1.0, iron); }
+      else { arm(1, [3.0, 0.6, 7.6], [1.6, 1.6, 9.0]); limb(m, [3.0, 0.6, 7.6], [4.8, 0.6, 7.4], 0.35, wood); limb(m, [4.8, 0.6, 6.6], [4.8, 0.6, 8.2], 1.0, iron); }
+      arm(-1, [3.0, -0.6, 7.0], [1.4, -1.6, 8.0]); limb(m, [3.0, -0.6, 7.0], [4.6, -0.2, 6.5], 0.22, iron);
+      m.face([[-0.3, -2.2, 9.3], [-0.3, 2.2, 9.3], [2.6, 2.0, 1.2], [2.6, -2.0, 1.2]], fl([78, 58, 40]), [0, 0, 5], FIG);   // a leather apron
+    } else if (pose === 23 || pose === 24) {   // scraping a hide on its frame
+      const f = pose === 23 ? 0 : 1.1;
+      arm(1, [3.2 + f, 0.8, 6.4 - f * 0.4], [1.4, 1.7, 7.6]); arm(-1, [3.2 + f, -0.8, 6.4 - f * 0.4], [1.4, -1.7, 7.6]);
+      limb(m, [3.3 + f, -1.3, 6.3 - f * 0.4], [3.3 + f, 1.3, 6.3 - f * 0.4], 0.35, wood);
+      m.face([[-0.3, -2.2, 9.3], [-0.3, 2.2, 9.3], [2.6, 2.0, 1.2], [2.6, -2.0, 1.2]], fl([96, 78, 52]), [0, 0, 5], FIG);
+    } else if (pose === 25 || pose === 26) {   // home from the hunt, a deer across the shoulders
+      const fur = fl([150, 100, 60]);
+      arm(1, [0.7, 2.5, 10.6], [0.6, 2.3, 9.2]); arm(-1, [0.7, -2.5, 10.6], [0.6, -2.3, 9.2]);
+      blob(m, [-0.5, 0, 11.6], 1.4, 3.3, 1.2, fur, 8, 3); blob(m, [-0.4, 3.6, 11.0], 0.7, 0.8, 0.7, fur, 6, 3);
+      for (const y of [-3.0, -2.4, 2.4, 3.0]) limb(m, [0.4, y, 11.2], [0.9, y, 8.6], 0.32, fl([96, 64, 40]));
     } else if (sit) { arm(1, [2.6, 1.0, 3.0], [1.0, 1.7, 4.2]); arm(-1, [2.6, -1.0, 3.0], [1.0, -1.7, 4.2]); }
     else if (pose === 6) { arm(1, [1.75, 0.35, 6.6], [0.5, 2.05, 7.8]); arm(-1, [1.75, -0.35, 6.5], [0.5, -2.05, 7.8]); }
     else if (pose === 7) { arm(1, [3.4, 1.3, 9.0], [1.3, 2.1, 8.0]); arm(-1, [0.3, -2.0, 6.2], [-0.5, -2.8, 7.6]); }

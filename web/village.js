@@ -2961,6 +2961,54 @@ function addWatermills(world, S, waters, roadPts) {
     }
   }
 }
+// ---- lumber camps: a cabin at the edge of the woods outside a town of some size, a log pile by it, and its own stand
+// of trees round about that its woodcutters fell, cut up and haul home (the stand grows back: see jobsTick). The stand's
+// trees are not part of the still picture: they are drawn live, as they fall and grow again
+function addLumberCamps(world, S, waters, roadPts) {
+  world.camps = [];
+  const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
+  const wetAt = (q, pad) => waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + pad) || (world.sea && seaF(world.sea, q) > -60) || (world.onMountain && world.onMountain(q));
+  const groves = world.objects.filter((o) => o.type === "forest" && !o.lone);
+  const segX2 = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
+  for (const st of S) {
+    if ((st.size || 0) < 4) continue;
+    const near = groves.filter((o) => { const d = gd(o, st.center); return d > st.radius + 140 && d < st.radius + 800; }).sort((a, b) => gd(a, st.center) - gd(b, st.center));
+    const m = spriteMeta({ id: "cabin" });
+    let camp = null;
+    for (const gv of near.slice(0, 10)) {
+      for (const back of [130, 170, 210, 100]) for (const side of [0, 50, -50, 100, -100]) {
+        const dx = st.center.x - gv.x, dy = (st.center.y - gv.y) * 2, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+        const p = V(Math.round(gv.x + ux * back - uy * side), Math.round(gv.y + (uy * back + ux * side) / 2));
+        const hb = { x: p.x - m.w * 0.45, y: p.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 };
+        if (wetAt(p, m.w * 0.7)) continue; if (nearRoad(roadPts, p, 40, 22)) continue; if (S.some((s2) => insideTown(s2, p, 80))) continue;
+        if (world.blockers.some((b) => rectsHit(hb, b))) continue;
+        if (world.objects.some((ob) => (ob.type === "building" || ob.type === "watermill") && gd(ob, p) < 90 || (ob.type === "forest" && !ob.lone ? gd(ob, p) < 120 : (ob.type === "forest" || ob.type === "bush") && gd(ob, p) < 40))) continue;
+        // its stand of trees: on the woods' side of the cabin, clear of water, roads and buildings
+        const lot = [];
+        for (let k = 0; k < 60 && lot.length < 8; k++) {
+          const a = Math.atan2(-uy, -ux) + (hashInt(p.x * 31 + k * 7) % 1000 / 1000 - 0.5) * 3.4, r = 46 + hashInt(p.y * 17 + k * 13) % 110;
+          const q = V(Math.round(p.x + Math.cos(a) * r), Math.round(p.y + Math.sin(a) * r / 2));
+          if (wetAt(q, 14) || nearRoad(roadPts, q, 18, 10) || S.some((s2) => insideTown(s2, q, 30))) continue;
+          if (lot.some((t) => gd(t, q) < 30) || gd(q, p) < 44) continue;
+          if (world.objects.some((ob) => ob.type === "building" && gd(ob, q) < 46 || ob.type === "forest" && !ob.lone && gd(ob, q) < 70)) continue;
+          lot.push({ x: q.x, y: q.y, n: hashInt(q.x * 7 + q.y) % 12, st: "tree", g: 1, fall: 0, dir: q.x < p.x ? -1 : 1 });
+        }
+        if (lot.length < 4) continue;
+        camp = { key: st.key, x: p.x, y: p.y, door: V(p.x + (gv.x < p.x ? -10 : 10), p.y + 8), pile: V(p.x + (gv.x < p.x ? 26 : -26), p.y + 6), logs: 4, lot, hb };
+        break;
+      }
+      if (camp) break;
+    }
+    if (!camp) continue;
+    world.objects.push({ type: "building", id: "cabin", stage: 0, x: camp.x, y: camp.y, m, variant: hashInt(camp.x * 7919 + camp.y) % 12, face: camp.pile.x < camp.x ? "u" : "v", camp: true });
+    world.objects.push({ type: "prop", kind: "logpile", seed: camp.x % 4, x: camp.pile.x, y: camp.pile.y + 2, px: camp.pile.x, py: camp.pile.y, rot: "" });
+    world.blockers.push(camp.hb); world.glows.push({ x: camp.x, y: camp.y - m.h * 0.3, s: 0.5 });
+    // a track to the nearest road
+    let best = null, bd = 400; for (const q of roadPts) { const d = gd(q, camp.door); if (d < bd) { bd = d; best = q; } }
+    if (best) { const lane = [camp.door, V(Math.round((camp.door.x + best.x) / 2), Math.round((camp.door.y + best.y) / 2 + 4)), best]; if (!laneUp(world, lane) && !waters.some((w2) => w2.pts.some((q, j) => j > 0 && (segX2(lane[0], lane[1], w2.pts[j - 1], q) || segX2(lane[1], lane[2], w2.pts[j - 1], q))))) world.ground.addPath(lane, 7); }
+    world.camps.push(camp);
+  }
+}
 // a farm lane runs on the flat: never up over the shoulder of a mountain to reach the road
 function laneUp(world, lane) {
   if (!world.onMountain) return false;
@@ -4493,6 +4541,7 @@ function buildOverview(list) {
     if (onMountain(p) || onMountain(V(p.x, p.y - 50))) return true;
     return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
   }, O);
+  addLumberCamps(world, S, waters, roadPts);   // (after the woods are planted: a camp stands at their edge)
   return world;
 }
 
@@ -5447,6 +5496,17 @@ function draw(dt, dpr, vs) {
     if (cam.zoom >= 0.4) for (const a of world.fauna.all) if (a.x > view.x && a.x < view.x + view.w && a.y > view.y && a.y < view.y + view.h + 60)
       list.push({ type: "beast", b: a, x: a.x, y: a.y, sort: a.kind === "duck" && a.alt > 0.5 ? a.y + 2000 : a.sort ?? a.y });
   }
+  // people at their trades (see jobsTick)
+  if (world.kind === "overview" && !window.kvPlain) {
+    if (!world.jobs) world.jobs = jobsFor(world);
+    jobsTick(world, world.jobs, Math.min(dt, 0.1));
+    const inV = (p, m = 40) => p.x > view.x - m && p.x < view.x + view.w + m && p.y > view.y - m && p.y < view.y + view.h + 80;
+    if (cam.zoom >= 0.4) {
+      for (const w of world.jobs.all) if (!w.hidden && inV(w)) list.push({ type: "worker", w, x: w.x, y: w.y });
+      for (const c of world.jobs.camps) { if (inV(c, 200)) { list.push({ type: "pile", c, x: c.pile.x, y: c.pile.y + 5 }); for (const t of c.lot) list.push({ type: "lottree", t, x: t.x, y: t.y }); } }
+      for (const s of world.jobs.stations) if (inV(s) && s.st && (s.kind === "smith" || s.kind === "tanner") && hour() >= 7 && hour() < 18.5) list.push({ type: "station", s, x: s.x, y: s.y + (s.kind === "tanner" ? -1 : 1) });
+    }
+  }
   list.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   const sheet = img("assets/villagers_1x.png"), day = daylight(), tnow = performance.now() / 1000;
   // the art kit (art3d.js): each object's sprite and its shadow, built on first sight and cached per season
@@ -5507,6 +5567,14 @@ function draw(dt, dpr, vs) {
       const mc = mountainCanvas(o, ss); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
     } else if (o.type === "beast") {
       drawBeast(ctx, o.b, ss, tnow);
+    } else if (o.type === "lottree") { drawLotTree(ctx, o.t, ss, tnow);
+    } else if (o.type === "pile") { drawCampPile(ctx, o.c);
+    } else if (o.type === "station") { drawStation(ctx, o.s, ss, tnow, day);
+    } else if (o.type === "worker") {
+      const w = o.w, x = Math.round(w.x), y = Math.round(w.y + (w.bob || 0));
+      figShadow(ctx, x, Math.round(w.y), day);
+      drawFig(ctx, sheet, w.row, 0, x, y, w.flip, ss, sharp, w.body, w.pose);
+      if (w.duck && w.kind === "hunter") { ctx.fillStyle = "#6a5a44"; ctx.beginPath(); ctx.ellipse(x + (w.flip ? 3 : -3), y - 6, 1.2, 2.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#2f6b3e"; ctx.beginPath(); ctx.arc(x + (w.flip ? 3 : -3), y - 3.6, 0.8, 0, Math.PI * 2); ctx.fill(); }
     } else if (o.type === "traveller") {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
@@ -5528,6 +5596,14 @@ function draw(dt, dpr, vs) {
       drawFig(ctx, sheet, v.row, v.pose, x, y, v.flip, ss, sharp);
     }
   }
+  // 2a. the people at work and the animals out in the woods, faintly again over everything, so one behind a tree's
+  // crown still shows through it (drawn over itself where nothing hides it, it looks the same)
+  ctx.globalAlpha = 0.38;
+  for (const o of list) {
+    if (o.type === "worker") { const w = o.w; drawFig(ctx, sheet, w.row, 0, Math.round(w.x), Math.round(w.y + (w.bob || 0)), w.flip, ss, sharp, w.body, w.pose); }
+    else if (o.type === "beast" && o.b.kind !== "cave" && o.b.kind !== "duck") drawBeast(ctx, o.b, ss, tnow);
+  }
+  ctx.globalAlpha = 1;
   // 2b. smoke: from every chimney in winter, from the campfires all year, and all year from the chimneys of a town where
   // work is going on now (a live session), so a busy town shows from across the map
   const liveT = new Set(data && data.villages ? data.villages.filter((v) => ((v.real || v).live | 0) > 0).map((v) => v.key) : []);
@@ -5540,6 +5616,7 @@ function draw(dt, dpr, vs) {
     }
   }
   drawFinished(ctx, tnow);
+  if (world.jobs) drawJobFx(ctx, world.jobs);
   drawLeaves(ctx, dt, view, ss);
   drawBirds(ctx, dt, view, ss);
   // 3. light: a warm, hazy day; amber at dusk; blue at night with lamplight
@@ -5761,41 +5838,72 @@ function drawBeast(g, a, ssn, t) {
   g.fillStyle = "rgba(20,16,10,0.28)"; g.beginPath(); g.ellipse(0, 0, a.kind === "bear" ? 6.5 : 5, 1.6, 0, 0, Math.PI * 2); g.fill();
   const leg = (x, top, len, ph, col, w = 0.9) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x, top); g.lineTo(x + ph, top + len); g.stroke(); };
   if (a.kind === "deer") {
-    const coat = winter ? "#7d5f48" : "#9a6337", dark = "#5c3b22", graze = a.state === "graze";
-    leg(-3, -5, 5, sw * 1.2, dark); leg(-2.2, -5, 5, -sw * 1.2, dark); leg(2.6, -5, 5, -sw * 1.2, dark); leg(3.3, -5, 5, sw * 1.2, dark);
-    g.fillStyle = coat; g.beginPath(); g.ellipse(0, -6.2, 4.4, 2.3, 0, 0, Math.PI * 2); g.fill(); g.strokeStyle = "rgba(30,20,12,0.5)"; g.lineWidth = 0.35; g.stroke();
-    g.fillStyle = "#e8dcc4"; g.beginPath(); g.ellipse(-4.3, -6.6, 0.9, 1, 0, 0, Math.PI * 2); g.fill();   // the white of its tail
-    const hx = graze ? 5.4 : 5.2, hy = graze ? -3.2 : -10.6;
-    g.strokeStyle = coat; g.lineWidth = 1.8; g.beginPath(); g.moveTo(3, -7); g.lineTo(hx - 0.8, hy + 0.6); g.stroke();
-    g.fillStyle = coat; g.beginPath(); g.ellipse(hx, hy, 1.7, 1.05, graze ? 0.6 : 0.15, 0, Math.PI * 2); g.fill();
-    g.fillStyle = dark; g.fillRect(hx + 1.2, hy - 0.1, 0.8, 0.8);
-    g.fillStyle = coat; g.beginPath(); g.ellipse(hx - 0.9, hy - 1.3, 0.5, 0.95, -0.5, 0, Math.PI * 2); g.fill();
-    if (a.buck) { g.strokeStyle = "#d8c7a4"; g.lineWidth = 0.55; g.beginPath(); g.moveTo(hx - 0.2, hy - 0.8); g.lineTo(hx - 1.2, hy - 3.6); g.moveTo(hx - 0.8, hy - 2.2); g.lineTo(hx + 0.4, hy - 3.4); g.moveTo(hx - 1, hy - 3); g.lineTo(hx - 2.4, hy - 3.9); g.stroke(); }
+    // a roe deer: warm red-brown, slender and long in the leg, a long neck, big ears, pale at the throat and belly, a dark nose
+    const coat = winter ? "#8a6a52" : "#a8683c", shade = winter ? "#6a4e3a" : "#7e4a28", pale = "#e6d6bc", dark = "#3a2618", graze = a.state === "graze";
+    const run = a.state === "run", gp = run ? Math.sin(a.ph * 1.8) : 0;
+    g.lineCap = "round"; g.strokeStyle = "rgba(40,22,10,0.55)"; g.lineWidth = 0.35;
+    const L2 = (hx, hy, kx, ky, fx, fy, col) => { g.strokeStyle = col; g.lineWidth = 0.8; g.beginPath(); g.moveTo(hx, hy); g.lineTo(kx, ky); g.lineTo(fx, fy); g.stroke(); };
+    if (run) { L2(-3, -6, -4.6 - 1.6 * gp, -3.4, -5.6 - 2.4 * gp, -0.4, shade); L2(2.6, -6, 4 + 1.6 * gp, -3, 5.2 + 2.4 * gp, -0.6, shade); }
+    else { L2(-3.2, -6, -3.4 + sw * 0.6, -3, -3.2 + sw * 1.2, 0, shade); L2(2.4, -6, 2.6 - sw * 0.6, -3, 2.4 - sw * 1.2, 0, shade); }   // the far pair
+    g.strokeStyle = "rgba(40,22,10,0.55)"; g.lineWidth = 0.35;
+    g.fillStyle = coat; g.beginPath(); g.moveTo(-4.4, -6.4); g.quadraticCurveTo(-4.2, -8.6, -1, -8.2); g.quadraticCurveTo(2, -8.4, 3.6, -8); g.quadraticCurveTo(4.6, -6.6, 3.4, -5.4); g.quadraticCurveTo(0, -5, -3.4, -5.4); g.quadraticCurveTo(-4.6, -5.6, -4.4, -6.4); g.fill(); g.stroke();
+    g.fillStyle = pale; g.beginPath(); g.moveTo(-2.6, -5.4); g.quadraticCurveTo(0.4, -5.8, 3, -5.5); g.quadraticCurveTo(0.4, -5.1, -2.6, -5.4); g.fill();
+    g.beginPath(); g.ellipse(-4.4, -7, 0.8, 1, 0, 0, Math.PI * 2); g.fill();   // the white rump
+    if (run) { L2(-3.6, -5.8, -5 - 1.6 * gp, -3, -6 - 2.6 * gp, 0, coat); L2(3, -5.8, 4.6 + 1.6 * gp, -2.8, 5.8 + 2.6 * gp, 0, coat); }
+    else { L2(-2.6, -5.8, -2.8 - sw * 0.6, -3, -2.6 - sw * 1.2, 0, coat); L2(3, -5.8, 3.2 + sw * 0.6, -3, 3 + sw * 1.2, 0, coat); }   // the near pair
+    const hx = graze ? 5.6 : run ? 6.4 : 5.4, hy = graze ? -2.2 : run ? -9.6 : -12.2;
+    g.strokeStyle = coat; g.lineWidth = 2; g.beginPath(); g.moveTo(3, -7.4); g.quadraticCurveTo(4.6, graze ? -6 : -9.4, hx - 0.6, hy + 0.8); g.stroke();   // the neck
+    g.strokeStyle = pale; g.lineWidth = 0.7; g.beginPath(); g.moveTo(3.8, -6.4); g.quadraticCurveTo(5.2, graze ? -5 : -9, hx + 0.2, hy + 1.4); g.stroke();   // the pale throat
+    g.strokeStyle = "rgba(40,22,10,0.55)"; g.lineWidth = 0.35;
+    g.fillStyle = coat; g.beginPath(); g.moveTo(hx - 1.4, hy - 0.6); g.quadraticCurveTo(hx, hy - 1.4, hx + 1.2, hy - 0.4); g.lineTo(hx + 2.6, hy + 0.4); g.lineTo(hx + 2.4, hy + 1.1); g.quadraticCurveTo(hx, hy + 1.6, hx - 1.3, hy + 0.8); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = dark; g.fillRect(hx + 2.1, hy + 0.2, 0.7, 0.7); g.fillRect(hx + 0.2, hy - 0.4, 0.5, 0.45);
+    for (const [ex, ea] of [[-1.2, -0.6], [-0.2, -0.2]]) { g.fillStyle = shade; g.beginPath(); g.ellipse(hx + ex, hy - 1.8, 0.6, 1.4, ea, 0, Math.PI * 2); g.fill(); g.fillStyle = "#d8b89a"; g.beginPath(); g.ellipse(hx + ex + 0.1, hy - 1.8, 0.3, 0.9, ea, 0, Math.PI * 2); g.fill(); }   // big ears
+    if (a.buck) { g.strokeStyle = "#d8c7a4"; g.lineWidth = 0.5; g.beginPath(); g.moveTo(hx - 0.4, hy - 1); g.lineTo(hx - 1.4, hy - 4.2); g.moveTo(hx - 1, hy - 2.6); g.lineTo(hx + 0.4, hy - 3.8); g.moveTo(hx - 1.2, hy - 3.4); g.lineTo(hx - 2.6, hy - 4.4); g.stroke(); }
   } else if (a.kind === "wolf") {
-    // a lean grey body, deep in the chest, a dark saddle down the back, the head up with pricked ears, a bushy tail
-    const fur = winter ? "#8f8b84" : "#77716a", saddle = winter ? "#5e5a54" : "#4a453f", belly = "#c4bdb0", dark = "#2e2a26", eat = a.state === "eat";
-    g.lineJoin = "round"; g.strokeStyle = "rgba(24,20,16,0.55)"; g.lineWidth = 0.4;
-    leg(-3.4, -4, 4, -sw * 1.6, dark, 1); leg(2.2, -4.2, 4.2, sw * 1.6, dark, 1);   // the far pair
-    g.fillStyle = saddle; g.beginPath(); g.moveTo(-4.4, -5.6); g.quadraticCurveTo(-7, -5.4 + (mv ? -0.8 : 0.2), -7.4, -2.6 + (mv ? -1.4 : 0)); g.quadraticCurveTo(-6, -3.8, -4.2, -4.4); g.closePath(); g.fill(); g.stroke();   // the tail
-    g.fillStyle = fur; g.beginPath(); g.moveTo(-4.8, -4.4); g.quadraticCurveTo(-4.6, -6.6, -1.5, -6.4); g.quadraticCurveTo(1.5, -6.6, 3.4, -7.2); g.quadraticCurveTo(4.8, -5.6, 3.8, -3.4); g.quadraticCurveTo(0, -3.6, -2.6, -3.4); g.quadraticCurveTo(-4.6, -3.4, -4.8, -4.4); g.fill(); g.stroke();
-    g.fillStyle = saddle; g.beginPath(); g.moveTo(-4.5, -5.3); g.quadraticCurveTo(-1.5, -6.9, 3.2, -7.1); g.quadraticCurveTo(0, -5.6, -4.5, -5.3); g.fill();
-    g.fillStyle = belly; g.beginPath(); g.moveTo(-2.4, -3.5); g.quadraticCurveTo(1, -3.9, 3.8, -3.5); g.quadraticCurveTo(1, -3.2, -2.4, -3.5); g.fill();
-    leg(-2.6, -4, 4, sw * 1.6, dark, 1.1); leg(3, -4, 4, -sw * 1.6, dark, 1.1);   // the near pair
-    const hx = eat ? 5.4 : 5.2, hy = eat ? -2.4 : -8.2;
-    g.fillStyle = fur; g.beginPath(); g.moveTo(2.6, -6.6); g.lineTo(hx - 1.4, hy - 0.8); g.lineTo(hx + 0.6, hy + 1.6); g.lineTo(3.8, -3.8); g.fill();   // the neck
-    g.beginPath(); g.moveTo(hx - 1.8, hy - 1.2); g.quadraticCurveTo(hx, hy - 1.6, hx + 1, hy - 0.3); g.lineTo(hx + 3, hy + 0.5); g.lineTo(hx + 2.8, hy + 1.1); g.quadraticCurveTo(hx, hy + 1.8, hx - 1.6, hy + 0.9); g.closePath(); g.fill(); g.stroke();   // head and muzzle
+    // slate blue-grey, darker along the back, a pale teal-grey underside; long and low. Running, it stretches out in a
+    // gallop: legs flung fore and aft, then gathered under it
+    const fur = winter ? "#5d6d73" : "#465860", saddle = winter ? "#3e4b51" : "#2c383e", hi = winter ? "#8a9a9e" : "#6f858b", belly = "#93a6a6", dark = "#1f282c", eat = a.state === "eat";
+    const run = a.state === "hunt" || a.state === "run", gp = run ? Math.sin(a.ph * 1.6) : 0, lift = run ? -0.8 - 0.6 * Math.abs(gp) : 0;
+    g.translate(0, lift); g.lineJoin = "round"; g.lineCap = "round"; g.strokeStyle = "rgba(14,18,20,0.6)"; g.lineWidth = 0.4;
+    const L2 = (hx, hy, kx, ky, fx, fy, col, w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(hx, hy); g.lineTo(kx, ky); g.lineTo(fx, fy); g.stroke(); };
+    if (run) {   // the far pair, then the body, then the near pair
+      L2(-3.6, -4.4, -5.4 - 1.6 * gp, -2.4, -7 - 2.4 * gp, -0.2 - lift, dark, 1); L2(3.2, -4.6, 5 + 1.8 * gp, -2.6, 6.6 + 2.6 * gp, -0.4 - lift, dark, 1);
+    } else { leg(-3.4, -4, 4, -sw * 1.6, dark, 1); leg(2.2, -4.2, 4.2, sw * 1.6, dark, 1); }
+    g.strokeStyle = "rgba(14,18,20,0.6)"; g.lineWidth = 0.4;
+    const ty = run ? -5.6 : mv ? -4.6 : -2.8;   // the tail: out behind at a run, low at rest
+    g.fillStyle = saddle; g.beginPath(); g.moveTo(-4.6, -5.4); g.quadraticCurveTo(-7.2, -5.6, -8.4, ty); g.quadraticCurveTo(-6.6, ty + 1.6, -4.4, -4.3); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = fur; g.beginPath(); g.moveTo(-5, -4.4); g.quadraticCurveTo(-4.8, -6.6, -1.6, -6.3); g.quadraticCurveTo(1.6, -6.5, 3.6, -7.2); g.quadraticCurveTo(5.2, -5.6, 4, -3.4); g.quadraticCurveTo(0, -3.4, -2.6, -3.3); g.quadraticCurveTo(-4.8, -3.4, -5, -4.4); g.fill(); g.stroke();
+    g.fillStyle = saddle; g.beginPath(); g.moveTo(-4.7, -5.3); g.quadraticCurveTo(-1.5, -7, 3.3, -7.1); g.quadraticCurveTo(0, -5.7, -4.7, -5.3); g.fill();
+    g.fillStyle = hi; for (const [x, y] of [[-2.6, -5.2], [-0.4, -5.6], [1.6, -5.9], [2.8, -5.0], [-3.6, -4.6]]) g.fillRect(x, y, 0.9, 0.5);   // light catching the ruff and flank
+    g.fillStyle = dark; for (const [x, y] of [[-1.6, -6.1], [0.8, -6.4], [-3.2, -5.6]]) g.fillRect(x, y, 0.6, 0.4);
+    g.fillStyle = belly; g.beginPath(); g.moveTo(-2.6, -3.4); g.quadraticCurveTo(1, -3.8, 4, -3.5); g.quadraticCurveTo(1, -3.1, -2.6, -3.4); g.fill();
+    if (run) { L2(-2.8, -4.2, -4.6 - 1.6 * gp, -2.2, -6.2 - 2.6 * gp, -lift, saddle, 1.1); L2(3.2, -4.2, 5.2 + 1.8 * gp, -2.2, 7 + 2.8 * gp, -lift, saddle, 1.1); }
+    else { leg(-2.6, -4, 4, sw * 1.6, saddle, 1.1); leg(3, -4, 4, -sw * 1.6, saddle, 1.1); }
+    const hx = eat ? 5.4 : run ? 6.2 : 5.2, hy = eat ? -2.4 : run ? -6.6 : -8.2;   // at a run the head goes forward and low
+    g.strokeStyle = "rgba(14,18,20,0.6)"; g.lineWidth = 0.4;
+    g.fillStyle = fur; g.beginPath(); g.moveTo(2.6, -6.6); g.lineTo(hx - 1.4, hy - 0.8); g.lineTo(hx + 0.6, hy + 1.6); g.lineTo(3.8, -3.8); g.fill();
+    g.beginPath(); g.moveTo(hx - 1.8, hy - 1.2); g.quadraticCurveTo(hx, hy - 1.6, hx + 1, hy - 0.3); g.lineTo(hx + 3, hy + 0.5); g.lineTo(hx + 2.8, hy + 1.1); g.quadraticCurveTo(hx, hy + 1.8, hx - 1.6, hy + 0.9); g.closePath(); g.fill(); g.stroke();
     g.fillStyle = belly; g.beginPath(); g.moveTo(hx + 0.4, hy + 0.9); g.lineTo(hx + 2.7, hy + 0.9); g.lineTo(hx + 0.2, hy + 1.6); g.fill();
-    g.fillStyle = saddle; g.beginPath(); g.moveTo(hx - 1.4, hy - 0.8); g.lineTo(hx - 1.1, hy - 3); g.lineTo(hx - 0.2, hy - 1.1); g.moveTo(hx - 0.4, hy - 1); g.lineTo(hx + 0.1, hy - 2.9); g.lineTo(hx + 0.7, hy - 0.8); g.fill();   // ears
-    g.fillStyle = dark; g.fillRect(hx + 2.6, hy + 0.3, 0.6, 0.55); g.fillRect(hx + 0.2, hy - 0.4, 0.5, 0.4);
+    if (run) { g.fillStyle = "#e8e0d0"; g.fillRect(hx + 1.6, hy + 0.9, 0.5, 0.5); }   // teeth bared
+    g.fillStyle = saddle; g.beginPath(); g.moveTo(hx - 1.4, hy - 0.8); g.lineTo(hx - (run ? 2 : 1.1), hy - (run ? 2.2 : 3)); g.lineTo(hx - 0.2, hy - 1.1); g.moveTo(hx - 0.4, hy - 1); g.lineTo(hx - (run ? 0.6 : -0.1), hy - (run ? 2.4 : 2.9)); g.lineTo(hx + 0.7, hy - 0.8); g.fill();   // ears, laid back at a run
+    g.fillStyle = dark; g.fillRect(hx + 2.6, hy + 0.3, 0.6, 0.55); g.fillStyle = "#d8c860"; g.fillRect(hx + 0.2, hy - 0.4, 0.5, 0.4);
   } else if (a.kind === "bear") {
-    const fur = "#4b3626", dark = "#2c2018", rest = a.state === "rest";
-    if (!rest) { leg(-3.6, -3.6, 3.6, sw, dark, 1.6); leg(-2.4, -3.6, 3.6, -sw, dark, 1.6); leg(2.8, -3.6, 3.6, -sw, dark, 1.6); leg(4, -3.6, 3.6, sw, dark, 1.6); }
-    const by = rest ? -2.6 : -5.4;
-    g.fillStyle = fur; g.beginPath(); g.ellipse(0, by, 5.6, rest ? 2.8 : 3.3, 0, 0, Math.PI * 2); g.fill(); g.strokeStyle = "rgba(16,10,6,0.6)"; g.lineWidth = 0.4; g.stroke();
-    g.beginPath(); g.ellipse(-1.5, by - 2.4, 2.8, 1.6, 0, 0, Math.PI * 2); g.fill();   // the hump of its shoulders
-    g.beginPath(); g.ellipse(5.8, by - 0.6, 2.2, 1.8, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "#7a5a40"; g.beginPath(); g.ellipse(7.4, by - 0.2, 1, 0.8, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = dark; g.beginPath(); g.arc(5, by - 2.3, 0.75, 0, Math.PI * 2); g.arc(6.6, by - 2.2, 0.7, 0, Math.PI * 2); g.fill();
+    // a grizzly: sunlit tan along the back fading to dark brown, near black in the legs; a big hump at the shoulders,
+    // the head carried low, small round ears, a pale muzzle
+    const back = winter ? "#a08a70" : "#b4916a", fur = "#86613f", low = "#5a3c25", dark = "#2e1e14", rest = a.state === "rest";
+    g.lineJoin = "round"; g.strokeStyle = "rgba(16,10,6,0.6)"; g.lineWidth = 0.4;
+    const by = rest ? -2.8 : -5.6;
+    if (!rest) { leg(-3.8, -3.8, 3.8, -sw, dark, 1.9); leg(2.6, -3.6, 3.6, sw, dark, 1.9); }   // the far pair
+    const gr = g.createLinearGradient(0, by - 5, 0, by + 3); gr.addColorStop(0, back); gr.addColorStop(0.55, fur); gr.addColorStop(1, low);
+    g.fillStyle = gr; g.beginPath(); g.moveTo(-5.8, by + 2.4); g.quadraticCurveTo(-6.6, by - 2.8, -3, by - 3.4); g.quadraticCurveTo(0, by - 6.2, 2.4, by - 4.2); g.quadraticCurveTo(5, by - 3, 5.4, by + 0.6); g.quadraticCurveTo(4.4, by + 3.2, 0, by + 3); g.quadraticCurveTo(-4, by + 3.4, -5.8, by + 2.4); g.fill(); g.stroke();   // rump, the hump, the chest
+    g.fillStyle = "rgba(236,210,170,0.35)"; g.beginPath(); g.ellipse(-0.4, by - 3.6, 3, 1, -0.2, 0, Math.PI * 2); g.fill();   // the sun on its back
+    if (!rest) { leg(-2.6, by + 2, -by - 2, sw, low, 2.1); leg(3.6, by + 1.6, -by - 1.6, -sw, low, 2.1); }   // the near pair
+    else { g.fillStyle = low; g.beginPath(); g.ellipse(4.6, by + 2.4, 2.2, 0.9, 0, 0, Math.PI * 2); g.fill(); }   // forepaws out in front, lying down
+    const hx = rest ? 6.6 : 6.4, hy = rest ? by + 0.8 : by + 0.4;   // the head low and forward
+    g.fillStyle = fur; g.beginPath(); g.ellipse(hx - 0.6, hy - 0.6, 2.4, 2, 0.2, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.fillStyle = "#c8a47c"; g.beginPath(); g.ellipse(hx + 1.7, hy + 0.2, 1.3, 0.95, 0.15, 0, Math.PI * 2); g.fill();
+    g.fillStyle = dark; g.beginPath(); g.arc(hx + 2.8, hy + 0.1, 0.45, 0, Math.PI * 2); g.fill(); g.fillRect(hx + 0.4, hy - 1.2, 0.5, 0.45);
+    g.fillStyle = low; g.beginPath(); g.arc(hx - 1.6, hy - 2.3, 0.75, 0, Math.PI * 2); g.arc(hx - 0.1, hy - 2.5, 0.7, 0, Math.PI * 2); g.fill();
   }
   g.restore();
 }
@@ -5846,6 +5954,225 @@ function drawFinished(g, now) {
 }
 // ---- birds: a few flocks drifting over the land, wings beating and gliding (none at night, fewer in winter)
 let birds = null;
+// ------------------------------------------------------------ work: people at their trades
+// Woodcutters fell the trees of their camp's stand (slowly: they chop, it falls, they cut it up, and they carry it home a
+// length at a time; the stump grows a new tree), miners walk out to the mine with picks and bring ore back to the smithy,
+// the smith hammers at the anvil and the tanner scrapes hides, the tavern spills out into the street of an evening, and
+// the hunter goes into the woods after a deer, or ducks on the river. All of them live all the time; drawn where in view.
+const JOB_SPEED = { walk: 17, haul: 11 };
+const jobFx = [];   // wood chips and sparks
+function nearNode(g, p) { let b = 0, bd = Infinity; g.pts.forEach((q, i) => { const d = Math.hypot(q.x - p.x, (q.y - p.y) * 2); if (d < bd) { bd = d; b = i; } }); return b; }
+function jobsFor(world) {
+  const J = { all: [], camps: world.camps || [], stations: [], arrows: [], t: 0 }, R = rngOf(77123);
+  const mk = (kind, st, extra) => { const w = { kind, st, x: 0, y: 0, flip: false, anim: 0, path: [], state: "home", wait: R.range(0, 20), pose: 0, row: R.int(6), body: R() < 0.7 ? 0 : 1, hidden: true, ...extra }; J.all.push(w); return w; };
+  for (const c of J.camps) {
+    const st = world.settlements.find((s2) => s2.key === c.key); if (!st) continue;
+    for (let k = 0; k < 2; k++) { const w = mk("woodcutter", st, { camp: c, wait: 2 + k * 9, body: 0 }); w.x = c.door.x + k * 6; w.y = c.door.y; }
+  }
+  for (const st of world.settlements) {
+    const g = st.graph; if (!g || !g.pts || !g.pts.length) continue;
+    const mine = world.objects.find((o) => o.type === "building" && o.id === "mine" && o.town === st.key);
+    const smithy = world.objects.find((o) => o.type === "building" && o.id === "smithy" && o.town === st.key);
+    const tanner = world.objects.find((o) => o.type === "building" && o.id === "tanner" && o.town === st.key);
+    const tavern = world.objects.find((o) => o.type === "building" && o.id === "tavern" && o.town === st.key);
+    const doorOf = (o) => (o.door != null && g.pts[o.door]) ? o.door : nearNode(g, o);
+    const homes = g.doors && g.doors.length ? g.doors : [0];
+    const station = (o, kind) => { const d = g.pts[doorOf(o)], side = o.x < d.x ? 1 : -1; return { kind, o, x: d.x + side * 7, y: d.y + 2, flip: side > 0, st }; };
+    if (smithy) { const s = station(smithy, "smith"); J.stations.push(s); mk("smith", st, { at: s, body: 1, row: 2 }); }
+    if (tanner) { const s = station(tanner, "tanner"); J.stations.push(s); mk("tanner", st, { at: s, body: 0, row: 4 }); }
+    if (mine) {
+      const mouth = V(mine.x, mine.y + 6), nn = nearNode(g, mouth);
+      for (let k = 0; k < 2 + (st.size > 12 ? 1 : 0); k++) mk("miner", st, { mouth, nn, home: homes[R.int(homes.length)], drop: smithy ? doorOf(smithy) : null, wait: 3 + k * 14 });
+    }
+    if (tavern) { const d = g.pts[doorOf(tavern)]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
+    if ((st.size || 0) >= 3) mk("hunter", st, { home: homes[R.int(homes.length)], drop: tanner ? doorOf(tanner) : null, body: 0, row: 1, wait: 8 + R.range(0, 30) });
+  }
+  return J;
+}
+function jobGo(w, dt, sp) {   // along w.path; true once at its end
+  while (w.path.length) {
+    const t = w.path[0], d = Math.hypot(t.x - w.x, t.y - w.y), s = sp * dt;
+    if (d <= s) { w.x = t.x; w.y = t.y; w.path.shift(); continue; }
+    w.x += (t.x - w.x) / d * s; w.y += (t.y - w.y) / d * s; if (Math.abs(t.x - w.x) > 0.3) w.flip = t.x < w.x; w.anim += dt; return false;
+  }
+  return true;
+}
+function routeTo(w, a, b, then) { const p = w.st.graph.route(a, b).slice(1); w.path = p.concat(then || []); }
+function jobsTick(world, J, dt) {
+  J.t += dt;
+  const h = hour(), R = Math.random, F = world.fauna, day = h >= 7 && h < 18.5 && weather.kind !== "storm", evening = h >= 18 || h < 1;
+  const g0 = (w) => w.st.graph;
+  for (const c of J.camps) {   // the stand grows back; the pile is carted off now and then
+    for (const t of c.lot) {
+      if (t.st === "falling") { t.ft += dt; if (t.ft >= 2.4) { t.st = "down"; t.limbed = false; t.pieces = 0; } }
+      else if (t.st === "stump") { t.regrow -= dt; if (t.regrow <= 0) { t.st = "grow"; t.g = 0.12; } }
+      else if (t.st === "grow") { t.g += dt / 320; if (t.g >= 1) { t.g = 1; t.st = "tree"; } }
+    }
+    c.cart = (c.cart || 0) + dt; if (c.cart > 80) { c.cart = 0; if (c.logs > 4) c.logs -= 2; }
+  }
+  for (const w of J.all) {
+    if (w.wait > 0) { w.wait -= dt; continue; }
+    const g = g0(w);
+    if (w.kind === "woodcutter") {
+      const c = w.camp, T = w.tree;
+      if (w.state === "home") {
+        if (!day) { w.hidden = true; w.wait = 20; continue; }
+        const free = c.lot.filter((t) => t.st === "tree" && !t.claim); if (!free.length) { w.hidden = false; w.pose = 2; w.x = c.door.x + 4; w.y = c.door.y + 2; w.wait = 15; continue; }
+        const t = free[Math.floor(R() * free.length)]; t.claim = w; w.tree = t; w.hidden = false; w.x = c.door.x; w.y = c.door.y;
+        w.path = [V(t.x - t.dir * 8, t.y + 2)]; w.state = "go";
+      } else if (w.state === "go") { w.pose = 9 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.state = "chop"; w.t = 0; w.flip = T.x < w.x; } }
+      else if (w.state === "chop" || w.state === "limb") {
+        const was = w.pose; w.t += dt; const cyc = (w.t % 0.95); w.pose = cyc < 0.6 ? 13 : 14;
+        if (was === 13 && w.pose === 14) { T.hit = 0.25; for (let k = 0; k < 3; k++) jobFx.push({ x: w.x + (w.flip ? -6 : 6), y: w.y - (w.state === "chop" ? 6 : 2), vx: (R() - 0.5) * 30, vy: -18 - R() * 14, t: 0, life: 0.6, c: "#e8d2a4", s: 0.9 }); }
+        if (w.state === "chop" && w.t > 26) { T.st = "falling"; T.ft = 0; w.state = "watch"; w.pose = 0; w.wait = 3; }
+        if (w.state === "limb" && w.t > 18) { T.limbed = true; T.pieces = 3; w.state = "fetch"; }
+      } else if (w.state === "watch") { const L = lotLen(T); w.path = [V(T.x + T.dir * L * 0.5, T.y + 6)]; w.state = "tolog"; }
+      else if (w.state === "tolog") { w.pose = 9 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.state = "limb"; w.t = 0; w.flip = T.dir < 0; } }
+      else if (w.state === "fetch") {
+        if (T.pieces <= 0) { T.st = "stump"; T.regrow = 60 + R() * 90; T.claim = null; w.tree = null; w.state = day ? "home" : "home"; w.path = [V(c.door.x, c.door.y)]; w.state = "return"; continue; }
+        const p = lotPiece(T, T.pieces - 1); w.path = [V(p.x + 2, p.y + 3)]; w.state = "topiece";
+      } else if (w.state === "topiece") { w.pose = 9 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { T.pieces--; w.pose = 0; w.wait = 1; w.path = [V(c.pile.x + 6, c.pile.y + 4)]; w.state = "haul"; } }
+      else if (w.state === "haul") { w.pose = 4; w.bob = Math.floor(w.anim * 6) % 2 ? 0 : -1; if (jobGo(w, dt, JOB_SPEED.haul)) { w.bob = 0; c.logs = Math.min(16, c.logs + 1); w.pose = 0; w.wait = 2; w.state = "fetch"; } }
+      else if (w.state === "return") { w.pose = 9 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.state = "home"; w.pose = 2; w.wait = 6 + R() * 10; } }
+    } else if (w.kind === "miner") {
+      if (w.state === "home") { if (!day) { w.hidden = true; w.wait = 20; continue; } const p = g.pts[w.home]; w.x = p.x; w.y = p.y; w.hidden = false; routeTo(w, w.home, w.nn, [w.mouth]); w.state = "out"; }
+      else if (w.state === "out") { w.pose = 11 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.hidden = true; w.state = "in"; w.wait = 30 + R() * 30; } }
+      else if (w.state === "in") { w.hidden = false; const to = w.drop != null ? w.drop : w.home; routeTo(w, w.nn, to); w.path.unshift(V(g.pts[w.nn].x, g.pts[w.nn].y)); w.state = "back"; }
+      else if (w.state === "back") { w.pose = 5; w.bob = Math.floor(w.anim * 6) % 2 ? 0 : -1; if (jobGo(w, dt, JOB_SPEED.haul + 2)) { w.bob = 0; w.pose = 0; w.wait = 2; if (w.drop != null) { routeTo(w, w.drop, w.home); w.state = "gohome"; } else { w.hidden = true; w.state = "home"; w.wait = 20 + R() * 30; } } }
+      else if (w.state === "gohome") { w.pose = Math.floor(w.anim * 5) % 2; if (jobGo(w, dt, JOB_SPEED.walk)) { w.hidden = true; w.state = "home"; w.wait = 20 + R() * 30; } }
+    } else if (w.kind === "smith" || w.kind === "tanner") {
+      const s = w.at; w.x = s.x; w.y = s.y; w.flip = s.flip; w.hidden = !day;
+      if (w.hidden) { w.wait = 10; continue; }
+      w.t = (w.t || 0) + dt;
+      if (w.kind === "smith") {
+        const was = w.pose, cyc = w.t % 1.1; w.pose = cyc < 0.7 ? 21 : 22;
+        if (w.t % 14 > 11) w.pose = 0;   // a breather, and the iron back in the fire
+        if (was === 21 && w.pose === 22) for (let k = 0; k < 6; k++) jobFx.push({ x: w.x + (w.flip ? -7 : 7), y: w.y - 4, vx: (R() - 0.5) * 50, vy: -20 - R() * 30, t: 0, life: 0.35 + R() * 0.3, c: "#ffcf6a", s: 0.6, glow: true });
+      } else w.pose = w.t % 1.4 < 0.7 ? 23 : 24;
+    } else if (w.kind === "reveller") {
+      const on = evening && weather.kind !== "storm" && (w.k < 3 || h >= 19.5);
+      w.hidden = !on; if (!on) { w.wait = 15; continue; }
+      w.ph += dt; const m = (w.ph + w.k * 1.7) % 9;
+      w.x = w.spot.x + (m > 6 ? Math.sin(w.ph * 3) * 2.5 : 0); w.y = w.spot.y;
+      w.pose = m < 2 ? 20 : m < 6 ? (w.k % 3 === 0 ? 2 : 6) : (Math.floor(w.ph * 4) % 2);   // drinking, sitting or chatting, and a dance
+      if (m > 6) w.flip = Math.floor(w.ph * 2) % 2 === 0; else w.flip = (w.k % 2) === 0;
+      w.bob = m > 6 && Math.floor(w.ph * 4) % 2 ? -1 : 0;
+    } else if (w.kind === "hunter") {
+      if (w.state === "home") {
+        if (!day || !F) { w.hidden = true; w.wait = 20; continue; }
+        const c = w.st.center, rng = (w.st.radius || 200) + 900;
+        const deer = F.deer.filter((d) => !d.dead && Math.hypot(d.x - c.x, (d.y - c.y) * 2) < rng && !F.wolves.some((wf) => Math.hypot(wf.x - d.x, wf.y - d.y) < 200));
+        const ducks = F.ducks.filter((gr) => !gr.fly && gr.ducks.length > 1 && (() => { const p = riverAt(gr.wt, gr.s); return Math.hypot(p.x - c.x, (p.y - c.y) * 2) < rng - 200; })());
+        const pickDuck = ducks.length && (!deer.length || R() < 0.35);
+        if (!deer.length && !ducks.length) { w.hidden = true; w.wait = 60; continue; }
+        w.prey = pickDuck ? { gr: ducks[Math.floor(R() * ducks.length)] } : { deer: deer[Math.floor(R() * deer.length)] };
+        const p = g.pts[w.home]; w.x = p.x; w.y = p.y; w.hidden = false; const tp = huntAt(w.prey); routeTo(w, w.home, nearNode(g, tp)); w.state = "out"; w.chase = 0;
+      } else if (w.state === "out" || w.state === "stalk") {
+        w.pose = 17 + (Math.floor(w.anim * 5) % 2); w.chase += dt;
+        const tp = huntAt(w.prey); if (!tp || w.chase > 120) { w.prey = null; w.path = []; w.state = "giveup"; continue; }
+        if (w.state === "out") { if (jobGo(w, dt, JOB_SPEED.walk)) w.state = "stalk"; }
+        else {
+          const d = Math.hypot(tp.x - w.x, tp.y - w.y);
+          if (d < (w.prey.gr ? 60 : 75)) { w.state = "aim"; w.t = 0; w.flip = tp.x < w.x; }
+          else { w.path = [V(tp.x, tp.y)]; jobGo(w, dt, JOB_SPEED.walk * 0.8); }
+        }
+      } else if (w.state === "aim") {
+        w.pose = 19; w.t += dt; const tp = huntAt(w.prey);
+        if (!tp) { w.state = "giveup"; continue; }
+        w.flip = tp.x < w.x;
+        if (w.t > 2.6) {
+          J.arrows.push({ x0: w.x + (w.flip ? -5 : 5), y0: w.y - 9, x1: tp.x, y1: tp.y - (w.prey.gr ? 1 : 5), t: 0 });
+          if (w.prey.deer) { const d = w.prey.deer; if (R() < 0.75) { d.dead = 140; d.fear = null; w.kill = V(d.x, d.y); } else { d.fear = V(w.x, w.y); d.state = "run"; w.kill = null; } }
+          else { const gr = w.prey.gr; gr.calm = 0; w.kill = null; if (R() < 0.6 && gr.ducks.length > 1) { gr.ducks.pop(); w.duck = true; } }
+          w.state = "shot"; w.wait = 0.8; w.pose = 0;
+        }
+      } else if (w.state === "shot") {
+        if (w.kill) { w.path = [V(w.kill.x - 4, w.kill.y + 2)]; w.state = "fetch"; } else { w.state = w.duck ? "giveup" : "giveup"; }
+      } else if (w.state === "fetch") { w.pose = 17 + (Math.floor(w.anim * 5) % 2); if (jobGo(w, dt, JOB_SPEED.walk)) { w.pose = 2; w.wait = 4; w.state = "carry"; w.deer = true; w.kill = null; } }
+      else if (w.state === "giveup" || w.state === "carry") {
+        const to = w.drop != null && (w.deer || w.duck) ? w.drop : w.home, nn = nearNode(g, w);
+        w.path = [V(g.pts[nn].x, g.pts[nn].y)].concat(g.route(nn, to).slice(1)); w.state = "back";
+      } else if (w.state === "back") {
+        w.pose = w.deer ? 25 + (Math.floor(w.anim * 5) % 2) : 17 + (Math.floor(w.anim * 5) % 2);
+        if (jobGo(w, dt, w.deer ? JOB_SPEED.haul : JOB_SPEED.walk)) { w.deer = false; w.duck = false; w.hidden = true; w.state = "home"; w.wait = 60 + R() * 120; }
+      }
+    }
+  }
+  for (let i = J.arrows.length - 1; i >= 0; i--) { const a = J.arrows[i]; a.t += dt / 0.35; if (a.t >= 1.6) J.arrows.splice(i, 1); }
+  for (let i = jobFx.length - 1; i >= 0; i--) { const f = jobFx[i]; f.t += dt; if (f.t > f.life) { jobFx.splice(i, 1); continue; } f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 90 * dt; }
+}
+function huntAt(prey) {
+  if (!prey) return null;
+  if (prey.deer) return prey.deer.dead ? null : prey.deer;
+  const gr = prey.gr; if (gr.fly) return null; return riverAt(gr.wt, gr.s);
+}
+// a felled tree lies along the ground, its length from its height; cut into three lengths, picked up last first
+function lotLen(t) { return 26 + (t.n % 5) * 3; }
+function lotPiece(t, i) { const L = lotLen(t); return V(t.x + t.dir * (6 + i * (L - 6) / 3 + 3), t.y + 1); }
+const LOT_CROWN = { spring: "#6f8f3a", summer: "#56722f", autumn: "#c0782e", winter: null };
+function drawLotTree(g, t, ss, tnow) {
+  const L = lotLen(t);
+  if (t.st !== "tree" && t.st !== "falling") {   // the stump (a new tree grows up beside it)
+    g.fillStyle = "#5a3f28"; g.fillRect(t.x - 2.2, t.y - 2.6, 4.4, 2.8);
+    g.fillStyle = "#d9b98a"; g.beginPath(); g.ellipse(t.x, t.y - 2.6, 2.2, 1.0, 0, 0, Math.PI * 2); g.fill();
+  }
+  if (t.st === "tree" || t.st === "falling" || t.st === "grow") {
+    const sp = A3.tree(t.n % 12, ss); if (!sp) return;
+    const k = t.st === "grow" ? t.g : 1, bx = t.st === "grow" ? t.x + 6 : t.x;
+    g.save(); g.translate(bx + (t.hit > 0 ? Math.sin(tnow * 60) * 0.6 : 0), t.y);
+    if (t.st === "falling") { const f = Math.min(1, t.ft / 2.4); g.rotate(t.dir * f * f * Math.PI / 2 * 0.97); }
+    g.scale(k, k); g.drawImage(sp.c, sp.ox, sp.oy, sp.w, sp.h); g.restore();
+    if (t.hit > 0) t.hit -= 1 / 60;
+    return;
+  }
+  if (t.st === "down") {
+    if (!t.limbed) {   // the whole tree on the ground, as it fell
+      const sp = A3.tree(t.n % 12, ss);
+      if (sp) { g.save(); g.translate(t.x, t.y); g.rotate(t.dir * Math.PI / 2 * 0.97); g.drawImage(sp.c, sp.ox, sp.oy, sp.w, sp.h); g.restore(); return; }
+      g.fillStyle = "#6e4d30"; g.strokeStyle = "rgba(30,18,8,0.6)"; g.lineWidth = 0.4;
+      g.beginPath(); g.moveTo(t.x, t.y - 4); g.lineTo(t.x + t.dir * L, t.y - 2.6); g.lineTo(t.x + t.dir * L, t.y - 0.4); g.lineTo(t.x, t.y); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = "#d9b98a"; g.beginPath(); g.ellipse(t.x, t.y - 2, 1, 2, 0, 0, Math.PI * 2); g.fill();
+      const col = LOT_CROWN[ss], cx = t.x + t.dir * (L + 8);
+      if (col) { g.fillStyle = col; for (const [dx, dy, r] of [[0, -4, 7], [t.dir * 6, -2, 5.5], [-t.dir * 3, -7, 5], [t.dir * 3, -8, 4.5]]) { g.beginPath(); g.ellipse(cx + dx, t.y + dy, r, r * 0.62, 0, 0, Math.PI * 2); g.fill(); } }
+      g.strokeStyle = "#5a3f28"; g.lineWidth = 0.7; g.beginPath(); for (const a of [-0.5, 0.3, 0.9, -1.1]) { g.moveTo(t.x + t.dir * (L - 4), t.y - 2); g.lineTo(cx + Math.cos(a) * t.dir * 8, t.y - 3 + Math.sin(a) * 5); } g.stroke();
+    } else for (let i = 0; i < t.pieces; i++) {   // cut into lengths, waiting to be carried
+      const p = lotPiece(t, i), w = (L - 6) / 3 - 1.5;
+      g.fillStyle = "#6e4d30"; g.fillRect(p.x - w / 2, p.y - 3.4, w, 3.2);
+      g.fillStyle = "#d9b98a"; g.beginPath(); g.ellipse(p.x + t.dir * w / 2, p.y - 1.8, 0.9, 1.6, 0, 0, Math.PI * 2); g.fill();
+    }
+  }
+}
+function drawCampPile(g, c) {   // the cut lengths stacked by the cabin, as many as have been hauled in
+  const n = Math.min(16, c.logs | 0), x0 = c.pile.x + 10, y0 = c.pile.y + 4;
+  for (let i = 0; i < n; i++) {
+    const row = Math.floor(i / 5), col = i % 5 - row * 0.5; if (col > 4 - row) continue;
+    const x = x0 + col * 2.2 - row * 0.2, y = y0 - row * 2.4 + col * 1.1;
+    g.fillStyle = "#6e4d30"; g.fillRect(x - 5, y - 2.4, 10, 2.4); g.fillStyle = "#dcbc8c"; g.beginPath(); g.ellipse(x + 5, y - 1.2, 0.9, 1.2, 0, 0, Math.PI * 2); g.fill();
+  }
+}
+function drawStation(g, s, ss, tnow, day) {   // the smith's anvil and the tanner's hide frame
+  const d = s.flip ? 1 : -1, x = s.x + d * 7, y = s.y + 1;
+  if (s.kind === "smith") {
+    g.fillStyle = "#4a3a2a"; g.fillRect(x - 1.6, y - 3.4, 3.2, 3.4);
+    g.fillStyle = "#3a3a3e"; g.beginPath(); g.moveTo(x - 3.6, y - 3.4); g.lineTo(x + 3.2, y - 3.4); g.lineTo(x + 4.6, y - 4.4); g.lineTo(x + 2.8, y - 5.4); g.lineTo(x - 3.6, y - 5.4); g.closePath(); g.fill();
+    g.fillStyle = `rgba(255,${150 + Math.floor(60 * Math.sin(tnow * 3))},60,0.9)`; g.fillRect(x - 0.6, y - 6, 2.2, 0.7);   // the hot iron
+  } else {
+    g.strokeStyle = "#5e4630"; g.lineWidth = 0.8; g.beginPath(); g.moveTo(x - 4, y); g.lineTo(x - 4, y - 11); g.moveTo(x + 4, y); g.lineTo(x + 4, y - 11); g.moveTo(x - 5, y - 10.5); g.lineTo(x + 5, y - 10.5); g.stroke();
+    g.fillStyle = "#b8895a"; g.beginPath(); g.moveTo(x - 3.4, y - 10); g.quadraticCurveTo(x, y - 11, x + 3.4, y - 10); g.lineTo(x + 3, y - 2.6); g.quadraticCurveTo(x, y - 1.6, x - 3, y - 2.6); g.closePath(); g.fill();
+  }
+}
+function drawJobFx(g, J) {
+  for (const a of J.arrows) {
+    const k = Math.min(1, a.t), x = a.x0 + (a.x1 - a.x0) * k, y = a.y0 + (a.y1 - a.y0) * k - Math.sin(Math.PI * k) * 6, ang = Math.atan2(a.y1 - a.y0, a.x1 - a.x0);
+    g.strokeStyle = "#4a3420"; g.lineWidth = 0.5; g.beginPath(); g.moveTo(x - Math.cos(ang) * 5, y - Math.sin(ang) * 5); g.lineTo(x, y); g.stroke();
+  }
+  for (const f of jobFx) {
+    g.globalAlpha = 1 - f.t / f.life; g.fillStyle = f.c;
+    if (f.glow) { g.globalCompositeOperation = "lighter"; g.fillRect(f.x - f.s, f.y - f.s, f.s * 2, f.s * 2); g.globalCompositeOperation = "source-over"; }
+    else g.fillRect(f.x - f.s / 2, f.y - f.s / 2, f.s, f.s * 0.6);
+  }
+  g.globalAlpha = 1;
+}
 // ---- autumn leaves: they come off the broadleaf crowns in view and flutter down, lie a while and fade; in a storm the
 // wind tears many more loose, whips them along and lifts the fallen ones up again in gusts
 const LEAF_COL = ["#e8762a", "#f0b23a", "#d4482a", "#f6cf4e", "#b86a2a", "#ee8a30"];
