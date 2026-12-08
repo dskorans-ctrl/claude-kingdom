@@ -164,6 +164,10 @@ const A3 = (() => {
     }
     if (k === "brick") return stone(s, t, seed, [150, 82, 64]);
     if (k === "siding") return mul([118, 132, 140], 0.9 + 0.1 * vn(s, t / 6));
+    if (k === "stone" && m.moss) {   // old river masonry: moss and lichen in patches, thickest near the water
+      const c = stone(s, t, seed, m.c || C.stone), mz = vn(s / 3.2 + seed, t / 2.4) * 0.75 + vn(s, t) * 0.25 + Math.max(0, 3 - t) * 0.09;
+      return mz > 0.62 ? mix(c, mz > 0.7 ? [70, 86, 48] : [104, 112, 70], Math.min(0.75, (mz - 0.62) * 5)) : c;
+    }
     if (k === "stone") return stone(s, t, seed, m.c || C.stone);
     if (k === "planks" && hasTex("planks")) return texTint("planks", s * 3 + seed * 13, -t * 3, m.c || C.planks);
     if (k === "planks") {
@@ -209,6 +213,17 @@ const A3 = (() => {
     if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
     if (k === "awning") return mul(Math.floor(s / 1.6) % 2 ? m.c : m.c2, 0.9 + 0.1 * vn(s / 2, t) - (t < 0.8 ? 0.12 : 0));
     if (k === "flat") return m.c;
+    if (k === "water") {   // still water in a basin, rippled and catching the sky; or a thin fall of it, streaked white
+      if (m.fall) return mul(mix(m.c, [236, 244, 246], vn(s * 2, t / 1.2) * 0.6), 0.9 + 0.2 * vn(s * 3, t));
+      const rp = vn(s / 1.3 + seed, t / 1.3), c = mul(m.c, 0.82 + 0.34 * rp);
+      return hash(Math.floor(s * 2), Math.floor(t * 2) + seed) > 0.97 ? mix(c, [236, 244, 248], 0.7) : c;
+    }
+    if (k === "setts") {   // a paved bridge deck: rows of small squared setts, worn smooth and pale down the middle where the wheels run
+      const rw = t / 1.7, ri = Math.floor(rw), a = s / 2.2 + (ri % 2) * 0.5, b = Math.floor(a), hv = hash(b * 13 + ri, seed), ex = a - b, ey = rw - ri;
+      let c = mul(mix(m.c, hash(b + 7, ri * 3 + seed) < 0.3 ? [138, 116, 92] : [112, 110, 104], 0.35), 0.78 + 0.34 * hv + 0.06 * vn(s / 3, t / 3));
+      c = mul(c, 1.06 - 0.16 * Math.hypot(ex - 0.5, ey - 0.5));   // each stone's crown worn bright
+      return ex < 0.1 || ey < 0.12 ? mul(m.c, 0.5) : c;
+    }
     if (k === "heap") { const hv = hash(Math.floor(s * 1.6) + seed, Math.floor(t * 1.6)); return mul(m.c, hv < 0.18 ? 0.62 : 0.84 + 0.36 * hv); }   // a heap of produce: each apple, onion or loaf its own shade, dark gaps between
     if (k === "cloth") {   // painted canvas: its wrinkles and weave, fine on a coat, broad on an awning; and a fold hanging down the cloth
       if (hasTex("canvas")) { const q = m.fine ? 4 : 1, T = TEX.t.canvas, x = texAt("canvas", s * 3 * q + seed * 17, -t * 3 * q + seed * 5), l = (x[0] + x[1] + x[2]) / (T.mean[0] + T.mean[1] + T.mean[2]), k2 = Math.max(0.45, 1 + (l - 1) * (m.fine ? 2.4 : 2.0));   // the canvas light and dark, drawn up so its folds read
@@ -431,7 +446,7 @@ const A3 = (() => {
         let snowy = false;
         if (winter && f.roof && !f.nosnow && vn(s / 4, t / 4) + 0.35 > 0.5 && t > 1.5) { col = mul(C.snow, 0.94 + 0.06 * vn(s, t)); snowy = true; }
         let drift = false;
-        if (winter && f.wall && f.zb < 0.5 && f.mat.k !== "flat") {   // a drift against the foot of the wall, deepest in the corners
+        if (winter && f.wall && f.zb < 0.5 && f.mat.k !== "flat" && !f.nosnow && f.sw > 5) {   // (not on people, nor up a post)   // a drift against the foot of the wall, deepest in the corners
           const ec = Math.min(s, f.sw - s), dh = 2.4 + 3.6 * vn(s / 7 + model.seed, 3.7) + Math.max(0, 4 - ec) * 1.2;
           if (P[2] < dh) { drift = true; col = mul(C.snow, 0.93 + 0.07 * vn(s * 1.5, P[2] * 2) - 0.12 * Math.max(0, 1 - (dh - P[2]) / 1.5)); }
         }
@@ -1446,6 +1461,47 @@ const A3 = (() => {
     return m;
   }
 
+  // a water mill on a river bank: a stone-footed mill house, its undershot wheel hung off the wall on the water side
+  // with its foot down in the river. axis: the river runs along u or v; side: which way (+/-) the water lies from the
+  // house; fr: the wheel's turn, one of WM_FR frames between one paddle and the next (so the frames loop)
+  const WM_FR = 6;
+  function watermillModel(axis, side, fr) {
+    const m = new Model(97), P = (a, n, z) => axis === "u" ? [a, n * side, z] : [n * side, a, z];
+    const R2 = (a0, a1, n0, n1) => { const p = P(a0, n0, 0), q = P(a1, n1, 0); return [Math.min(p[0], q[0]), Math.max(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[1], q[1])]; };
+    // the mill house, long side to the river: a stone ground floor (the mill room) under a whitewashed timber loft
+    const [u0, u1, v0, v1] = R2(-13, 13, -21, -3);
+    m.box(u0, u1, v0, v1, 0, 8, { k: "stone", c: [134, 124, 108] }, { top: null, dec: { u: [door(5, 0, 5, 7.5), win(13, 3, 3.4, 3.6)], v: [door(6, 0, 5, 7.5), win(16, 3, 3.4, 3.6)] } });
+    m.box(u0 - 0.4, u1 + 0.4, v0 - 0.4, v1 + 0.4, 8, 16, { k: "timber", c: C.white, tc: C.timber, post: 8, brace: true }, { top: null, zb: 8, dec: { u: [win(4, 10.5, 3.6, 4.4), win(16, 10.5, 3.6, 4.4)], v: [win(5, 10.5, 3.6, 4.4), win(14, 10.5, 3.6, 4.4)] } });
+    m.gable(u0 - 0.4, u1 + 0.4, v0 - 0.4, v1 + 0.4, 16, 10, axis, { k: "thatch", c: [176, 148, 92] }, 2.4, { k: "timber", c: C.white, tc: C.timber });
+    const ch = P(-9, -15, 0); m.chimney(ch[0], ch[1], 26, 8, 4);
+    // a lean-to over the wheel pit against the wall, and the wheel's outer bearing on a post out in the water
+    const wood = { k: "planks", c: [100, 76, 52] }, wet = { k: "planks", c: [72, 58, 44] }, Z = (z) => Math.max(z, -0.3);   // (the wheel's foot cut off at the water)
+    const WA = 1, WZ = 4.2, R = 10.5, n1 = 1.2, n2 = 4.8;
+    { const [a0, a1, b0, b1] = R2(WA - 3, WA + 3, -3, n2 + 2.2); m.box(a0, a1, b0, b1, 15.6, 16.4, { k: "shingle", c: [96, 78, 60] }, {}); }
+    for (const a of [WA - 2.6, WA + 2.6]) { const q = P(a, n2 + 1.8, 0); m.box(q[0] - 0.5, q[0] + 0.5, q[1] - 0.5, q[1] + 0.5, -1.2, 15.6, wet, {}); }
+    { const [a0, a1, b0, b1] = R2(WA - 0.5, WA + 0.5, -3, n2 + 2.2); m.box(a0, a1, b0, b1, WZ - 0.5, WZ + 0.5, { k: "flat", c: [52, 48, 44] }, {}); }   // the axle
+    // the wheel: rim, spokes and paddles, turned by fr
+    const rot = -fr / WM_FR * (Math.PI * 2 / 12), at = (r, th) => [WA + r * Math.cos(th), WZ + r * Math.sin(th)];
+    const F = (pts, mat, ctr) => { if (pts.every((q) => q[2] < -0.2)) return; m.face(pts.map((q) => [q[0], q[1], Z(q[2])]), mat, ctr, { nosnow: true, eave: false }); };
+    const NS = 24;
+    for (let k = 0; k < NS; k++) {
+      const t0 = rot + k / NS * Math.PI * 2, t1 = rot + (k + 1) / NS * Math.PI * 2;
+      const [a0, z0] = at(R, t0), [a1, z1] = at(R, t1), [b0, y0] = at(R - 1.3, t0), [b1, y1] = at(R - 1.3, t1), [cm, zm] = at(R - 0.65, (t0 + t1) / 2);
+      F([P(a0, n1, z0), P(a1, n1, z1), P(a1, n2, z1), P(a0, n2, z0)], wood, P(cm, (n1 + n2) / 2, zm));
+      for (const [nn, dn] of [[n1, 1], [n2, -1]]) F([P(a0, nn, z0), P(a1, nn, z1), P(b1, nn, y1), P(b0, nn, y0)], wood, P(cm, nn + dn, zm));
+    }
+    for (let j = 0; j < 12; j++) {
+      const th = rot + j / 12 * Math.PI * 2, [ra, za] = at(R - 2.6, th), [rb, zb] = at(R + 1.7, th), [ca, cz] = at(R - 0.5, th - 0.12), [cb, cz2] = at(R - 0.5, th + 0.12);
+      F([P(ra, n1 - 0.3, za), P(rb, n1 - 0.3, zb), P(rb, n2 + 0.3, zb), P(ra, n2 + 0.3, za)], wet, P(ca, (n1 + n2) / 2, cz));   // a paddle (both faces)
+      F([P(ra, n1 - 0.3, za), P(ra, n2 + 0.3, za), P(rb, n2 + 0.3, zb), P(rb, n1 - 0.3, zb)], wet, P(cb, (n1 + n2) / 2, cz2));
+      if (j % 2 === 0) for (const [nn, dn] of [[n1 + 0.2, 1], [n2 - 0.2, -1]]) {   // six spokes each side
+        const [h0, g0] = at(1.2, th - 0.05), [h1, g1] = at(1.2, th + 0.05), [e0, f0] = at(R - 1.2, th - 0.035), [e1, f1] = at(R - 1.2, th + 0.035), [mc, mz] = at(R / 2, th);
+        F([P(h0, nn, g0), P(e0, nn, f0), P(e1, nn, f1), P(h1, nn, g1)], wood, P(mc, nn + dn, mz));
+      }
+    }
+    m.anchor = [0, 0];
+    return m;
+  }
 
   // ---------------------------------------------------------------- yards and props
   // a fenced plot of w x d (u x v): a vegetable garden, or a paddock with a haystack; open on the side facing the house
@@ -1617,11 +1673,28 @@ const A3 = (() => {
       for (const sd of [-1, 1]) { const pts = []; for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; pts.push([1 + Math.cos(a) * 2.2, sd * 2.9, 2.2 + Math.sin(a) * 2.2]); } m.face(pts, { k: "flat", c: [74, 58, 42] }, [1, sd * 9, 2.2]); }
       for (const sd of [-1, 1]) m.box(-9, -4, sd * 1.6 - 0.3, sd * 1.6 + 0.3, 1.2, 1.8, { k: "planks", c: [104, 80, 54] }, {});
     } else if (kind === "fountain") {    // an eight-sided stone basin, a column in the middle and a little bowl spilling over
-      m.prism(0, 0, 8.5, 8.2, 0, 2.6, 8, { k: "stone", c: [168, 160, 144] });
-      m.prism(0, 0, 7.4, 7.4, 2.6, 2.65, 8, { k: "flat", c: [84, 122, 130] });
-      m.prism(0, 0, 1.4, 1.1, 2.6, 8.5, 8, { k: "stone", c: [176, 168, 150] });
-      m.prism(0, 0, 1.2, 3.2, 8.5, 9.6, 8, { k: "stone", c: [170, 162, 146] }); m.prism(0, 0, 2.8, 2.8, 9.6, 9.65, 8, { k: "flat", c: [110, 150, 156] });
+      // a basin of water: the rim's outer wall, its capstones, the inside of the rim down to the water, and the water
+      const ring = (n, r, a) => { const t = (a / n) * Math.PI * 2 + 0.3; return [Math.cos(t) * r, Math.sin(t) * r]; };
+      const pool = (rOut, rIn, z0, zr, zw, n, wc) => {
+        m.prism(0, 0, rOut + 0.3, rOut, z0, zr, n, { k: "stone", c: [168, 160, 144] });
+        for (let i = 0; i < n; i++) {
+          const [ax, ay] = ring(n, rOut, i), [bx, by] = ring(n, rOut, i + 1), [cx, cy] = ring(n, rIn, i + 1), [dx, dy] = ring(n, rIn, i);
+          m.face([[ax, ay, zr], [bx, by, zr], [cx, cy, zr], [dx, dy, zr]], { k: "flat", c: [182, 174, 158] }, [0, 0, zr - 3], {});   // the capstones
+          m.face([[dx, dy, zw], [cx, cy, zw], [cx, cy, zr], [dx, dy, zr]], { k: "stone", c: [130, 124, 112] }, [ax * 1.3, ay * 1.3, (zw + zr) / 2], { zb: zw, abs: true });   // the inside of the rim
+        }
+        m.face(Array.from({ length: n }, (_, i) => { const [x, y] = ring(n, rIn, i); return [x, y, zw]; }), { k: "water", c: wc }, [0, 0, zw - 3], { nosnow: true, noshadow: true });
+      };
+      pool(8.2, 7.2, 0, 2.6, 2.0, 8, [70, 112, 124]);
+      m.prism(0, 0, 1.4, 1.1, 2.0, 8.5, 8, { k: "stone", c: [176, 168, 150] });
+      m.prism(0, 0, 1.2, 3.2, 8.5, 9.6, 8, { k: "stone", c: [170, 162, 146] });
+      pool(3.2, 2.7, 9.6, 9.9, 9.6, 8, [96, 140, 150]);
       m.prism(0, 0, 0.5, 0.3, 9.6, 11.4, 6, { k: "stone", c: [180, 172, 154] });
+      for (let i = 0; i < 8; i++) {   // water spilling over the bowl's lip in thin falls down into the basin
+        const t = (i / 8) * Math.PI * 2 + 0.3 + Math.PI / 8, ux = Math.cos(t), uy = Math.sin(t), px = -uy * 0.35, py = ux * 0.35;
+        const top = [ux * 3.5, uy * 3.5, 9.8], bot = [ux * 4.4, uy * 4.4, 2.05];
+        const fall = [[top[0] - px, top[1] - py, top[2]], [top[0] + px, top[1] + py, top[2]], [bot[0] + px, bot[1] + py, bot[2]], [bot[0] - px, bot[1] - py, bot[2]]];
+        m.face(fall, { k: "water", c: [168, 204, 214], fall: 1 }, [ux * 2, uy * 2, 6], { nosnow: true, noshadow: true, abs: true });
+      }
     } else if (kind === "cross") {       // a market cross on its steps
       m.prism(0, 0, 5.6, 5.6, 0, 1.3, 8, { k: "stone", c: [156, 148, 132] }); m.prism(0, 0, 3.8, 3.8, 1.3, 2.6, 8, { k: "stone", c: [164, 156, 140] });
       m.box(-0.8, 0.8, -0.8, 0.8, 2.6, 16, { k: "stone", c: [170, 162, 146] }, {});
@@ -1716,32 +1789,50 @@ const A3 = (() => {
       if (t < 0 || t > 1) return null;
       const f = 2 * t - 1; return Ha * Math.sqrt(Math.max(0, 1 - f * f)) - 1.5;
     };
-    return { Lu, W, span, Hd, deck, arch };
+    return { Lu, W, span, Hd, deck, arch, n, each, pier };
   }
   function bridgeModel(o) {
     const m = new Model(Math.round(o.len * 7 + o.hw)), B = bridgeShape(o), { Lu, W } = B;
     const ex = [(o.dx + o.dy) / 2 * SQ2, (o.dy - o.dx) / 2 * SQ2], nx = [-ex[1], ex[0]];
     const P = (sx, so, z) => [ex[0] * sx + nx[0] * so, ex[1] * sx + nx[1] * so, z];
     const N = Math.max(16, Math.round(Lu / 2.5)), ds = Lu / N;
-    const stoneM = { k: "stone", c: [132, 122, 106] }, deckM = o.stone ? { k: "stone", c: [104, 96, 84] } : { k: "planks", c: [124, 94, 62] };
+    const stoneM = { k: "stone", c: [132, 122, 106], moss: 1 }, deckM = o.stone ? { k: "setts", c: [118, 108, 94] } : { k: "planks", c: [124, 94, 62] };
     const wood = { k: "planks", c: [104, 78, 52] }, dark = { k: "planks", c: [82, 62, 44] };
-    const par = o.stone ? 3.2 : 0, pt = 1.4;
+    const par = o.stone ? 3.6 : 0, pt = 1.4;
+    const dbl = (pts, mat, ctr, opt) => {   // a thin board seen from both sides
+      m.face(pts, mat, ctr, opt);
+      const c = pts.reduce((a, q) => [a[0] + q[0] / pts.length, a[1] + q[1] / pts.length, a[2] + q[2] / pts.length], [0, 0, 0]);
+      m.face(pts, mat, [2 * c[0] - ctr[0], 2 * c[1] - ctr[1], 2 * c[2] - ctr[2]], opt);
+    };
     for (let k = 0; k < N; k++) {
       const s0 = -Lu / 2 + k * ds, s1 = s0 + ds, z0 = B.deck(s0), z1 = B.deck(s1), a0 = B.arch(s0), a1 = B.arch(s1);
       const ctr = P((s0 + s1) / 2, 0, Math.min(z0, z1) - 6);
       // the deck (on a drawbridge, the lifting leaf next to the gate is darker, with iron straps)
       const leaf = o.draw && ((s0 + s1) / 2) * (o.gateEnd || 1) > Lu / 2 - Math.min(16, Lu * 0.4);
       const dm = leaf ? { k: "planks", c: (Math.round((s0 + Lu) / ds) % 4 === 0) ? [60, 56, 52] : [104, 78, 50] } : deckM;
+      if (!o.stone && !leaf) {   // a timber deck: boards laid across, each its own shade, with dark gaps between
+        const sg = s0 + (s1 - s0) * 0.86, zg = z0 + (z1 - z0) * 0.86, bc = mul([128, 98, 66], 0.82 + 0.3 * hash(k, o.x & 255));
+        m.face([P(s0, -W, z0), P(sg, -W, zg), P(sg, W, zg), P(s0, W, z0)], { k: "planks", c: bc }, ctr, { abs: true });
+        m.face([P(sg, -W, zg), P(s1, -W, z1), P(s1, W, z1), P(sg, W, zg)], { k: "flat", c: [52, 40, 30] }, ctr, { abs: true });
+      } else
       m.face([P(s0, -W + (o.draw ? 0 : pt), z0), P(s1, -W + (o.draw ? 0 : pt), z1), P(s1, W - (o.draw ? 0 : pt), z1), P(s0, W - (o.draw ? 0 : pt), z0)], dm, ctr, { abs: true });
       if (o.stone) {
         const b0 = a0 == null ? -2 : a0, b1 = a1 == null ? -2 : a1;
         for (const sd of [-1, 1]) {
-          const c2 = P((s0 + s1) / 2, sd * (W - pt / 2), Math.min(z0, z1) - 2), cin = P((s0 + s1) / 2, sd * (W - pt * 3), z0 + par);
+          const c2 = P((s0 + s1) / 2, sd * (W - pt / 2), Math.min(z0, z1) - 2), cin = P((s0 + s1) / 2, sd * (W - pt / 2), z0 + par / 2);   // (inside the parapet, so its face toward the deck shows)
           m.face([P(s0, sd * W, b0), P(s1, sd * W, b1), P(s1, sd * W, z1 + par), P(s0, sd * W, z0 + par)], stoneM, c2, { zb: -2, abs: true });   // spandrel and parapet
           m.face([P(s0, sd * (W - pt), z0), P(s1, sd * (W - pt), z1), P(s1, sd * (W - pt), z1 + par), P(s0, sd * (W - pt), z0 + par)], stoneM, cin, { zb: z0, abs: true });
-          m.face([P(s0, sd * W, z0 + par), P(s1, sd * W, z1 + par), P(s1, sd * (W - pt), z1 + par), P(s0, sd * (W - pt), z0 + par)], { k: "stone", c: [140, 132, 118] }, P((s0 + s1) / 2, sd * (W - pt / 2), -5), { abs: true });
-          if (a0 != null && a1 != null) {   // a band of voussoirs round the arch
-            m.face([P(s0, sd * (W + 0.3), a0), P(s1, sd * (W + 0.3), a1), P(s1, sd * (W + 0.3), a1 + 2), P(s0, sd * (W + 0.3), a0 + 2)], { k: "stone", c: [104, 96, 86] }, P((s0 + s1) / 2, 0, a0), { zb: a0, abs: true });
+          // the coping: a dressed capstone along the parapet, jutting a little either side
+          const cop = { k: "flat", c: mul([150, 142, 126], 0.92 + 0.14 * hash(k, 3 + sd)) }, cz0 = z0 + par + 0.6, cz1 = z1 + par + 0.6, co = 0.35;
+          m.face([P(s0, sd * (W + co), cz0), P(s1, sd * (W + co), cz1), P(s1, sd * (W - pt - co), cz1), P(s0, sd * (W - pt - co), cz0)], cop, P((s0 + s1) / 2, sd * (W - pt / 2), -5), { abs: true });
+          m.face([P(s0, sd * (W + co), z0 + par - 0.2), P(s1, sd * (W + co), z1 + par - 0.2), P(s1, sd * (W + co), cz1), P(s0, sd * (W + co), cz0)], { k: "flat", c: mul(cop.c, 0.9) }, P((s0 + s1) / 2, sd * (W - pt / 2), z0 + par), { zb: z0 + par, abs: true });
+          if (a0 != null && a1 != null) {   // a ring of dressed voussoirs round the arch, a pale keystone at its crown
+            const sm = (s0 + s1) / 2, oi = Math.floor((sm + B.span / 2) / (B.each + B.pier)), crown = Math.abs(sm - (-B.span / 2 + oi * (B.each + B.pier) + B.each / 2)) < ds * 0.6;
+            const vc = crown ? [158, 148, 130] : k % 2 ? [118, 108, 94] : [98, 90, 80], vw = 2.8;
+            m.face([P(s0, sd * (W + 0.3), a0), P(s1, sd * (W + 0.3), a1), P(s1, sd * (W + 0.3), a1 + vw), P(s0, sd * (W + 0.3), a0 + vw)], { k: "flat", c: mul(vc, 0.94 + 0.1 * hash(k, 9)) }, P(sm, 0, a0), { zb: a0, abs: true });
+            m.face([P(s0, sd * (W + 0.3), a0), P(s1, sd * (W + 0.3), a1), P(s1, sd * W, a1), P(s0, sd * W, a0)], { k: "flat", c: [70, 66, 60] }, P(sm, 0, a0 + 2), { abs: true });
+          } else if (Math.abs((s0 + s1) / 2) < B.span / 2) {   // a pier standing in the river: dark and weed-stained up to the flood line
+            m.face([P(s0, sd * (W + 0.08), -2), P(s1, sd * (W + 0.08), -2), P(s1, sd * (W + 0.08), 1.6), P(s0, sd * (W + 0.08), 1.6)], { k: "stone", c: [86, 90, 74] }, P((s0 + s1) / 2, 0, 0), { zb: -2, abs: true });
           }
         }
       } else {
@@ -1749,7 +1840,11 @@ const A3 = (() => {
           const c2 = P((s0 + s1) / 2, sd * (W - 2), Math.min(z0, z1) - 2);
           m.face([P(s0, sd * W, z0 - 1.6), P(s1, sd * W, z1 - 1.6), P(s1, sd * W, z1), P(s0, sd * W, z0)], dark, c2, { eave: false });             // the fascia beam
           if (a0 != null && a1 != null) m.face([P(s0, sd * W, a0), P(s1, sd * W, a1), P(s1, sd * W, a1 + 1.8), P(s0, sd * W, a0 + 1.8)], dark, c2, { eave: false });   // the timber arch
-          if (!o.draw) m.face([P(s0, sd * W, z0 + 3.4), P(s1, sd * W, z1 + 3.4), P(s1, sd * W, z1 + 4.2), P(s0, sd * W, z0 + 4.2)], wood, P((s0 + s1) / 2, 0, z0), { eave: false });   // the hand rail
+          if (!o.draw) {
+            dbl([P(s0, sd * W, z0 + 3.4), P(s1, sd * W, z1 + 3.4), P(s1, sd * W, z1 + 4.2), P(s0, sd * W, z0 + 4.2)], wood, P((s0 + s1) / 2, 0, z0), { eave: false });   // the hand rail
+            m.face([P(s0, sd * (W - 0.6), z0 + 4.2), P(s1, sd * (W - 0.6), z1 + 4.2), P(s1, sd * (W + 0.3), z1 + 4.2), P(s0, sd * (W + 0.3), z0 + 4.2)], { k: "planks", c: [150, 124, 90] }, P((s0 + s1) / 2, sd * W, z0), { abs: true });   // its top, worn pale by hands
+            dbl([P(s0, sd * W, z0 + 1.5), P(s1, sd * W, z1 + 1.5), P(s1, sd * W, z1 + 2.0), P(s0, sd * W, z0 + 2.0)], dark, P((s0 + s1) / 2, 0, z0), { eave: false });   // and a mid rail
+          }
         }
       }
     }
@@ -1768,9 +1863,35 @@ const A3 = (() => {
         m.box(pp[0] - 0.5, pp[0] + 0.5, pp[1] - 0.5, pp[1] + 0.5, z - 1.6, z + 4.4, wood, {});
         if (a != null && z - a > 3) m.box(pp[0] - 0.45, pp[0] + 0.45, pp[1] - 0.45, pp[1] + 0.45, a + 1, z - 1.6, dark, {});
         if (a == null && z > 2.5) m.box(pp[0] - 0.6, pp[0] + 0.6, pp[1] - 0.6, pp[1] + 0.6, -2, z - 1.6, dark, {});
+        if (sx + 4.5 <= Lu / 2 - 1) {   // a diagonal brace in each bay of the railing
+          const x1 = sx + 4.5, za = z, zb = B.deck(x1), up = Math.round((sx + Lu) / 4.5) % 2;
+          const lo = up ? [sx, za + 0.1] : [x1, zb + 0.1], hi = up ? [x1, zb + 3.3] : [sx, za + 3.3];
+          dbl([P(lo[0], sd * (W + 0.05), lo[1]), P(lo[0], sd * (W + 0.05), lo[1] + 0.55), P(hi[0], sd * (W + 0.05), hi[1]), P(hi[0], sd * (W + 0.05), hi[1] - 0.55)], wood, P((sx + x1) / 2, 0, za + 1.5), { eave: false });
+        }
       }
-    } else {   // piers and their cutwaters
-      // (the spandrel faces already reach down to the water between the openings)
+      for (const e of [-1, 1]) {   // a bent of piles where the arch springs from the bank, cross-braced
+        const sx = e * B.span / 2, z = B.deck(sx);
+        for (const so of [-W + 0.8, 0, W - 0.8]) { const q = P(sx, so, 0); m.box(q[0] - 0.7, q[0] + 0.7, q[1] - 0.7, q[1] + 0.7, -3, z - 1.4, dark, {}); }
+        for (const sg of [-1, 1]) m.face([P(sx, -sg * (W - 0.8), -1.5), P(sx, -sg * (W - 0.8), -0.8), P(sx, sg * (W - 0.8), z - 1.6), P(sx, sg * (W - 0.8), z - 2.3)], wood, P(sx - e, 0, z / 2), { eave: false });
+      }
+    } else {   // piers and their cutwaters; and a squared newel at each end of each parapet
+      const { n, pier, each } = B, cw = { k: "stone", c: [120, 112, 98] };
+      for (let j = 0; j < n - 1; j++) {
+        const sc = -B.span / 2 + (j + 1) * each + j * pier + pier / 2, zc = Math.max(3, B.arch(sc - pier / 2 - 1) ?? 4) * 0.6;
+        for (const sd of [-1, 1]) {
+          const A = (z) => P(sc - pier / 2, sd * W, z), Bp = (z) => P(sc + pier / 2, sd * W, z), T = (z) => P(sc, sd * (W + pier * 0.75), z), ins = P(sc, sd * (W - 1), zc / 2), ap = P(sc, sd * W, zc + 2.4);
+          m.face([A(-2), T(-2), T(zc), A(zc)], cw, ins, { zb: -2, abs: true });
+          m.face([T(-2), Bp(-2), Bp(zc), T(zc)], cw, ins, { zb: -2, abs: true });
+          m.face([A(zc), T(zc), ap], { k: "stone", c: [138, 130, 114] }, P(sc, sd * W, zc - 1), { abs: true });
+          m.face([T(zc), Bp(zc), ap], { k: "stone", c: [138, 130, 114] }, P(sc, sd * W, zc - 1), { abs: true });
+          m.face([A(-2), T(-2), T(1.4), A(1.4)], { k: "stone", c: [84, 88, 72] }, ins, { zb: -2, abs: true });   // the waterline
+          m.face([T(-2), Bp(-2), Bp(1.4), T(1.4)], { k: "stone", c: [84, 88, 72] }, ins, { zb: -2, abs: true });
+        }
+      }
+      for (const e of [-1, 1]) for (const sd of [-1, 1]) {
+        const sx = e * (Lu / 2 - 1.2), z = B.deck(sx), q = P(sx, sd * (W - pt / 2), 0), h = 1.25;
+        m.box(q[0] - h, q[0] + h, q[1] - h, q[1] + h, z - 1, z + par + 1.8, { k: "stone", c: [128, 120, 106] }, { top: { k: "flat", c: [156, 148, 132] } });
+      }
     }
     m.anchor = [0, 0];
     return m;
@@ -1871,6 +1992,8 @@ const A3 = (() => {
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
     bridgeDeck: (o, al) => { const B = bridgeShape(o); return B.deck(al / SQ2); },
     mill: (season) => get(`m${season}`, () => render(millModel(), season)),
+    watermill: (axis, side, fr, season) => get(`wm${axis}${side}|${fr}|${season}`, () => render(watermillModel(axis, side, fr), season)),
+    WM_FR,
     cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, fine(2, () => render(turned(cartModel(load), dir), season))),
     figure: (body, tone, pose, flip, season) => get(`fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`, fine(3, () => { let m = figureModel(body, tone, pose); if (flip) m = m.mirror(); return render(m, season); })),
   };

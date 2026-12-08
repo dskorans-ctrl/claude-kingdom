@@ -928,7 +928,13 @@ class Ground {
       }
       if (fK) {
         const crop = F[(fm[i] - 1) % 3], fr = ((X * 0.5 + Y) / 3.4) % 2, furrow = fr < 0.7;
-        if (winter) col = furrow ? lerp(G[2], D[3], 0.35) : ramp(G, 0.75 + r * 0.2);
+        if (winter) {   // snow over the ploughland: deep in drifts banked against the headland and the hedges, thin over the open field, where the furrow crests and the stubble show through
+          const dep = vn(X / 38 + 3, Y / 27) * 0.55 + vn(X / 10, Y / 8) * 0.3 + (fShade < 0.8 ? 0.4 : fShade < 1 ? 0.2 : 0) + (fEdge ? 0.3 : 0);
+          const q = (X * 0.5 + Y) / 3.4, ridge = Math.sin(Math.PI * (q - Math.floor(q)));
+          const snowC = mulc(ramp(G, 0.7 + 0.24 * vn(X / 16, Y / 12)), 0.95 + 0.07 * vn(X / 5, Y / 4) + 0.04 * ridge);
+          const bare = Math.max(0, 0.52 - dep) * 2.6 * Math.pow(ridge, 3), stub = h(x * 7 + 3, y * 5 + 1) > 0.55 ? [112, 98, 78] : [150, 134, 104];
+          col = lerp(snowC, stub, Math.min(0.7, bare));
+        }
         else {   // four crops that read from afar: golden wheat, vegetable beds, sunflowers, pale barley
           const kind = (fm[i] - 1) % 4, tu = Y + X / 2, tv = Y - X / 2, summer = seasonName === "summer";
           const edge = fEdge;
@@ -1006,7 +1012,10 @@ class Ground {
             if (kerb) c2 = mulc(c2, 0.88);
             const mud = vn(X / 16, Y / 12) * 0.7 + vn(X / 4, Y / 4) * 0.3;                         // dust and earth washed over the setts
             if (!winter && mud > 0.56) { const ma = Math.min(TXC ? 0.45 : 0.75, (mud - 0.56) * (TXC ? 1.6 : 3.2)); c2 = lerp(c2, TXD ? dirtAt(X, Y, ramp(D, 0.5)) : ramp(D, 0.55 + r * 0.3), ma); cobK *= 1 - ma * 0.8; }
-            if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
+            if (winter) {   // a busy street is swept and trodden to slush down the middle; the snow stays banked at its sides and lies on the quiet lanes
+              const busy = Math.max(0, Math.min(1, (rr - 4) / 8)), ed = Math.max(0, Math.min(1, 1 + e / Math.max(3, rr))), sn = (vn(X / 5, Y / 5) > 0.38 ? 0.78 : 0.3) * (1 - busy * (1 - ed) * 0.85);
+              c2 = lerp(lerp(c2, [116, 110, 102], busy * 0.2), G[3], sn);
+            }
             col = c2;
           } else {
             let c2 = lerp(ramp(D, 0.5 + vn(X / 10, Y / 10) * 0.42 + (TXD ? 0 : r * 0.08)), winter ? D[4] : DRY, 0.28);
@@ -1030,7 +1039,10 @@ class Ground {
               if (md > 0.66 && dn < 0.85) { const k = Math.min(1, (md - 0.66) * 6); c2 = lerp(c2, mulc(D[1], 0.6), 0.6 * k); if (md > 0.74 && dn < 0.6) c2 = lerp(c2, [104, 104, 92], 0.45 * Math.min(1, (md - 0.74) * 10)); }
             }
             if (r > 0.982) c2 = lerp(c2, D[4], 0.6);                                           // pebbles
-            if (winter) c2 = lerp(c2, G[2], dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6);
+            if (winter) {   // a well-used road is worn to slushy earth down the middle, snow left at its edges; a quiet track stays snowed over but for the ruts
+              const busy = Math.max(0, Math.min(1, (rr - 4) / 8)), ed = Math.max(0, Math.min(1, 1 + e / Math.max(3, rr))), sn = (dn < 0.62 && Math.abs(dn - 0.5) < 0.1 ? 0.2 : 0.6) * (1 - busy * Math.pow(1 - ed, 0.7) * 0.82) + (vn(X / 6, Y / 5) - 0.5) * 0.15 * busy;
+              c2 = lerp(lerp(c2, [112, 104, 94], busy * 0.25), G[2], Math.max(0, Math.min(1, sn)));
+            }
             col = lerp(col, c2, Math.min(1, (fray - e) / (TXD ? 1.3 : 1.1) + (TXD ? 0.3 : 0.35)));   // a firm edge where the turf has been worn off
             dirK = Math.min(1, (fray - e) / 2.6 + 0.15);
           }
@@ -1598,11 +1610,36 @@ function layoutTown(plan, seed, opts) {
         }
       }
     }
+    // a walled town packs the room left behind its street fronts and in along the wall with back houses: short rows of
+    // cottages, workshops and tenements in the yards and closes, each set square to the streets and clear of the wall walk
+    if (walled) {
+      const cells = []; for (let u = -rCore; u <= rCore; u += 14) for (let v = -rCore; v <= rCore; v += 14) if (Math.hypot(u, v) < Rin) cells.push([u, v]);
+      for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(tRng() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
+      const want = 0.6 + 0.35 * dens;
+      for (const [u, v] of cells) {
+        if (tRng() > want) continue;
+        const along = tRng() < 0.5 ? "u" : "v", D = Math.round(20 + tRng() * 6), n = 1 + Math.floor(tRng() * 3);
+        const ws = []; for (let k = 0; k < n; k++) ws.push([13, 15, 17][Math.floor(tRng() * 3)]);
+        for (let nn = n; nn >= 1; nn--) {
+          const L = ws.slice(0, nn).reduce((x, y) => x + y, 0), a0 = (along === "u" ? u : v) - L / 2, a1 = a0 + L, o2 = along === "u" ? v : u;
+          const r = along === "u" ? [a0, a1, o2 - D / 2, o2 + D / 2] : [o2 - D / 2, o2 + D / 2, a0, a1];
+          if (!ok([r[0] - 3, r[1] + 3, r[2] - 3, r[3] + 3])) continue;   // a yard's width all round, so the closes stay open
+          occ.push(r);
+          let x = a0; const back = tRng() < 0.5;
+          for (let k = 0; k < nn; k++) {
+            const w = ws[k], cu = x + w / 2, unit = { w, d: D, v: Math.min(3, Math.floor(tRng() * (2 + dens * 2))), back, shop: false };
+            terraces.push({ unit, face: along === "u" ? "v" : "u", c: along === "u" ? { u: cu, v: o2 } : { u: o2, v: cu }, k: "yard" });
+            x += w;
+          }
+          break;
+        }
+      }
+    }
   }
   // ---- the outer wall: once the walled centre is full (houses and the terraces packed between them cover most of it)
   // and the town has spread out along the roads beyond the gates, it walls in those suburbs with a second, wider ring
   const area = (pl) => Math.abs(pl.reduce((s2, p, i) => { const q = pl[(i + 1) % pl.length]; return s2 + p.x * q.y - q.x * p.y; }, 0) / 2);
-  const built = lots.filter((l) => pointInPoly(l.base, poly)).reduce((s2, l) => s2 + (l.m.U || 22) * (l.m.V || 22), 0) + terraces.reduce((s2, t) => s2 + t.unit.w * t.unit.d, 0);
+  const built = lots.filter((l) => pointInPoly(l.base, poly)).reduce((s2, l) => s2 + (l.m.U || 22) * (l.m.V || 22), 0) + terraces.reduce((s2, t) => s2 + (t.k === "yard" ? 0 : t.unit.w * t.unit.d), 0);   // (the back houses in the yards do not count: the wall goes out for the streets)
   const fill = walled ? built / Math.max(1, area(poly)) : 0, outside = walled ? lots.filter((l) => !pointInPoly(l.base, poly)).length : 0;
   let outer = null;   // (reassigned by opts.reveal below)
   if (walled && !opts.outskirts && fill >= OUTER_FULL && outside >= OUTER_SPILL) {
@@ -1796,6 +1833,21 @@ function drawMill(g, o, ssn, t) {
   g.fillStyle = WOOD[0]; g.fillRect(-2, -2, 4, 4); g.restore();
 }
 
+
+// a water mill: its house, and its wheel turning (a frame for each step between one paddle and the next), with the
+// river breaking white where the paddles go in and come up
+const WM_XY = (o, a, n, z = 0) => { const u = o.axis === "u" ? a : n * o.side, v = o.axis === "u" ? n * o.side : a; return V(o.x + u - v, o.y + (u + v) / 2 - z); };
+function drawWatermill(g, o, ssn, t) {
+  const F = A3.WM_FR, fr = Math.floor(t * 9 + o.phase * 10) % F;
+  const sp = A3.watermill(o.axis, o.side, fr, ssn) || A3.watermill(o.axis, o.side, 0, ssn); if (!sp) return;
+  g.drawImage(sp.c, o.x + sp.ox, o.y + sp.oy, sp.w, sp.h);
+  g.save(); g.fillStyle = ssn === "winter" ? "#dfe8ee" : "#d8e6ec";
+  for (const [a, k] of [[1 - 9.6, 0], [1 + 9.6, 1]]) for (let i = 0; i < 4; i++) {   // white water where the paddles break the surface
+    const n = 1.2 + (i + 0.5) * 0.9, p = WM_XY(o, a + Math.sin(t * 7 + i * 2.1 + k) * 0.7, n), r = 0.6 + 0.4 * Math.abs(Math.sin(t * 5 + i + k * 3));
+    g.globalAlpha = 0.25 + 0.25 * Math.abs(Math.sin(t * 6 + i * 1.7 + k)); g.fillRect(p.x - r, p.y - 0.35, r * 2, 0.7);
+  }
+  g.restore();
+}
 
 // ---- street lamps, campfires and smoke, drawn straight onto the canvas (they are only a few pixels big)
 function drawLamp(g, o, ssn) {
@@ -2102,7 +2154,7 @@ function addFarms(world, rng, st, roads, want, water, mills, back = 2) {
     const offRoad = !roads.some((r) => r.some((p2) => p2.x > hb.x - 20 && p2.x < hb.x + hb.w + 20 && p2.y > hb.y - 18 && p2.y < hb.y + hb.h + 18));
     const lane = [V(hpos.x, hpos.y + 4), V(Math.round((hpos.x + p.x) / 2), Math.round((hpos.y + p.y) / 2 + 6)), p];
     const wetLane = waters.some((wt) => lane.some((a, i) => i > 0 && wt.pts.some((q, j) => j > 0 && segX(lane[i - 1], a, wt.pts[j - 1], q))));   // never a farm track across a river with no bridge
-    if (offRoad && !wetLane && !waters.some((wt) => polyDist(V(hpos.x, hpos.y), wt.pts) < wt.w / 2 + m.w * 0.6) && !world.blockers.some((b) => rectsHit(hb, b))) {
+    if (offRoad && !wetLane && !laneUp(world, lane) && !waters.some((wt) => polyDist(V(hpos.x, hpos.y), wt.pts) < wt.w / 2 + m.w * 0.6) && !world.blockers.some((b) => rectsHit(hb, b))) {
       world.objects.push({ type: "building", id, stage: 0, x: hpos.x, y: hpos.y, m, variant: hashInt(Math.round(hpos.x) * 7919 + Math.round(hpos.y)) % 12, face: hpos.x < fc.x ? "u" : "v" });
       world.ground.addPath(lane, 8);
       world.glows.push({ x: hpos.x, y: hpos.y - m.h * 0.3, s: 0.5 });
@@ -2303,7 +2355,7 @@ function addHomesteads(world, S, waters, roadPts, loose, O, place) {
       if (nearRoad(roadPts, hp, 90, 60)) continue;
       if (homes.some((h) => Math.hypot(h.x - hp.x, (h.y - hp.y) * 2) < 150) || world.blockers.some((bb) => rectsHit(grow(hb, 30), bb))) continue;
       const lane = [V(hp.x, hp.y + 4), V(Math.round((hp.x + q.x) / 2 + rng.range(-20, 20)), Math.round((hp.y + q.y) / 2 + 6)), q];
-      if (wet(lane[0], lane[1]) || wet(lane[1], lane[2])) continue;   // never a track across a river with no bridge
+      if (wet(lane[0], lane[1]) || wet(lane[1], lane[2]) || laneUp(world, lane)) continue;   // never a track across a river with no bridge, nor over a hill
       world.objects.push({ type: "building", id: id0, stage: 0, x: hp.x, y: hp.y, m, variant: hashInt(id) % 12, face: q.x < hp.x ? "u" : "v", home: true });
       world.blockers.push(hb); homes.push(hp); if (kind === "camp") camps.push({ p: hp, n: 1 }); placed = true;
       world.ground.addPath(lane, kind === "camp" ? 5 : kind === "hut" ? 6 : 9);
@@ -2603,10 +2655,26 @@ function addYards(world, rng, waters) {
         put(kind, V(p.x + Math.cos(aa) * d * (j === 1 ? 1 : 0.9), p.y + Math.sin(aa) * d * 0.55 + (j - 1) * 4), (sd + k + j) % 4);
       }
     };
-    const folkAt = (p, n, k, face) => {   // a little knot of people: buying at a stall, talking by the well
+    // how much room each thing in the square takes (screen units, the ground ellipse twice as wide as it is deep)
+    const ROOM = { stall: 17, garden: 15, well: 17, fountain: 27, cross: 14, statue: 15, maypole: 7, stocks: 9, bench: 8, trough: 9, cart: 16 };
+    const clear = (q) => {
+      for (const o of world.objects) {
+        if (Math.abs(o.x - q.x) > 50 || Math.abs(o.y - q.y) > 40) continue;
+        const r = o.type === "folk" ? 3.5 : o.type === "forest" ? 10 : o.type === "prop" ? (o.yard ? ROOM.garden : ROOM[o.kind] || 6) : o.type === "building" ? 30 : 0;
+        const oy = o.yard ? o.y - 10 : o.y;
+        if (r && Math.hypot(o.x - q.x, (oy - q.y) * 2) < r) return false;
+      }
+      return true;
+    };
+    const folkAt = (p, n, k, face) => {   // a little knot of people: buying at a stall, talking by the well (never standing in a bench, a bed or the stall itself)
       for (let j = 0; j < n; j++) {
-        const hj = hashInt(sd * 13 + k * 7 + j), ang = j / n * Math.PI * 2 + k, d = n > 1 ? 5 + (hj % 3) : 0;
-        world.objects.push({ type: "folk", x: p.x + Math.cos(ang) * d * 1.3, y: p.y + Math.sin(ang) * d * 0.6, row: hj % 18, pose: (hj >>> 5) % 9 === 0 ? 2 : 0, seed: hj % 97, flip: face == null ? Math.cos(ang) > 0 : face });
+        const hj = hashInt(sd * 13 + k * 7 + j);
+        for (let t = 0; t < 8; t++) {
+          const ang = j / n * Math.PI * 2 + k + t * 0.8, d = (n > 1 ? 5 + (hj % 3) : 0) + t * 2.5, q = V(p.x + Math.cos(ang) * d * 1.3, p.y + Math.sin(ang) * d * 0.6);
+          if (!clear(q)) continue;
+          world.objects.push({ type: "folk", x: q.x, y: q.y, row: hj % 18, pose: 0, seed: hj % 97, flip: face == null ? Math.cos(ang) > 0 : face });
+          break;
+        }
       }
     };
     const stall = (p, a, k, rot) => {
@@ -2716,6 +2784,55 @@ function buildingRects(world) {
     return [c.u - U / 2, c.u + U / 2, c.v - Vd / 2, c.v + Vd / 2];
   });
 }
+// Water mills: here and there a little way out from a town, a mill house on the river bank with its wheel down in the
+// stream, where the river runs square to the house (along one of the two ground axes) and the bank is clear
+function addWatermills(world, S, waters, roadPts) {
+  let total = 0; const used = new Set();
+  const segX2 = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
+  const pd = (q) => Math.min(...waters.map((wt) => polyDist(q, wt.pts) - wt.w / 2));
+  for (const wt of waters) {
+    if (wt.w < 10) continue;
+    for (let i = 2; i < wt.pts.length - 2 && total < 8; i++) {
+      const c = wt.pts[i], st = S.find((s2) => { const d = Math.hypot(c.x - s2.center.x, (c.y - s2.center.y) * 2); return d > s2.radius + 160 && d < s2.radius + 760; });
+      if (!st || used.has(st.key)) continue;
+      if (S.some((s2) => insideTown(s2, c, 60))) continue;
+      const t0 = wt.pts[i - 2], t1 = wt.pts[i + 2], tx = t1.x - t0.x, ty = t1.y - t0.y, tl = Math.hypot(tx, ty) || 1;
+      const cu = Math.abs((tx * 1 + ty * 0.5) / tl / Math.hypot(1, 0.5)), cv = Math.abs((tx * -1 + ty * 0.5) / tl / Math.hypot(1, 0.5));
+      const axis = cu > 0.96 ? "u" : cv > 0.96 ? "v" : null; if (!axis) continue;
+      for (const side of [1, -1]) {
+        const o = { type: "watermill", x: c.x, y: c.y, axis, side, phase: (i * 7) % 10 / 10 };
+        // walk the mill back from mid-stream until its wheel's inner rim is at the bank: the wheel then hangs over the water
+        const bank = -wt.w * 0.25;   // (the outer part of a river's band is its sandy bank: the water itself runs down the middle)
+        for (let k = 0; k < 40 && pd(WM_XY(o, 1, -0.5)) < bank; k++) { const q = WM_XY(o, 0, -1); o.x = q.x; o.y = q.y; }
+        if (pd(WM_XY(o, 1, 4)) > bank - 2) continue;   // the wheel must stand well out in the water
+        const foot = []; for (const a of [-14, -7, 0, 7, 14]) for (const n of [-22, -12, -4]) foot.push(WM_XY(o, a, n));
+        if (foot.some((q) => pd(q) < bank + 1)) continue;
+        if (foot.some((q) => (world.onMountain && world.onMountain(q)) || (world.sea && seaF(world.sea, q) > -40) || nearRoad(roadPts, q, 26, 14))) continue;
+        const xs = foot.map((q) => q.x), ys = foot.map((q) => q.y), hb = { x: Math.min(...xs) - 4, y: Math.min(...ys) - 30, w: Math.max(...xs) - Math.min(...xs) + 8, h: Math.max(...ys) - Math.min(...ys) + 34 };
+        if (world.blockers.some((b) => !b.peak && rectsHit(hb, b))) continue;
+        const ctr = WM_XY(o, 0, -12);
+        if (world.objects.some((ob) => { const d = Math.hypot(ob.x - ctr.x, (ob.y - ctr.y) * 2); return (ob.type === "building" && d < 80) || (ob.type === "bridge" && d < 160) || ((ob.type === "forest" || ob.type === "bush") && d < 40) || ob.type === "watermill" && d < 400; })) continue;
+        o.x = Math.round(o.x); o.y = Math.round(o.y); o.sort = o.y + 2;
+        world.objects.push(o); world.blockers.push(hb); used.add(st.key); total++;
+        // a cart track up from the mill door to the nearest road
+        const door = WM_XY(o, 0, -24); let best = null, bd = 260;
+        for (const q of roadPts) { const d = Math.hypot(q.x - door.x, (q.y - door.y) * 2); if (d < bd) { bd = d; best = q; } }
+        if (best) {
+          const lane = [door, V(Math.round((door.x + best.x) / 2), Math.round((door.y + best.y) / 2 + 4)), best];
+          if (!laneUp(world, lane) && !waters.some((w2) => w2.pts.some((q, j) => j > 0 && (segX2(lane[0], lane[1], w2.pts[j - 1], q) || segX2(lane[1], lane[2], w2.pts[j - 1], q))))) world.ground.addPath(lane, 9);
+        }
+        break;
+      }
+    }
+  }
+}
+// a farm lane runs on the flat: never up over the shoulder of a mountain to reach the road
+function laneUp(world, lane) {
+  if (!world.onMountain) return false;
+  for (let i = 1; i < lane.length; i++) { const a = lane[i - 1], b = lane[i], n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 20));
+    for (let t = 0; t <= n; t++) if (world.onMountain(V(a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n))) return true; }
+  return false;
+}
 // Buildings are placed in several passes (town houses, then bridges over the streets, then farms and homesteads), and a
 // later pass can land a footprint over an earlier one. Settle them: each that overlaps a bridge or another building's
 // footprint is nudged out the shortest way, the smaller giving way to the larger (a town's rows and its keep never move),
@@ -2748,6 +2865,29 @@ function settleBuildings(world, waters) {
     }
     if (!moved) break;
   }
+  // and a house whose footprint reaches into a river (a farmstead set down in the fork of two streams, say) is walked
+  // up the bank, away from the nearest water, until it stands clear on dry ground and clear of its neighbours; one that
+  // cannot be (an island between two channels) is not built at all
+  const near = (p) => { let best = null; for (const wt of waters) for (let j = 1; j < wt.pts.length; j++) {
+    const A = wt.pts[j - 1], Bq = wt.pts[j], dx = Bq.x - A.x, dy = Bq.y - A.y, t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / (dx * dx + dy * dy || 1)));
+    const q = { x: A.x + dx * t, y: A.y + dy * t }, d = Math.hypot(p.x - q.x, p.y - q.y) - wt.w / 2; if (!best || d < best.d) best = { d, q }; } return best; };
+  const drown = new Set();
+  for (const o of blds) {
+    const b0 = box(o); if (b0.fixed) continue;
+    const U = b0.u1 - b0.u0, Vd = b0.v1 - b0.v0;
+    const worst = () => { let w = null; for (const [fu, fv] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const du = fu * U / 2, dv = fv * Vd / 2, p = V(o.x + du - dv, o.y - (U + Vd) / 4 + (du + dv) / 2), n = near(p);
+      if (n && n.d < 5 && (!w || n.d < w.n.d)) w = { p, n }; } return w; };
+    const clash = () => { const a = box(o); return blds.some((x) => x !== o && !drown.has(x) && (() => { const c = box(x); return Math.min(a.u1, c.u1) - Math.max(a.u0, c.u0) > 0 && Math.min(a.v1, c.v1) - Math.max(a.v0, c.v0) > 0; })()); };
+    let w = worst(); if (!w) continue;
+    const x0 = o.x, y0 = o.y;
+    for (let k = 0; k < 24 && w; k++) {
+      const dx = w.p.x - w.n.q.x, dy = w.p.y - w.n.q.y, l = Math.hypot(dx, dy) || 1;
+      o.x += dx / l * 4; o.y += dy / l * 4; w = worst();
+    }
+    if (w || clash() || (world.sea && seaF(world.sea, V(o.x, o.y)) > -20)) { o.x = x0; o.y = y0; drown.add(o); }
+  }
+  if (drown.size) world.objects = world.objects.filter((o) => !drown.has(o));
   for (const o of blds) { o.x = Math.round(o.x); o.y = Math.round(o.y); }
 }
 // street lamps: in step along the paved streets of cities, and here and there beside a country road
@@ -2832,7 +2972,9 @@ function addTracks(world, rng, S, waters, roadPts) {
   const dense = (pts) => { const out = [pts[0]]; for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], n = Math.ceil(dist(GP(a), GP(b)) / 12); for (let t = 1; t <= n; t++) out.push(V(a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n)); } return out; };
   const wallBits = world.objects.filter((o) => o.type === "wall");
   const throughWall = (pts) => pts.some((a, k) => k > 0 && wallBits.some((o) => Math.max(a.x, pts[k - 1].x) > Math.min(o.pa.x, o.pb.x) && Math.min(a.x, pts[k - 1].x) < Math.max(o.pa.x, o.pb.x) && segX(pts[k - 1], a, o.pa, o.pb)));
-  const lineOk = (pts, skip = 1, wpad) => dense(pts).slice(skip * 2, -2).every((p) => ok(p, wpad)) && !throughWall(dense(pts));   // never through a town wall
+  const towerBits = world.objects.filter((o) => o.type === "tower");
+  const byTower = (pts) => pts.some((p) => towerBits.some((o) => Math.abs(p.x - o.x) < 16 && Math.abs(p.y - o.y + 3) < 10));   // nor in at the foot of a wall tower, where two lengths of wall meet
+  const lineOk = (pts, skip = 1, wpad) => dense(pts).slice(skip * 2, -2).every((p) => ok(p, wpad)) && !throughWall(dense(pts)) && !byTower(dense(pts));   // never through a town wall
   const outside = roadPts.filter((p) => !S.some((st) => insideTown(st, p, -60)));
   const nearestOn = (list, q, lo, hi) => { let best = null, bd = hi; for (const p of list) { const d = dist(GP(p), GP(q)); if (d > lo && d < bd) { bd = d; best = p; } } return best && [best, bd]; };
   const tracks = [], foot = [];
@@ -3042,8 +3184,9 @@ function townLayout(v, seed, river) {
       const gl = (byKind.get(k) || [])[j]; if (!gl) return;
       out.push({ ...gl, b, m: spriteMeta(b) });
     });
-    const dc = (t) => Math.hypot(t.c.u, t.c.v), ts = terraces.slice().sort((a, b) => dc(a) - dc(b));
-    const tsOut = dens > 0.05 && o.plaza ? ts.slice(0, Math.round(ts.length * Math.min(1, dens))) : [];
+    const dc = (t) => Math.hypot(t.c.u, t.c.v), ts = terraces.filter((t) => t.k !== "yard").sort((a, b) => dc(a) - dc(b)), ys = terraces.filter((t) => t.k === "yard").sort((a, b) => dc(a) - dc(b));
+    // the street fronts fill in from the centre out; behind them the yards and closes fill a little ahead (a walled town is a crowded one)
+    const tsOut = dens > 0.05 && o.plaza ? ts.slice(0, Math.round(ts.length * Math.min(1, dens))).concat(o.walls ? ys.slice(0, Math.round(ys.length * Math.min(1, dens + 0.3))) : []) : [];
     return {
       lots: out,
       terraces: tsOut,
@@ -4167,7 +4310,7 @@ function buildOverview(list) {
   const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
   const carve = (gx, gy) => {
     const i = Math.round(gx / CG), j = Math.round(gy / CG), d = (i >= 0 && j >= 0 && i < cw && j < ch ? DG[j * cw + i] : 1e9) * CG;
-    let f = smooth((d - 26) / 190);
+    let f = smooth((d - 44) / 200);   // a wide, flat-floored pass wherever a road runs, the slopes rising well back from it
     for (const st of S) { const td = Math.hypot((gx - st.center.x) / 1.2, (gy / 2 - st.center.y) / 0.72) - st.radius; if (td < 600) f *= smooth((td - 120) / 460); }
     return f;
   };
@@ -4186,6 +4329,7 @@ function buildOverview(list) {
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts);
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
   settleBuildings(world, waters);
+  addWatermills(world, S, waters, roadPts);
   addWear(world);
   addYards(world, rng, waters);
   addLamps(world, rng, waters);
@@ -5113,6 +5257,8 @@ function draw(dt, dpr, vs) {
       drawCampfire(ctx, o, tnow); drawFlames(ctx, o, tnow);
     } else if (o.type === "mill") {
       drawMill(ctx, o, ss, tnow);
+    } else if (o.type === "watermill") {
+      drawWatermill(ctx, o, ss, tnow);
     } else if (o.type === "mountain") {
       const mc = mountainCanvas(o, ss); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
     } else if (o.type === "traveller") {
