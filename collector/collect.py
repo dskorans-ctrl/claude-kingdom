@@ -300,6 +300,216 @@ def scan(state):
     return projects, outskirts
 
 
+# ---- other AI services: Codex, Gemini and local models, read the same way (metadata only: timestamps, the working
+# folder a session ran in, and token counts; never a prompt, a reply or a tool's output)
+CODEX = os.path.expanduser("~/.codex/sessions")
+GEMINI = os.path.expanduser("~/.gemini/tmp")
+LOCAL = os.path.expanduser("~/.kingdom-village/local")   # any local model: one JSONL per session, see README
+SRC_FIELDS = ("tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens", "live")
+
+
+def key_for_cwd(cwd, known):
+    """The project a working folder belongs to: the nearest Claude project folder above it, or its own folder name."""
+    cwd = (cwd or "").rstrip("/")
+    home = os.path.expanduser("~")
+    p = cwd
+    while p and p != "/":
+        k = enc(p)
+        if k in known:
+            return k
+        if p == home:
+            break
+        p = os.path.dirname(p)
+    return enc(cwd) if cwd else None
+
+
+def _codex_file(path, st):
+    """Advance one Codex rollout file (metadata only)."""
+    size = os.path.getsize(path)
+    if size < st.get("off", 0):
+        st.clear()
+    off = st.get("off", 0)
+    if size == off:
+        return
+    with open(path, "rb") as f:
+        f.seek(off)
+        data = f.read(size - off)
+    end = data.rfind(b"\n")
+    if end < 0:
+        return
+    st["off"] = off + end + 1
+    for raw in data[: end + 1].split(b"\n"):
+        if not raw.strip():
+            continue
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        ts = parse_ts(d.get("timestamp"))
+        if ts:
+            st["first"] = min(st.get("first", ts), ts)
+            st["last"] = max(st.get("last", 0), ts)
+        t, pl = d.get("type"), d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        if t in ("session_meta", "turn_context") and isinstance(pl.get("cwd"), str):
+            cw = st.setdefault("cw", {})
+            cw[pl["cwd"]] = cw.get(pl["cwd"], 0) + 1
+        elif t == "event_msg" and pl.get("type") == "task_started":
+            st["prompts"] = st.get("prompts", 0) + 1
+        elif t == "event_msg" and pl.get("type") == "token_count":
+            u = ((pl.get("info") or {}).get("last_token_usage")) or {}
+            if not u:
+                continue
+            inp, cached, out = int(u.get("input_tokens") or 0), int(u.get("cached_input_tokens") or 0), int(u.get("output_tokens") or 0)
+            tok = max(0, inp - cached) + out + int(u.get("cache_write_input_tokens") or 0)
+            st["tok"] = st.get("tok", 0) + tok
+            st["out"] = st.get("out", 0) + out
+            st["turns"] = st.get("turns", 0) + 1
+            if ts:
+                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+                days = st.setdefault("days", {})
+                days[day] = days.get(day, 0) + tok
+
+
+def _gemini_file(path, st):
+    """Re-read one Gemini CLI chat record when it changes (it is rewritten whole): token counts and times only."""
+    mt = os.path.getmtime(path)
+    if st.get("mt") == mt:
+        return
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    st.clear()
+    st["mt"] = mt
+    for m in (d.get("messages") or []) if isinstance(d, dict) else []:
+        if not isinstance(m, dict):
+            continue
+        ts = parse_ts(m.get("timestamp"))
+        if ts:
+            st["first"] = min(st.get("first", ts), ts)
+            st["last"] = max(st.get("last", 0), ts)
+        if m.get("type") == "user":
+            st["prompts"] = st.get("prompts", 0) + 1
+        tk = m.get("tokens")
+        if isinstance(tk, dict):
+            out = int(tk.get("output") or 0) + int(tk.get("thoughts") or 0)
+            tok = max(0, int(tk.get("input") or 0) - int(tk.get("cached") or 0)) + out
+            st["tok"] = st.get("tok", 0) + tok
+            st["out"] = st.get("out", 0) + out
+            st["turns"] = st.get("turns", 0) + 1
+            if ts:
+                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+                days = st.setdefault("days", {})
+                days[day] = days.get(day, 0) + tok
+
+
+def _local_file(path, st):
+    """Advance one local-model session log: JSONL lines of {timestamp, cwd, input_tokens, output_tokens}
+    (or Ollama's prompt_eval_count / eval_count)."""
+    size = os.path.getsize(path)
+    if size < st.get("off", 0):
+        st.clear()
+    off = st.get("off", 0)
+    if size == off:
+        return
+    with open(path, "rb") as f:
+        f.seek(off)
+        data = f.read(size - off)
+    end = data.rfind(b"\n")
+    if end < 0:
+        return
+    st["off"] = off + end + 1
+    for raw in data[: end + 1].split(b"\n"):
+        try:
+            d = json.loads(raw) if raw.strip() else None
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        ts = parse_ts(d.get("timestamp")) if isinstance(d.get("timestamp"), str) else (float(d["timestamp"]) if isinstance(d.get("timestamp"), (int, float)) else None)
+        if ts:
+            st["first"] = min(st.get("first", ts), ts)
+            st["last"] = max(st.get("last", 0), ts)
+        if isinstance(d.get("cwd"), str):
+            cw = st.setdefault("cw", {})
+            cw[d["cwd"]] = cw.get(d["cwd"], 0) + 1
+        inp = int(d.get("input_tokens") or d.get("prompt_eval_count") or 0)
+        out = int(d.get("output_tokens") or d.get("eval_count") or 0)
+        if inp or out:
+            st["tok"] = st.get("tok", 0) + inp + out
+            st["out"] = st.get("out", 0) + out
+            st["turns"] = st.get("turns", 0) + 1
+            st["prompts"] = st.get("prompts", 0) + 1
+            if ts:
+                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+                days = st.setdefault("days", {})
+                days[day] = days.get(day, 0) + inp + out
+
+
+def scan_other(state, known):
+    """Each other service's sessions, gathered by project: {src: {key: counts}}, and which services are on this machine."""
+    out, found = {}, {}
+    now = time.time()
+    plans = (("codex", CODEX, ".jsonl", _codex_file), ("gemini", GEMINI, ".json", _gemini_file), ("local", LOCAL, ".jsonl", _local_file))
+    for src, root, ext, reader in plans:
+        found[src] = os.path.isdir(root)
+        files = state.setdefault("other", {}).setdefault(src, {})
+        seen, projs = set(), {}
+        if not found[src]:
+            files.clear()
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            if src == "gemini" and os.sep + "chats" not in dirpath + os.sep:
+                continue
+            for fn in filenames:
+                if not fn.endswith(ext):
+                    continue
+                path = os.path.join(dirpath, fn)
+                rel = os.path.relpath(path, root)
+                seen.add(rel)
+                st = files.setdefault(rel, {})
+                try:
+                    reader(path, st)
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if not st.get("turns"):
+                    continue
+                if src == "gemini":   # the project a Gemini chat belongs to: the folder recorded beside its chats, if any
+                    pr = os.path.join(os.path.dirname(dirpath), ".project_root")
+                    try:
+                        with open(pr) as f:
+                            cwd = f.read().strip()
+                    except OSError:
+                        cwd = ""
+                    key = key_for_cwd(cwd, known) if cwd else "gemini-" + os.path.basename(os.path.dirname(dirpath))[:12]
+                else:
+                    cw = st.get("cw")
+                    key = key_for_cwd(max(cw.items(), key=lambda kv: kv[1])[0], known) if cw else None
+                if not key or classify(key)[0] != "project":   # scratch and temporary folders are no village
+                    continue
+                p = projs.setdefault(key, {f: 0 for f in SRC_FIELDS} | {"first_active": 0, "last_active": 0, "days": {}})
+                p["tokens"] += st.get("tok", 0)
+                p["output_tokens"] += st.get("out", 0)
+                p["turns"] += st.get("turns", 0)
+                p["prompts"] += st.get("prompts", 0)
+                p["sessions"] += 1
+                p["live"] += int((now - mtime) < LIVE_WINDOW)
+                if st.get("first"):
+                    p["first_active"] = min(p["first_active"] or st["first"], st["first"])
+                p["last_active"] = max(p["last_active"], st.get("last", 0))
+                for day, tok in st.get("days", {}).items():
+                    p["days"][day] = p["days"].get(day, 0) + tok
+        for rel in list(files):
+            if rel not in seen:
+                del files[rel]
+        out[src] = projs
+    return out, found
+
+
 SUM_FIELDS = ("folders", "sessions", "tokens", "output_tokens", "turns", "prompts", "subagent_runs",
               "subagent_tokens", "live", "live_subagents", "worktrees")
 
@@ -387,6 +597,29 @@ def run_once():
         outskirts["loose"] = sorted(outskirts.get("loose", []) + got["outskirts"].get("loose", []), key=lambda r: (r[1], r[0]))[-300:]
         outskirts["last_active"] = max(outskirts["last_active"], got["outskirts"].get("last_active", 0))
 
+    # every project keeps what each service gave it, so a kingdom can count one service, some, or all of them
+    for key, p in projects.items():
+        p["by_src"] = {"claude": {f: p.get(f, 0) for f in SRC_FIELDS} | {"first_active": p.get("first_active", 0), "last_active": p.get("last_active", 0)}}
+    known = {k for k in projects}
+    others, found = scan_other(state, known)
+    found["claude"] = os.path.isdir(PROJECTS)
+    for src, projs in others.items():
+        for key, q in projs.items():
+            if key not in projects:
+                projects[key] = new_project(key)
+                projects[key]["name"] = short_name(key)
+                projects[key]["by_src"] = {}
+            p = projects[key]
+            for f in SRC_FIELDS:
+                p[f] = p.get(f, 0) + q[f]
+            if q["first_active"]:
+                p["first_active"] = min(p["first_active"] or q["first_active"], q["first_active"])
+            p["last_active"] = max(p["last_active"], q["last_active"])
+            for day, tok in q["days"].items():
+                p["days"][day] = p["days"].get(day, 0) + tok
+            p["by_src"][src] = {f: q[f] for f in SRC_FIELDS} | {"first_active": q["first_active"], "last_active": q["last_active"]}
+    used = {s: any(s in p.get("by_src", {}) and p["by_src"][s].get("tokens") for p in projects.values()) for s in ("claude", "codex", "gemini", "local")}
+
     villages = []
     for key, p in projects.items():
         if key in hide or p["sessions"] == 0:
@@ -399,7 +632,9 @@ def run_once():
         p["recent_tokens"] = [[d, t] for d, t in days]
         villages.append(p)
     villages.sort(key=lambda v: -v["tokens"])
-    growth = record_growth(villages, now)
+    # the growth record (which paces the building) follows Claude's own totals, as it always has: a kingdom that counts
+    # other services builds from their totals directly
+    growth = record_growth([{"key": v["key"], **v["by_src"]["claude"]} for v in villages if v.get("by_src", {}).get("claude", {}).get("tokens")], now)
 
     out = {
         "generated_at": now,
@@ -409,6 +644,7 @@ def run_once():
         "outskirts": None if "outskirts" in hide else outskirts,
         "remotes": remotes_seen,
         "growth": growth,
+        "sources": {s: {"found": bool(found.get(s)), "used": bool(used.get(s))} for s in ("claude", "codex", "gemini", "local")},
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     tmp = OUT + ".tmp"

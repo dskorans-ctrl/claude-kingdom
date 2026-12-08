@@ -30,34 +30,119 @@ COUNTERS = ("tokens", "output_tokens", "sessions", "turns", "prompts", "subagent
 _klock = threading.Lock()
 
 
+SERVICES = ("claude", "codex", "gemini", "local")
+
+
 def load_kingdoms():
     try:
         with open(KINGDOMS) as f:
+            ks = json.load(f)
+        ks.setdefault("setup", True)   # a kingdom file from before the first-run setup: already set up
+        return ks
+    except (OSError, ValueError):
+        # no kingdoms file: an install from before kingdoms, which keeps showing Claude's work (see mark_fresh_install)
+        return {"kingdoms": [{"id": 1, "name": "Kingdom 1", "created": 0, "baseline": None}], "setup": True}
+
+
+def mark_fresh_install():
+    """At start-up, before the first collection: with nothing collected yet this is a fresh download, so note that
+    the page should ask to found the first kingdom (kept until it is answered, across restarts)."""
+    if not os.path.exists(KINGDOMS) and not os.path.exists(os.path.join(ROOT, "data", "growth.json")):
+        os.makedirs(os.path.dirname(KINGDOMS), exist_ok=True)
+        _save({"kingdoms": [{"id": 1, "name": "Kingdom 1", "created": 0, "baseline": None}], "setup": False})
+
+
+def _activity():
+    try:
+        with open(os.path.join(ROOT, "data", "activity.json")) as f:
             return json.load(f)
     except (OSError, ValueError):
-        return {"kingdoms": [{"id": 1, "name": "Kingdom 1", "created": 0, "baseline": None}]}
+        return {"villages": [], "outskirts": None}
 
 
-def new_kingdom():
-    """A new kingdom counts only what happens from now on: it keeps today's totals (numbers only) to subtract."""
+def _save(ks):
+    tmp = KINGDOMS + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(ks, f)
+    os.replace(tmp, KINGDOMS)
+
+
+def _baseline_for(act, srcs, base):
+    """Today's totals for the given services (numbers only), to subtract: those services count from now on."""
+    for v in act.get("villages", []):
+        for s in srcs:
+            c = (v.get("by_src") or {}).get(s)
+            if c is None and s == "claude" and "by_src" not in v:
+                c = v
+            if c:
+                base.setdefault(v["key"], {})[s] = {k: c.get(k, 0) for k in COUNTERS}
+    o = act.get("outskirts")
+    if o and "claude" in srcs:
+        base["__outskirts__"] = {"tokens": o.get("tokens", 0), "sessions": o.get("sessions", 0)}
+    return base
+
+
+def _services(raw):
+    out = {}
+    for s, mode in (raw or {}).items():
+        if s in SERVICES and mode in ("prior", "new"):
+            out[s] = mode
+    return out
+
+
+def new_kingdom(body=None):
+    """Found a kingdom. body: {name, services: {claude|codex|gemini|local: "prior"|"new"}}. A service counted "prior"
+    brings all its past work (the town then builds up from nothing, quickly); "new" counts only what happens from now on.
+    With no body: the old behaviour, every service, from now on."""
+    body = body or {}
     with _klock:
         ks = load_kingdoms()
-        try:
-            with open(os.path.join(ROOT, "data", "activity.json")) as f:
-                act = json.load(f)
-        except (OSError, ValueError):
-            act = {"villages": [], "outskirts": None}
-        base = {v["key"]: {c: v.get(c, 0) for c in COUNTERS} for v in act.get("villages", [])}
-        o = act.get("outskirts")
-        if o:
-            base["__outskirts__"] = {"tokens": o.get("tokens", 0), "sessions": o.get("sessions", 0)}
-        nid = max(k["id"] for k in ks["kingdoms"]) + 1
-        ks["kingdoms"].append({"id": nid, "name": f"Kingdom {nid}", "created": time.time(), "baseline": base})
-        tmp = KINGDOMS + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(ks, f)
-        os.replace(tmp, KINGDOMS)
+        act, now = _activity(), time.time()
+        svc = _services(body.get("services")) or {s: "new" for s in SERVICES}
+        first = not ks.get("setup", True)
+        nid = 1 if first else max(k["id"] for k in ks["kingdoms"]) + 1
+        name = str(body.get("name") or "").strip()[:40] or f"Kingdom {nid}"
+        k = {"id": nid, "name": name, "created": now, "baseline": None,
+             "services": {s: {"mode": m, "since": now} for s, m in svc.items()},
+             "baseline_src": _baseline_for(act, [s for s, m in svc.items() if m == "new"], {}),
+             "replay": any(m == "prior" for m in svc.values())}
+        if first:   # the first kingdom of a fresh install takes the place of the stand-in
+            ks["kingdoms"] = [k]
+        else:
+            ks["kingdoms"].append(k)
+        ks["setup"] = True
+        _save(ks)
         return ks, nid
+
+
+def edit_kingdom(body):
+    """Rename a kingdom, or connect another service to it ("prior": its past work too, built up over a while; "new": from now on)."""
+    with _klock:
+        ks = load_kingdoms()
+        k = next((x for x in ks["kingdoms"] if x["id"] == body.get("id")), None)
+        if not k:
+            return ks, None
+        if body.get("name"):
+            k["name"] = str(body["name"]).strip()[:40] or k["name"]
+        add = _services(body.get("add"))
+        if add:
+            now, act = time.time(), _activity()
+            if "services" not in k:   # an old kingdom: it counted Claude, from its founding (its own baseline)
+                k["services"] = {"claude": {"mode": "new" if k.get("baseline") else "prior", "since": k.get("created", 0)}}
+                k.setdefault("baseline_src", {})
+                for key, b in (k.get("baseline") or {}).items():
+                    k["baseline_src"].setdefault(key, {})["claude"] = b
+                k["baseline"] = None
+            for s, m in add.items():
+                if s in k["services"]:
+                    continue
+                k["services"][s] = {"mode": m, "since": now}
+                if m == "new":
+                    _baseline_for(act, [s], k.setdefault("baseline_src", {}))
+                else:
+                    k["replay_src"] = {**k.get("replay_src", {}), s: now}   # its past work goes up over a while
+        _save(ks)
+        return ks, k["id"]
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -83,6 +168,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?", 1)[0] == "/kingdoms.json":
             return self._json(load_kingdoms())
+        if self.path.split("?", 1)[0] == "/sources.json":   # which AI services this machine has, and which have work in them
+            return self._json(_activity().get("sources") or {"claude": {"found": True, "used": True}})
         if self.path.startswith("/stream/"):
             return self._stream("GET")
         return super().do_GET()
@@ -120,8 +207,16 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/stream/"):
             return self._stream("POST")
-        if self.path.split("?", 1)[0] == "/kingdoms/new":
-            ks, nid = new_kingdom()
+        route = self.path.split("?", 1)[0]
+        if route in ("/kingdoms/new", "/kingdoms/edit"):
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(min(n, 20000)) or b"{}") if n else {}
+            except ValueError:
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            ks, nid = new_kingdom(body) if route == "/kingdoms/new" else edit_kingdom(body)
             return self._json({**ks, "new": nid})
         self.send_error(404)
 
@@ -162,6 +257,7 @@ def main():
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--lan", action="store_true", help="listen on all interfaces, not just this Mac")
     args = ap.parse_args()
+    mark_fresh_install()
     threading.Thread(target=collector_loop, daemon=True).start()
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     srv = ThreadingHTTPServer((host, args.port), Handler)

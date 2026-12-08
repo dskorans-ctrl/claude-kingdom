@@ -239,10 +239,47 @@ let kingdoms = { kingdoms: [{ id: 1, name: "Kingdom 1", created: 0, baseline: nu
 let kingdomId = parseInt(params.get("k") || localStorage.getItem("kv-kingdom") || "1", 10) || 1;
 const KCOUNT = ["tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens"];
 const curKingdom = () => kingdoms.kingdoms.find((k) => k.id === kingdomId) || kingdoms.kingdoms[0];
+// what a kingdom counts of a village: the services it has connected, each from its own start ("new": less the totals kept
+// when it was connected; "prior": everything). A kingdom from before services counts Claude only, as it always did
+const SVC_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local AI" };
+function svcCounts(v, K, skip) {
+  const out = Object.fromEntries(KCOUNT.map((c) => [c, 0])); let live = 0, first = 0, last = 0;
+  for (const [s, cfg] of Object.entries(K.services)) {
+    if (skip && skip.includes(s)) continue;
+    const c = v.by_src ? v.by_src[s] : s === "claude" ? v : null; if (!c) continue;
+    const b = (K.baseline_src && K.baseline_src[v.key] && K.baseline_src[v.key][s]) || {};
+    for (const k of KCOUNT) out[k] += Math.max(0, (+c[k] || 0) - (+b[k] || 0));
+    live += c.live | 0;
+    const f = cfg.mode === "new" && b.tokens != null ? Math.max(+c.first_active || 0, cfg.since || 0) : +c.first_active || 0;
+    if (f && (+c.tokens || 0) > (+b.tokens || 0)) first = first ? Math.min(first, f) : f;
+    last = Math.max(last, +c.last_active || 0);
+  }
+  return { out, live, first, last };
+}
 function applyKingdom(raw) {
-  const K = curKingdom(), B = K && K.baseline; if (!raw || !B) return raw;
+  const K = curKingdom(); if (!raw) return raw;
+  if (K && K.services) {   // a kingdom of chosen services
+    const villages = [], pre = K.replay_src ? Object.keys(K.replay_src) : null;
+    for (const v of raw.villages || []) {
+      const { out, live, first, last } = svcCounts(v, K);
+      if (!(out.tokens > 0 || live > 0)) continue;
+      const nv = { ...v, ...out, live, first_active: first || v.first_active, last_active: last || v.last_active };
+      if (pre) nv._pre = svcCounts(v, K, pre).out;   // as it stood before a service brought its past work in
+      villages.push(nv);
+    }
+    let o = raw.outskirts;
+    if (o && K.services.claude) {
+      const b = (K.baseline_src && K.baseline_src.__outskirts__ && K.baseline_src.__outskirts__.claude) || (K.baseline_src && K.baseline_src.__outskirts__) || {};
+      const since = K.services.claude.mode === "new" ? K.services.claude.since : 0;
+      o = { ...o, loose: (o.loose || []).filter((r) => r[1] >= since), tokens: Math.max(0, (+o.tokens || 0) - (+b.tokens || 0)), sessions: Math.max(0, (o.sessions | 0) - (b.sessions | 0)) };
+    } else o = null;
+    return { ...raw, villages, outskirts: o };
+  }
+  const B = K && K.baseline;
+  if (!B) return { ...raw, villages: (raw.villages || []).map((v) => v.by_src ? (v.by_src.claude ? { ...v, ...v.by_src.claude } : null) : v).filter((v) => v && (+v.tokens > 0 || (v.live | 0) > 0)) };   // (Claude's work only)
   const villages = [];
-  for (const v of raw.villages || []) {
+  for (const v0 of raw.villages || []) {
+    const v = v0.by_src ? (v0.by_src.claude ? { ...v0, ...v0.by_src.claude } : null) : v0; if (!v) continue;
     const b = B[v.key], nv = { ...v };
     for (const c of KCOUNT) nv[c] = Math.max(0, (+v[c] || 0) - ((b && +b[c]) || 0));
     if (b) nv.first_active = Math.max(+v.first_active || 0, K.created);   // an old project joins this kingdom when it is next worked
@@ -271,13 +308,59 @@ function setKingdom(id) {
   sceneCache.clear();
   goTo("overview", "", { reset: true, overlay: `Entering ${curKingdom().name}` });
 }
-kingdomEl.addEventListener("change", async () => {
+kingdomEl.addEventListener("change", () => {
   if (kingdomEl.value !== "new") return setKingdom(parseInt(kingdomEl.value, 10));
-  const n = Math.max(...kingdoms.kingdoms.map((k) => k.id)) + 1;
-  if (!confirm(`Found Kingdom ${n}? It starts empty and counts only the work from now on. The others are kept.`)) { fillKingdoms(); return; }
-  try { const r = await fetch("kingdoms/new", { method: "POST" }); if (r.ok) { const res = await r.json(); kingdoms = { kingdoms: res.kingdoms }; return setKingdom(res.new); } } catch (e) { /* fall through */ }
-  fillKingdoms();
+  fillKingdoms(); openSetup("new");
 });
+// ---- founding a kingdom (the first run, or another one) and connecting more AI services to one
+const setupEl = document.getElementById("setup"), setupBox = setupEl && setupEl.querySelector(".panel");
+async function openSetup(kind) {
+  if (!setupEl) return;
+  let src = {};
+  try { const r = await fetch("sources.json", { cache: "no-store" }); if (r.ok) src = await r.json(); } catch (e) { /* show every service */ }
+  const K = curKingdom(), edit = kind === "edit", first = kind === "first";
+  const have = edit ? new Set(Object.keys(K.services || { claude: 1 })) : new Set();
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const svcRows = Object.keys(SVC_NAMES).map((s) => {
+    const f = src[s] || {}, on = have.has(s), note = on ? "connected" : f.used ? "has past work" : f.found ? "found, no work yet" : "not found on this computer";
+    const tick = on || (!edit && (f.used || (s === "claude" && !Object.keys(src).length)));
+    return `<label class="${f.found || on ? "" : "off"}"><input type="checkbox" data-s="${s}" ${tick ? "checked" : ""} ${on ? "disabled" : ""}> ${SVC_NAMES[s]} <small>${note}</small></label>`;
+  }).join("");
+  const n = Math.max(0, ...kingdoms.kingdoms.map((k) => k.id)) + 1;
+  setupBox.innerHTML = `<h2 id="setup-h">${first ? "Found your kingdom" : edit ? "Edit " + esc(K.name) : "Found a new kingdom"}</h2>
+    ${first ? "<p>Your kingdom grows from the work your AI assistants do: each project becomes a village, and more work makes it a town, then a walled city.</p>" : ""}
+    <h3>Name</h3><input type="text" id="su-name" maxlength="40" value="${esc(edit ? K.name : first ? (Object.keys(src).filter((s) => src[s].used).length > 1 ? "The Kingdom of the Machines" : "The Kingdom of Claude") : "Kingdom " + n)}">
+    <h3>${edit ? "Connect another AI service" : "AI services to count"}</h3>${svcRows}
+    <p>Pick one for a kingdom of that service alone, or several to count them all together.</p>
+    <h3>${edit ? "The newly connected services" : "Where to start"}</h3>
+    <div class="row"><button data-m="prior" class="on" title="All the past sessions are counted: the kingdom builds up from them over a minute, then keeps growing">Use prior sessions</button><button data-m="new" title="The kingdom starts blank and counts only sessions from now on">Only new sessions</button></div>
+    <p id="su-mhint"></p><div class="err" id="su-err"></div>
+    <div class="foot">${first ? "" : '<button id="su-cancel">Cancel</button>'}<button class="go" id="su-ok">${edit ? "Save" : "Found kingdom"}</button></div>`;
+  let mode = "prior";
+  const hint = () => { setupBox.querySelector("#su-mhint").textContent = mode === "prior" ? "Your past sessions build the kingdom up over a minute or so, then it grows as you work." : "The kingdom starts as empty land and grows only from sessions from now on."; };
+  hint();
+  setupBox.onclick = async (e) => {
+    const m = e.target.closest("button[data-m]");
+    if (m) { mode = m.dataset.m; for (const b of setupBox.querySelectorAll("button[data-m]")) b.classList.toggle("on", b === m); return hint(); }
+    if (e.target.id === "su-cancel") return closeSetup();
+    if (e.target.id !== "su-ok") return;
+    const name = setupBox.querySelector("#su-name").value.trim(), err = setupBox.querySelector("#su-err");
+    const pick = [...setupBox.querySelectorAll("input[data-s]")].filter((c) => c.checked && !c.disabled).map((c) => c.dataset.s);
+    if (!edit && !pick.length) { err.textContent = "Choose at least one AI service."; return; }
+    const body = edit ? { id: K.id, name, add: Object.fromEntries(pick.map((s) => [s, mode])) } : { name, services: Object.fromEntries(pick.map((s) => [s, mode])) };
+    try {
+      const r = await fetch(edit ? "kingdoms/edit" : "kingdoms/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(r.status);
+      const res = await r.json(); kingdoms = res; builders.clear(); closeSetup();
+      return setKingdom(res.new || K.id);
+    } catch (x) { err.textContent = "The village server did not answer. Is it running?"; }
+  };
+  setupEl.hidden = false;
+  setupBox.querySelector("#su-name").focus();
+}
+if (setupEl) setupEl.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") setupBox.querySelector("#su-ok").click(); if (e.key === "Escape" && setupBox.querySelector("#su-cancel")) closeSetup(); });
+function closeSetup() { if (setupEl) setupEl.hidden = true; }
+for (const [id, kind] of [["k-new", "new"], ["k-edit", "edit"]]) { const b = document.getElementById(id); if (b) b.addEventListener("click", (e) => { e.stopPropagation(); openSetup(kind); }); }
 // ---- the test kingdom's bar (bottom middle): start, pause, speed, a new one
 const TEST_RATES = [[1, "1×"], [10, "10×"], [60, "1 min/s"], [600, "10 min/s"], [3600, "1 hr/s"], [86400, "1 day/s"]];
 let testEl = null;
@@ -399,7 +482,7 @@ function simSet(ch) { SIM.vt = simSecs(); SIM.at = performance.now(); Object.ass
 // BUILD_S of the kingdom's time. More tokens only lengthen its list of things to build. What a town is built from is its
 // totals as they were when its last building was finished (or, while one is going up, as they will be once it is),
 // worked out from the collector's record of how its totals grew (growth in activity.json), so every device shows the same
-const BUILD_S = 20 * 60;
+const BUILD_S = 20 * 60, REPLAY_S = 45;   // a building every 20 minutes as work comes in; past work brought in goes up faster
 const PACED = ["tokens", "sessions", "turns", "subagent_runs", "prompts", "output_tokens", "subagent_tokens"];
 const ZERO = Object.fromEntries(PACED.map((k) => [k, 0]));
 const pickStats = (v) => Object.fromEntries(PACED.map((k) => [k, +v[k] || 0]));
@@ -422,7 +505,7 @@ function fireMoves(v) {
 class Builder {
   // t: idle since, or this job begun. A job is a new building (up: the totals it brings) or, while debt > 0, a house
   // the square took being built again on its own plot (redone counts those finished)
-  constructor(t, built) { this.t = t; this.built = built; this.next = null; this.up = null; this.left = 0; this.debt = 0; this.redone = null; this.job = null; }
+  constructor(t, built, bs = BUILD_S) { this.bs = bs; this.t = t; this.built = built; this.next = null; this.up = null; this.left = 0; this.debt = 0; this.redone = null; this.job = null; }
   advance(t, target, base) {
     const size = (s) => townSize({ ...base, ...s }), moves = (s) => fireMoves({ ...base, ...s });
     if (this.redone == null) this.redone = moves(this.built);   // what already stood when this builder began needs no rebuilding
@@ -435,16 +518,16 @@ class Builder {
       }
       const have = size(this.built), want = size(target);
       this.left = Math.max(0, want - have) + this.debt;
-      if (this.debt > 0) { this.job = "rebuild"; this.next = this.t + BUILD_S; continue; }
+      if (this.debt > 0) { this.job = "rebuild"; this.next = this.t + this.bs; continue; }
       if (want <= have) { this.built = { ...target }; break; }   // nothing more to raise: it stands as its totals say
       // begin the next thing: the totals at which the town first grows by one
       let lo = 0, hi = 1;
       for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (size(mixStats(this.built, target, m)) > have) hi = m; else lo = m; }
-      this.up = mixStats(this.built, target, hi); this.next = this.t + BUILD_S; this.job = "build";
+      this.up = mixStats(this.built, target, hi); this.next = this.t + this.bs; this.job = "build";
     }
     if (this.next == null) this.t = Math.max(this.t, t);
   }
-  frac(t) { return this.next == null ? 0 : Math.max(0, Math.min(1, 1 - (this.next - t) / BUILD_S)); }
+  frac(t) { return this.next == null ? 0 : Math.max(0, Math.min(1, 1 - (this.next - t) / this.bs)); }
 }
 const builders = new Map();
 const paced = (d) => d && d.villages ? { ...d, villages: paceVillages(d.villages, SIM ? (SIM.test ? simSecs() : simDay() * 86400) : Date.now() / 1000, d.growth) } : d;
@@ -456,6 +539,14 @@ function paceVillages(villages, now, growth) {
     if (v.outskirts) return v;
     const bk = (SIM ? "sim" : kingdomId) + "|" + v.key;
     let B = builders.get(bk);
+    const KK = !SIM && curKingdom();
+    if (!B && KK && KK.services && (KK.replay || KK.replay_src)) {   // past work brought in: the town goes up from it, a building a minute
+      const R = KK.replay_src ? Math.max(...Object.values(KK.replay_src)) : KK.created;
+      B = new Builder(R, v._pre && KK.replay_src ? pickStats(v._pre) : { ...ZERO }, REPLAY_S);
+      builders.set(bk, B);
+    } else if (!B && KK && KK.services) {   // counted from the services directly: built as its totals stand
+      B = new Builder(now, pickStats(v)); builders.set(bk, B);
+    }
     if (!B) {
       const fresh = SIM ? true : (+v.first_active || 0) >= since;   // begun since the record started: built from nothing
       const K = !SIM && curKingdom(), BL = (K && K.baseline && K.baseline[v.key]) || {};   // a later kingdom counts from its founding
@@ -4920,7 +5011,7 @@ function refreshUI() {
   if (SIM) { const d = simDay(), M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]; ui.clock.textContent = `Simulation  ·  ${M[Math.min(11, Math.floor(d / 30.42))]}, day ${Math.min(365, Math.floor(d) + 1)} of 365  ·  ${data.villages.length} projects`; }
   else ui.clock.textContent = `${season()[0].toUpperCase() + season().slice(1)}  ·  ${wxName()}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
   if (!villageKey) {
-    ui.t1.textContent = "The Kingdom of Claude";
+    ui.t1.textContent = /^Kingdom \d+$/.test(curKingdom().name) ? "The Kingdom of Claude" : curKingdom().name;
     ui.t2.textContent = `${data.villages.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}`;
     ui.t2.className = live > 0 ? "live" : "";
     ui.info.style.display = "none"; ui.back.style.display = "none";
@@ -5396,7 +5487,7 @@ async function poll() {
 }
 (async function boot() {
   meta = await (await fetch("assets/art.json")).json();
-  if (SIM) kingdomEl.style.display = "none"; else await loadKingdoms();
+  if (SIM) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
   testInit();
   await A3.loadTextures("assets/gen/").catch(() => false);   // the painted textures and trees; without them the drawn ones are used
   await poll();

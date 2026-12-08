@@ -55,6 +55,22 @@
   #lbar { height: 100%; width: 0%; background: linear-gradient(#e3c27a, #b8913f); transition: width .15s linear; }
   #ltext { font-size: 15px; color: #c9b48a; font-style: italic; min-height: 1.2em; }
   @media (max-width: 640px) { #title h1 { font-size: 20px; } #info { font-size: 12px; top: auto; bottom: 64px; } #hint { display: none; } }
+  #setup { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(10,8,5,.55); }
+  #setup[hidden] { display: none; }
+  #setup .panel { position: static; width: 400px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; font-size: 14px; padding: 12px 18px 14px; }
+  #setup h2 { margin: 2px 0 6px; font-weight: normal; font-size: 20px; color: var(--gold); }
+  #setup h3 { margin: 12px 0 4px; font-weight: normal; font-size: 13px; color: #c9b48a; text-transform: uppercase; letter-spacing: .06em; }
+  #setup p { margin: 4px 0; color: #c9b48a; font-style: italic; font-size: 13px; }
+  #setup input[type=text] { font: inherit; width: 100%; box-sizing: border-box; color: var(--ink); background: rgba(20,16,10,.6); border: 1px solid var(--edge); border-radius: 3px; padding: 4px 6px; }
+  #setup label { display: flex; align-items: center; gap: 6px; margin: 3px 0; cursor: pointer; }
+  #setup label small { color: #9c8a66; }
+  #setup label.off { opacity: .55; }
+  #setup .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  #setup button { font: inherit; font-size: 13px; color: var(--ink); background: rgba(20,16,10,.6); border: 1px solid var(--edge); border-radius: 3px; padding: 4px 10px; cursor: pointer; }
+  #setup button:hover { color: var(--gold); }
+  #setup button.on, #setup button.go { background: #8a6a3a; color: #fff6dc; border-color: var(--gold); }
+  #setup .foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 14px; }
+  #setup .err { color: #e08a6a; font-size: 13px; min-height: 1em; }
 </style>
 </head>
 <body>
@@ -73,7 +89,10 @@
   <h3>Weather</h3>
   <div class="row"><button data-k="weather" data-v="auto" title="A new spell of weather every three hours">Changing</button><button data-k="weather" data-v="clear">Clear</button><button data-k="weather" data-v="wet" title="Rain; snow in winter">Rain or snow</button><button data-k="weather" data-v="storm" title="Thunderstorm; a blizzard in winter">Storm</button></div>
   <div id="setnow"></div>
+  <h3>Kingdom</h3>
+  <div class="row"><button id="k-new" title="Found another kingdom, from the AI services you choose">New kingdom</button><button id="k-edit" title="Rename this kingdom or connect another AI service to it">Edit this kingdom</button></div>
 </div>
+<div id="setup" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="setup-h"></div></div>
 <select id="kingdom" title="Kingdoms: each counts the work from its founding on"></select>
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
 <div id="info" class="panel"></div>

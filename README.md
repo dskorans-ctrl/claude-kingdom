@@ -32,7 +32,14 @@ git clone <this repo> kingdom-village && cd kingdom-village
 python3 web/serve.py
 ```
 
-Open **http://127.0.0.1:8770/**. The server runs the collector every 15 seconds, and the page reloads the feed every 3
+Open **http://127.0.0.1:8770/**. On a fresh download the page first asks you to found your kingdom: give it a name,
+pick the AI services it counts (Claude Code, Codex CLI, Gemini CLI, or a local model writing JSON lines to
+`~/.kingdom-village/local/`; one for a kingdom of that service alone, several to count them all together), and choose
+whether to use your prior sessions (the kingdom builds up from them over a minute, then keeps growing) or only new
+sessions (it starts as blank land). The gear's **Kingdom** buttons found another kingdom later, or edit the current
+one to rename it or connect another service, again with prior or new sessions. Only counts are read, never what was said.
+
+The server runs the collector every 15 seconds, and the page reloads the feed every 3
 seconds, so villages update live while you work in Claude Code.
 
 - `--port 9000` changes the port.
