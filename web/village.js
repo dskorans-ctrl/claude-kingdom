@@ -1067,6 +1067,7 @@ class Ground {
             const pv2 = vn(X / 11 + 4, Y / 8) * 0.75 + vn(X / 3.5, Y / 3) * 0.25;   // old setts still showing in patches, each stone crisp, earth in the joints
             if (pv2 > 0.58 && TXC) { c2 = mulc(ramp(STN, 0.5), 0.88 + 0.14 * vn(X / 9, Y / 7)); cobK = 1; if (pv2 < 0.62) { c2 = lerp(c2, ramp(D, 0.5), 0.45); cobK = 0.5; } }
             else if (pv2 > 0.58) { if (cobEdge > 0.14) { const t0 = ramp(STN, 0.36 + cobId * 0.34); c2 = mulc(TXC ? lerp(cobAt(X, Y, t0), t0, 0.5) : t0, 0.88 + cobLit * 0.45); if (pv2 < 0.62) c2 = lerp(c2, ramp(D, 0.5), 0.45); } else c2 = mulc(c2, 0.62); }
+            if (pv2 <= 0.58) dirK = 0.85;
             const wt = vn(X / 40 + 3, Y / 28) ; if (wt > 0.62 && pv2 <= 0.58) c2 = lerp(c2, mulc(D[1], 0.8), Math.min(0.35, (wt - 0.62) * 2));   // darker, damper ground where the carts stand
             if (vn(X / 3, Y / 5 + 2) > 0.72) c2 = mulc(c2, 0.86);                                   // hoof and wheel scuffs
             col = c2;
@@ -1074,9 +1075,10 @@ class Ground {
         } else if (zr < 1 && sty === 3) {   // an earthen market ground: packed dirt, straw, a few old setts showing through
           let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.5 + vn(X / 8, Y / 7) * 0.35)), SANDY, 0.3) : ramp(D, 0.45 + r * 0.35);
           cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6);
-          if (pt > 0.62 && TXC) {   // old setts showing through in patches: laid by the fine cobble layer, so every stone is crisp, with earth over their edges
-            const k = Math.min(1, (pt - 0.62) * 14); c2 = lerp(c2, mulc(ramp(STN, 0.48), 0.88 + 0.14 * vn(X / 9, Y / 7)), k); cobK = k * (pt < 0.66 ? 0.55 : 1);
-          } else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
+          const pe2 = pt + (vn(X / 2.2, Y / 2.2) - 0.5) * 0.08;   // the patch's edge broken up stone by stone, not cut like a decal
+          if (pe2 > 0.6 && TXC) {   // old setts showing through in patches: laid by the fine cobble layer, so every stone is crisp, with earth over their edges
+            const k = Math.min(1, (pe2 - 0.6) * 8); c2 = lerp(c2, mulc(ramp(STN, 0.48), 0.88 + 0.14 * vn(X / 9, Y / 7)), k); cobK = k * k; dirK = (1 - k) * 0.9;
+          } else if (TXC) { dirK = 0.85; if (pe2 > 0.54) c2 = mulc(lerp(c2, MUD, 0.22), 0.93); }   // packed earth with its grit; damp and dark where it meets the old stones else if (pt > 0.62 && cobEdge > 0.1) c2 = lerp(mulc(ramp(STN, 0.25 + cobId * 0.5), 0.9 + cobLit * 0.4), c2, Math.max(0.15, 0.7 - (pt - 0.62) * 3));
           else if (pt > 0.58) c2 = mulc(c2, 0.94);   // the earth trodden thin at the patch's edge
           if (h(x * 5 + 2, y * 3 + 9) > 0.93) c2 = lerp(c2, [206, 182, 112], 0.6);                  // straw
           if (vn(X / 30, Y / 22) > 0.7) c2 = mulc(lerp(c2, MUD, 0.3), 0.9);                         // damp hollows
@@ -1098,7 +1100,8 @@ class Ground {
           if (!winter && zr > 0.72 && jt && h(x * 3 + 7, y * 5 + 1) > 0.8) c2 = lerp(c2, G[2], 0.6);   // weeds in the joints towards the edge
           if (winter && vn(X / 5, Y / 5) > 0.38) c2 = lerp(c2, G[3], 0.78);
           col = c2;
-        } else { const sp = vn(X / 6, Y / 5) * 0.6 + vn(X / 2.5, Y / 2.5) * 0.4, w0 = (1.18 - z) / 0.18; col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.55)), SANDY, 0.25) : ramp(D, 0.5), Math.max(0, Math.min(0.85, w0 * 1.1 - (1 - sp) * 0.6))); }   // trodden earth spilling from the square
+        } else { const sp = vn(X / 6, Y / 5) * 0.5 + vn(X / 2.5, Y / 2.5) * 0.3 + vn(X / 1.3, Y / 1.3) * 0.2, w0 = (1.18 - z) / 0.18, ek = Math.max(0, Math.min(0.9, w0 * 1.15 - (1 - sp) * 0.6));
+          col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.55)), SANDY, 0.25) : ramp(D, 0.5), ek); if (!winter) { dirK = Math.max(dirK, ek * 0.9); if (ek > 0.05 && ek < 0.6) col = mulc(col, 0.9 + 0.1 * ek / 0.6); } }   // trodden earth spilling from the square, the grass worn thin and dark at its edge   // trodden earth spilling from the square
       }
       // rivers (they widen into a mouth as they reach the sea)
       const f = sea ? seaF(sea, V(X, Y)) : -1e9;
