@@ -1510,12 +1510,13 @@ const A3 = (() => {
       const hb = design === 1 ? 10.5 : 11, hf = design === 1 ? 10.5 : 9;
       for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.7) * K, (u + 0.7) * K, (v - 0.7) * K, (v + 0.7) * K, 0, (v < 0 ? hb : hf) * K, post, {});
       m.box(-L * K, L * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
-      const ng = design === 3 ? 4 : 5;
+      const ng = design === 3 ? 5 : 7, trade = Math.floor(seed / 3) % 5;   // each stall keeps one trade: greengrocer, baker, cheesemonger, potter, draper
+      const TRADE = [[0, 1, 2], [3], [4, 3], [5], [6]];
       // the goods, each a thing of its own so it reads from the street: apples and cabbages piled in baskets, loaves, cheeses, pots
       const ball = (c, cu, cv, z, rr, n, col, jit) => { for (let k = 0; k < n; k++) { const a = k * 2.4 + seed, d = k ? rr * (0.55 + 0.3 * hash(seed + k, 9)) : 0, h = k ? 0 : rr * 0.5;
         blob(m, [cu + Math.cos(a) * d, cv + Math.sin(a) * d, z + h + c * 0.9], c, c, c * 0.92, { k: "flat", c: mul(col, 0.86 + 0.28 * hash(seed * 3 + k, jit)) }, 6, 4); } };
       for (let i = 0; i < ng; i++) {
-        const cu = (-L + 1.8 + i * 2.6) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], what = Math.floor(hash(seed * 7 + i, 3) * 6), top = 4.6 * K;
+        const cu = (-L + 1.3 + i * (2 * L - 2.6) / (ng - 1)) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], tl = TRADE[trade], what = tl[Math.floor(hash(seed * 7 + i, 3) * tl.length)], top = 4.6 * K;
         if (what <= 1) {   // a round basket heaped with apples, pears or onions
           m.prism(cu, 0, 1.15 * K, 1.3 * K, top, top + 1.0 * K, 9, { k: "planks", c: [158, 122, 76] });
           ball(0.62 * K, cu, 0, top + 0.7 * K, 0.95 * K, 8, what ? [198, 54, 40] : [212, 182, 62], 5);
@@ -1525,6 +1526,8 @@ const A3 = (() => {
           for (const [du, dv] of [[-0.6, -1.2], [0.6, -0.2], [-0.5, 0.9], [0.5, 1.8]]) blob(m, [cu + du * K, dv * K, top + 0.45 * K], 0.9 * K, 0.6 * K, 0.5 * K, { k: "flat", c: [176, 124, 68] }, 7, 3, { k: "flat", c: [150, 98, 52] });
         } else if (what === 4) {   // wheels of cheese stacked
           for (let k = 0; k < 3; k++) m.prism(cu + (k === 2 ? 0 : 0), (k === 1 ? 1.3 : -0.9) * K, 1.0 * K, 1.0 * K, top + (k === 2 ? 0.7 : 0) * K, top + (k === 2 ? 1.4 : 0.7) * K, 10, { k: "flat", c: k === 2 ? [236, 196, 84] : [224, 180, 70] });
+        } else if (what === 6) {   // bolts of dyed cloth, laid across the board
+          for (const [dv, cc] of [[-1.2, gc], [0, mul(GOODS[(i + seed + 2) % GOODS.length], 0.9)], [1.2, [196, 186, 160]]]) limb(m, [cu - 0.9 * K, dv * K, top + 0.55 * K], [cu + 0.9 * K, dv * K, top + 0.55 * K], 1.05 * K, { k: "cloth", c: cc, fine: 1 });
         } else {   // earthen pots and jugs
           for (const [dv, h] of [[-1.3, 1.6], [0.2, 2.2], [1.5, 1.4]]) { m.prism(cu, dv * K, 0.75 * K, 0.55 * K, top, top + h * K, 8, { k: "flat", c: mul(gc[0] > 150 ? [168, 96, 62] : [138, 106, 78], 1) }); m.prism(cu, dv * K, 0.45 * K, 0.45 * K, top + h * K, top + (h + 0.25) * K, 8, { k: "flat", c: [92, 62, 44] }); }
         }
@@ -1540,6 +1543,11 @@ const A3 = (() => {
         limb(m, [u, 4.6 * K, z0], [u, 4.6 * K, z0 - len], 0.12 * K, fl([150, 130, 96]));
         for (let j = 0; j < 4; j++) blob(m, [u + ((j % 2) - 0.5) * 0.4 * K, 4.6 * K, z0 - len * (0.35 + j * 0.18)], 0.42 * K, 0.42 * K, 0.42 * K, fl(kind === 0 ? [214, 196, 160] : kind === 1 ? [168, 112, 62] : [128, 62, 48]), 5, 3);   // garlic, onions, sausages
       }
+      // a painted board hung from the front beam, in the trade's colour
+      { const sc = [[104, 140, 70], [176, 124, 62], [214, 176, 80], [150, 92, 60], [120, 70, 110]][trade], su = (L - 0.6) * K;
+        limb(m, [su, 5.2 * K, 9.4 * K], [su, 5.2 * K, 8.2 * K], 0.12 * K, fl([90, 80, 64]));
+        m.box(su - 1.3 * K, su + 1.3 * K, 5.1 * K, 5.3 * K, 6.4 * K, 8.2 * K, { k: "planks", c: [120, 92, 62] }, { eave: false });
+        m.face([[su - 0.8 * K, 5.32 * K, 6.8 * K], [su + 0.8 * K, 5.32 * K, 6.8 * K], [su + 0.8 * K, 5.32 * K, 7.8 * K], [su - 0.8 * K, 5.32 * K, 7.8 * K]], fl(sc), [su, 0, 7.3 * K], { eave: false, zb: -9 }); }
       // stock on the ground beside: a sack slumped against the post, a barrel
       const sd = seed % 2 ? 1 : -1;
       m.prism((sd * (L + 1.6)) * K, 2.2 * K, 1.3 * K, 1.0 * K, 0, 2.6 * K, 8, { k: "cloth", c: [190, 172, 128] }); blob(m, [(sd * (L + 1.6)) * K, 2.2 * K, 2.6 * K], 1.0 * K, 1.0 * K, 0.5 * K, fl([176, 158, 116]), 6, 3);
@@ -1652,7 +1660,7 @@ const A3 = (() => {
       for (const u of [-3.4, 3.4]) m.box(u - 0.5, u + 0.5, -0.5, 0.5, 0, 5.2, { k: "planks", c: [104, 80, 56] }, {});
       m.box(-4, 4, -0.6, 0.6, 3, 4.6, { k: "planks", c: [132, 100, 66] }, {});
     } else if (kind === "bench") {       // a plank bench, a little worn
-      m.box(-5, 5, -1.3, 1.3, 2.6, 3.2, { k: "planks", c: [138, 106, 70] }, { top: { k: "flat", c: [156, 122, 82] } });
+      m.box(-5, 5, -1.3, 1.3, 2.6, 3.2, { k: "planks", c: [138, 106, 70] }, { top: { k: "planks", c: [150, 116, 78] } });
       for (const u of [-3.8, 3.8]) m.box(u - 0.5, u + 0.5, -1, 1, 0, 2.6, { k: "planks", c: [96, 74, 52] }, {});
     } else if (kind === "baskets") {     // wicker baskets of produce
       const n = 2 + Math.floor(r(1) * 3), GOODS = [[170, 52, 40], [112, 140, 58], [204, 160, 76], [150, 92, 52], [96, 70, 110]];
