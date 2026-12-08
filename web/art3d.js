@@ -203,6 +203,7 @@ const A3 = (() => {
     if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
     if (k === "awning") return mul(Math.floor(s / 1.6) % 2 ? m.c : m.c2, 0.9 + 0.1 * vn(s / 2, t) - (t < 0.8 ? 0.12 : 0));
     if (k === "flat") return m.c;
+    if (k === "cloth") return mul(m.c, 0.82 + 0.26 * vn(s / 0.8 + seed * 0.1, t / 4.5) + 0.06 * hash(Math.floor(s * 3), Math.floor(t * 3)));   // folds hanging down the cloth, and its weave
     return [255, 0, 255];
   }
   function stone(s, t, seed, base) {
@@ -906,7 +907,7 @@ const A3 = (() => {
     let s0 = Math.abs(t[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1];
     const p = nrm(cross(t, s0)), q = nrm(cross(t, p));
     // round in section (eight sides for a body, six for an arm or a leg), so a figure reads as cloth over a body, not as boxes
-    const n = Math.max(w, w2) >= 1.8 ? 8 : 6, CS = Array.from({ length: n }, (_, k) => [Math.cos((k + 0.5) / n * Math.PI * 2), Math.sin((k + 0.5) / n * Math.PI * 2)]);
+    const n = Math.max(w, w2) >= 4 ? 12 : Math.max(w, w2) >= 1.8 ? 8 : 6, CS = Array.from({ length: n }, (_, k) => [Math.cos((k + 0.5) / n * Math.PI * 2), Math.sin((k + 0.5) / n * Math.PI * 2)]);
     const ring = (o, r) => CS.map(([i, j]) => [o[0] + (p[0] * i + q[0] * j) * r / 2, o[1] + (p[1] * i + q[1] * j) * r / 2, o[2] + (p[2] * i + q[2] * j) * r / 2]);
     const A = ring(a, w), B = ring(b, w2), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
     for (let k = 0; k < n; k++) m.face([A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]], mat, c, FIG);
@@ -921,11 +922,11 @@ const A3 = (() => {
   }
   const CLOTH = [[150, 72, 54], [146, 122, 70], [88, 116, 60], [66, 92, 136], [126, 86, 96], [62, 108, 110]];
   const SKIN = [[226, 184, 146], [204, 158, 118], [168, 122, 88]], HAIR = [[78, 52, 32], [44, 34, 28], [156, 116, 64], [110, 80, 50]];
-  const fl = (c) => ({ k: "flat", c });
+  const fl = (c) => ({ k: "flat", c }), clo = (c) => ({ k: "cloth", c });
   // body 0: a man in a belted tunic; 1: a farmhand with a pitchfork; 2: a woman in a long dress and apron, a basket on her head;
   // 3: a traveller with a pack and a staff. pose: 0, 1 walking; 2 sitting; 3 at work; 4 carrying a log; 5 carrying a stone.
   function figureModel(body, tone, pose) {
-    const m = new Model(5000 + body * 100 + tone * 10 + pose), cl = fl(CLOTH[tone]), dk = fl(mul(CLOTH[tone], 0.62)), skin = fl(SKIN[(tone + body) % 3]);
+    const m = new Model(5000 + body * 100 + tone * 10 + pose), cl = clo(CLOTH[tone]), dk = fl(mul(CLOTH[tone], 0.62)), slv = clo(mul(CLOTH[tone], 0.8)), skin = fl(SKIN[(tone + body) % 3]);
     const hair = fl(HAIR[(tone * 3 + body) % 4]), hose = fl(tone % 2 ? [74, 60, 46] : [96, 84, 66]), shoe = fl([52, 40, 32]), wood = fl([128, 96, 62]), stoneM = { k: "stone", c: [150, 144, 132] };
     const woman = body === 2, sit = pose === 2, walk = pose === 0 || pose === 1 || pose >= 4, ph = pose === 1 ? -1 : 1, st = walk ? ph * 1.1 : 0;
     const hip = sit ? 1.6 : 6, dz = hip - 6;   // a seated figure drops onto its haunches
@@ -935,17 +936,22 @@ const A3 = (() => {
     else for (const [sd, s] of [[-0.6, st], [0.6, -st]]) limb(m, [s * 0.7 - 0.2, sd, 0.4], [s * 0.7 + 1, sd, 0.4], 0.9, shoe);
     // body
     if (woman) {
-      blob(m, [0, 0, (sit ? 1.4 : 3.2) + 0], 2.5, 2.4, sit ? 1.4 : 3.3, cl, 10, 4);   // the skirt
+      if (sit) blob(m, [0, 0, 1.4], 2.5, 2.4, 1.4, cl, 10, 4);   // the skirt over her knees
+      else { limb(m, [0, 0, 0.35], [0, 0, 3.4], 4.9 + st * 0.15, cl, 3.9); limb(m, [0, 0, 3.4], [0, 0, hip + 0.2], 3.9, cl, 2.6); limb(m, [0, 0, 0.3], [0, 0, 0.75], 5.0, dk, 4.9); }   // the skirt, a bell to the ground with a darker hem
       limb(m, [0, 0, hip - (sit ? 0 : 0.4)], [0, 0, 9.4 + dz], 2.6, cl, 2.2);   // bodice
+      limb(m, [0, 0, hip + 0.4], [0, 0, hip + 1.0], 2.7, dk, 2.6);   // a laced girdle at the waist
       limb(m, [1.05, 0, 1 + (sit ? 0.5 : 0)], [1.15, 0, 6.8 + dz], 0.3, fl([214, 204, 182]), 0.3);   // (the apron edge)
       blob(m, [1.0, 0, 3.6 + dz * 0.4], 0.5, 1.6, 2.8, fl([214, 204, 182]), 6, 3);   // apron
     } else {
       limb(m, [0, 0, hip - 1.2], [0, 0, 9.6 + dz], 2.9, cl, 2.5);   // tunic
+      if (!sit) limb(m, [0, 0, hip - 2.2], [0, 0, hip - 0.6], 3.5, cl, 3.0);   // its skirt, flared over the thighs
       limb(m, [0, 0, hip - 0.1], [0, 0, hip + 0.5], 3.0, fl([70, 50, 34]));   // belt
+      blob(m, [0.9, 1.1, hip - 0.6], 0.45, 0.4, 0.7, fl([96, 72, 46]), 5, 3);   // a purse at the belt
+      limb(m, [0, 0, 9.2 + dz], [0, 0, 9.9 + dz], 2.7, dk, 2.0);   // the collar, or a hood thrown back
     }
     const sh = 9.4 + dz;   // shoulders
     // arms: swinging as they walk, raised or held out at work
-    const arm = (sd, end, mid) => { const s = [0, sd * 1.5, sh]; limb(m, s, mid || end, 0.95, cl); if (mid) limb(m, mid, end, 0.9, cl); blob(m, end, 0.5, 0.5, 0.5, skin, 5, 3); };
+    const arm = (sd, end, mid) => { const s = [0, sd * 1.5, sh]; limb(m, s, mid || end, 1.05, slv, 0.9); if (mid) limb(m, mid, end, 0.9, slv); blob(m, end, 0.55, 0.5, 0.55, skin, 5, 3); };   // sleeves a shade darker than the body, so the arms read against it
     if (pose === 3 && body !== 1) {   // swinging a mallet at a block of stone
       arm(1, [1.4, 1.2, 12.2 + dz], [0.6, 1.8, 10.8 + dz]); limb(m, [1.4, 1.2, 12.2 + dz], [1.6, 1.2, 14.6 + dz], 0.35, wood); limb(m, [1.0, 1.2, 14.8 + dz], [2.2, 1.2, 14.8 + dz], 1.0, fl([92, 84, 76]));
       arm(-1, [2.0, -0.6, 7.4 + dz], [0.8, -1.4, 8.2 + dz]);
