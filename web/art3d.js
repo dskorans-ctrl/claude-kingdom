@@ -927,13 +927,14 @@ const A3 = (() => {
       if (pts.length >= 3) m.face(pts, j >= nv - 1 ? top : mat, c, FIG);
     }
   }
-  const CLOTH = [[150, 72, 54], [146, 122, 70], [88, 116, 60], [66, 92, 136], [126, 86, 96], [62, 108, 110]];
+  const CLOTH = [[138, 68, 52], [164, 128, 70], [98, 108, 58], [74, 92, 122], [122, 92, 66], [112, 74, 88]];   // madder, weld yellow, olive, woad, undyed brown, a dull plum: the dyes of a village
+  const OVER = [[176, 166, 142], [96, 70, 50], [132, 60, 46], [150, 142, 112], [80, 88, 64], [70, 78, 98]];   // a hood, shawl or apron over them, in a second colour
   const SKIN = [[226, 184, 146], [204, 158, 118], [168, 122, 88]], HAIR = [[78, 52, 32], [44, 34, 28], [156, 116, 64], [110, 80, 50]];
   const fl = (c) => ({ k: "flat", c }), clo = (c) => ({ k: "cloth", c });
   // body 0: a man in a belted tunic; 1: a farmhand with a pitchfork; 2: a woman in a long dress and apron, a basket on her head;
   // 3: a traveller with a pack and a staff. pose: 0, 1 walking; 2 sitting; 3 at work; 4 carrying a log; 5 carrying a stone.
   function figureModel(body, tone, pose) {
-    const m = new Model(5000 + body * 100 + tone * 10 + pose), cl = clo(CLOTH[tone]), dk = fl(mul(CLOTH[tone], 0.62)), slv = clo(mul(CLOTH[tone], 0.8)), skin = fl(SKIN[(tone + body) % 3]);
+    const m = new Model(5000 + body * 100 + tone * 10 + pose), CT = body === 2 ? CLOTH[(tone + 3) % 6] : CLOTH[tone], cl = clo(CT), over = clo(OVER[(tone + body) % 6]), dk = fl(mul(CT, 0.62)), slv = clo(mul(CT, 0.8)), skin = fl(SKIN[(tone + body) % 3]);
     const hair = fl(HAIR[(tone * 3 + body) % 4]), hose = fl(tone % 2 ? [74, 60, 46] : [96, 84, 66]), shoe = fl([52, 40, 32]), wood = fl([128, 96, 62]), stoneM = { k: "stone", c: [150, 144, 132] };
     const woman = body === 2, sit = pose === 2, walk = pose === 0 || pose === 1 || pose >= 4, ph = pose === 1 ? -1 : 1, st = walk ? ph * 1.1 : 0;
     const hip = sit ? 1.6 : 6, dz = hip - 6;   // a seated figure drops onto its haunches
@@ -947,18 +948,19 @@ const A3 = (() => {
       else { limb(m, [0, 0, 0.35], [0, 0, 3.4], 4.9 + st * 0.15, cl, 3.9); limb(m, [0, 0, 3.4], [0, 0, hip + 0.2], 3.9, cl, 2.6); limb(m, [0, 0, 0.3], [0, 0, 0.75], 5.0, dk, 4.9); }   // the skirt, a bell to the ground with a darker hem
       limb(m, [0, 0, hip - (sit ? 0 : 0.4)], [0, 0, 9.4 + dz], 2.6, cl, 2.2);   // bodice
       limb(m, [0, 0, hip + 0.4], [0, 0, hip + 1.0], 2.7, dk, 2.6);   // a laced girdle at the waist
-      limb(m, [1.05, 0, 1 + (sit ? 0.5 : 0)], [1.15, 0, 6.8 + dz], 0.3, fl([214, 204, 182]), 0.3);   // (the apron edge)
-      blob(m, [1.0, 0, 3.6 + dz * 0.4], 0.5, 1.6, 2.8, fl([214, 204, 182]), 6, 3);   // apron
+      if (tone % 2 === 0) blob(m, [-0.15, 0, 8.7 + dz], 1.85, 2.15, 1.2, over, 10, 4);   // a shawl about the shoulders
+      if (tone % 2 && !sit) { const ap = clo([190, 180, 156]); m.face([[2.42, -1.0, 0.9], [2.42, 1.0, 0.9], [1.5, 0.75, hip + 0.3], [1.5, -0.75, hip + 0.3]], ap, [0, 0, 3.4], FIG); }   // an apron, on some: a panel down the front of the skirt
     } else {
       limb(m, [0, 0, hip - 1.2], [0, 0, 9.6 + dz], 2.9, cl, 2.5);   // tunic
       if (!sit) limb(m, [0, 0, hip - 2.2], [0, 0, hip - 0.6], 3.5, cl, 3.0);   // its skirt, flared over the thighs
       limb(m, [0, 0, hip - 0.1], [0, 0, hip + 0.5], 3.0, fl([70, 50, 34]));   // belt
       blob(m, [0.9, 1.1, hip - 0.6], 0.45, 0.4, 0.7, fl([96, 72, 46]), 5, 3);   // a purse at the belt
-      limb(m, [0, 0, 9.2 + dz], [0, 0, 9.9 + dz], 2.7, dk, 2.0);   // the collar, or a hood thrown back
+      if (tone % 2) { blob(m, [-0.2, 0, 8.9 + dz], 2.1, 2.3, 1.3, over, 10, 4); blob(m, [-1.1, 0, 9.9 + dz], 0.9, 1.1, 0.8, over, 6, 3); }   // a hood thrown back, its cape over the shoulders
+      else limb(m, [0, 0, 9.2 + dz], [0, 0, 9.9 + dz], 2.7, dk, 2.0);   // or a plain collar
     }
     const sh = 9.4 + dz;   // shoulders
     // arms: swinging as they walk, raised or held out at work
-    const arm = (sd, end, mid) => { const s = [0, sd * 1.5, sh]; limb(m, s, mid || end, 1.05, slv, 0.9); if (mid) limb(m, mid, end, 0.9, slv); blob(m, end, 0.55, 0.5, 0.55, skin, 5, 3); };   // sleeves a shade darker than the body, so the arms read against it
+    const arm = (sd, end, mid) => { const s = [0, sd * 1.55, sh - 0.2]; blob(m, s, 0.75, 0.7, 0.7, slv, 6, 3); limb(m, s, mid || end, 1.1, slv, 0.95); if (mid) limb(m, mid, end, 0.95, slv, 0.85); blob(m, end, 0.55, 0.5, 0.6, skin, 6, 3); };   // sleeves a shade darker than the body, so the arms read against it
     if (pose === 3 && body !== 1) {   // swinging a mallet at a block of stone
       arm(1, [1.4, 1.2, 12.2 + dz], [0.6, 1.8, 10.8 + dz]); limb(m, [1.4, 1.2, 12.2 + dz], [1.6, 1.2, 14.6 + dz], 0.35, wood); limb(m, [1.0, 1.2, 14.8 + dz], [2.2, 1.2, 14.8 + dz], 1.0, fl([92, 84, 76]));
       arm(-1, [2.0, -0.6, 7.4 + dz], [0.8, -1.4, 8.2 + dz]);
@@ -975,13 +977,16 @@ const A3 = (() => {
       blob(m, [2.4, 0, 7.4], 1.4, 1.6, 1.2, stoneM, 6, 3);
     } else if (sit) { arm(1, [2.6, 1.0, 3.0], [1.0, 1.7, 4.2]); arm(-1, [2.6, -1.0, 3.0], [1.0, -1.7, 4.2]); }
     else {
-      arm(1, [-st * 0.8, 1.8, 5.6]); arm(-1, [st * 0.8, -1.8, 5.6]);
+      arm(1, [-st * 0.8 + 0.2, 2.15, 5.7]); arm(-1, [st * 0.8 + 0.2, -2.15, 5.7]);
       if (body === 1) limb(m, [-st * 0.8 + 0.4, 2.4, 0.3], [-st * 0.8 + 0.1, 2.4, 15.5], 0.4, wood);   // the pitchfork, its tines up
       if (body === 1) for (const v of [-0.5, 0, 0.5]) limb(m, [-st * 0.8 + 0.1, 2.4 + v, 15.4], [-st * 0.8 + 0.1, 2.4 + v, 17.2], 0.22, fl([110, 108, 104]));
     }
     // head
     limb(m, [0, 0, sh - 0.2], [0, 0, sh + 0.8], 0.9, skin);
-    blob(m, [0.15, 0, sh + 2.0], 1.35, 1.25, 1.55, skin, 8, 4, hair);
+    blob(m, [0.15, 0, sh + 2.0], 1.35, 1.25, 1.55, skin, 10, 5, hair);
+    blob(m, [1.42, 0, sh + 1.85], 0.32, 0.26, 0.42, skin, 5, 3);   // the nose
+    for (const v of [-0.48, 0.48]) blob(m, [1.3, v, sh + 2.3], 0.16, 0.2, 0.18, fl([40, 30, 26]), 4, 2);   // the eyes, two dark points under the brow
+    blob(m, [-0.35, 0, sh + 1.9], 1.15, 1.3, 1.45, hair, 8, 4);   // the hair, over the back of the head and down to the nape
     if (woman) {   // a kerchief, white or dyed; some carry a wicker basket on the head, others a bundle at the hip
       const KER = [[222, 214, 196], [176, 70, 56], [80, 104, 140], [204, 178, 110], [120, 132, 86], [222, 214, 196]];
       blob(m, [-0.15, 0, sh + 2.4], 1.45, 1.4, 1.3, fl(KER[tone % KER.length]), 8, 3);
@@ -1487,11 +1492,35 @@ const A3 = (() => {
       for (const [u, v] of [[-L, -4], [L, -4], [-L, 4], [L, 4]]) m.box((u - 0.5) * K, (u + 0.5) * K, (v - 0.5) * K, (v + 0.5) * K, 0, (v < 0 ? hb : hf) * K, post, {});
       m.box(-L * K, L * K, -3.4 * K, 3.4 * K, 3.6 * K, 4.6 * K, { k: "planks", c: [132, 100, 66] }, {});
       const ng = design === 3 ? 4 : 5;
-      for (let i = 0; i < ng; i++) {   // the goods: a shallow basket or crate on the counter, heaped with produce
-        const cu = (-L + 1.8 + i * 2.6) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], hh = hash(seed * 7 + i, 3);
-        if (hh < 0.5) { m.prism(cu, 0, 1.1 * K, 1.2 * K, 4.6 * K, 5.4 * K, 7, { k: "planks", c: [150, 116, 72] }); blob(m, [cu, 0, 5.4 * K], 1.05 * K, 1.05 * K, (0.6 + hh) * K, { k: "heap", c: gc }, 7, 3); }
-        else { m.box(cu - 1.2 * K, cu + 1.2 * K, -1.8 * K, 1.8 * K, 4.6 * K, 5.5 * K, { k: "planks", c: [138, 104, 66] }, {}); for (const dv of [-0.9, 0.9]) blob(m, [cu, dv * K, 5.5 * K], 0.95 * K, 0.85 * K, 0.55 * K, { k: "heap", c: mul(gc, dv < 0 ? 1 : 0.9) }, 6, 3); }
+      // the goods, each a thing of its own so it reads from the street: apples and cabbages piled in baskets, loaves, cheeses, pots
+      const ball = (c, cu, cv, z, rr, n, col, jit) => { for (let k = 0; k < n; k++) { const a = k * 2.4 + seed, d = k ? rr * (0.55 + 0.3 * hash(seed + k, 9)) : 0, h = k ? 0 : rr * 0.5;
+        blob(m, [cu + Math.cos(a) * d, cv + Math.sin(a) * d, z + h + c * 0.9], c, c, c * 0.92, { k: "flat", c: mul(col, 0.86 + 0.28 * hash(seed * 3 + k, jit)) }, 6, 4); } };
+      for (let i = 0; i < ng; i++) {
+        const cu = (-L + 1.8 + i * 2.6) * K, gc = GOODS[(i * 3 + seed) % GOODS.length], what = Math.floor(hash(seed * 7 + i, 3) * 6), top = 4.6 * K;
+        if (what <= 1) {   // a round basket heaped with apples, pears or onions
+          m.prism(cu, 0, 1.15 * K, 1.3 * K, top, top + 1.0 * K, 9, { k: "planks", c: [158, 122, 76] });
+          ball(0.5 * K, cu, 0, top + 0.7 * K, 0.85 * K, 7, what ? [176, 62, 44] : [196, 166, 70], 5);
+        } else if (what === 2) {   // cabbages, a row of them on the bare board
+          for (const dv of [-1.4, 0, 1.4]) blob(m, [cu, dv * K, top + 0.75 * K], 0.95 * K, 0.95 * K, 0.8 * K, { k: "heap", c: [112, 140, 74] }, 7, 4);
+        } else if (what === 3) {   // loaves, brown and crusted
+          for (const [du, dv] of [[-0.6, -1.2], [0.6, -0.2], [-0.5, 0.9], [0.5, 1.8]]) blob(m, [cu + du * K, dv * K, top + 0.45 * K], 0.9 * K, 0.6 * K, 0.5 * K, { k: "flat", c: [176, 124, 68] }, 7, 3, { k: "flat", c: [150, 98, 52] });
+        } else if (what === 4) {   // wheels of cheese stacked
+          for (let k = 0; k < 3; k++) m.prism(cu + (k === 2 ? 0 : 0), (k === 1 ? 1.3 : -0.9) * K, 1.0 * K, 1.0 * K, top + (k === 2 ? 0.7 : 0) * K, top + (k === 2 ? 1.4 : 0.7) * K, 10, { k: "flat", c: k === 2 ? [214, 178, 92] : [204, 164, 80] });
+        } else {   // earthen pots and jugs
+          for (const [dv, h] of [[-1.3, 1.6], [0.2, 2.2], [1.5, 1.4]]) { m.prism(cu, dv * K, 0.75 * K, 0.55 * K, top, top + h * K, 8, { k: "flat", c: mul(gc[0] > 150 ? [168, 96, 62] : [138, 106, 78], 1) }); m.prism(cu, dv * K, 0.45 * K, 0.45 * K, top + h * K, top + (h + 0.25) * K, 8, { k: "flat", c: [92, 62, 44] }); }
+        }
       }
+      // a cloth hung over the front of the counter, and strings of goods hanging from the awning beam
+      m.face([[-L * K, 3.45 * K, 4.6 * K], [L * K, 3.45 * K, 4.6 * K], [L * K, 3.45 * K, 2.2 * K], [-L * K, 3.45 * K, 2.2 * K]], { k: "cloth", c: mul(cloth, 0.85) }, [0, 0, 3.4 * K], { eave: false, zb: -9 });
+      if (design !== 1) for (let k = 0; k < 4; k++) {
+        const u = (-L + 1.6 + k * (2 * L - 3.2) / 3) * K, len = (2.2 + hash(seed, 20 + k) * 1.4) * K, z0 = 9.1 * K, kind = (seed + k) % 3;
+        limb(m, [u, 4.6 * K, z0], [u, 4.6 * K, z0 - len], 0.12 * K, fl([150, 130, 96]));
+        for (let j = 0; j < 4; j++) blob(m, [u + ((j % 2) - 0.5) * 0.4 * K, 4.6 * K, z0 - len * (0.35 + j * 0.18)], 0.42 * K, 0.42 * K, 0.42 * K, fl(kind === 0 ? [214, 196, 160] : kind === 1 ? [168, 112, 62] : [128, 62, 48]), 5, 3);   // garlic, onions, sausages
+      }
+      // stock on the ground beside: a sack slumped against the post, a barrel
+      const sd = seed % 2 ? 1 : -1;
+      m.prism((sd * (L + 1.6)) * K, 2.2 * K, 1.3 * K, 1.0 * K, 0, 2.6 * K, 8, { k: "cloth", c: [190, 172, 128] }); blob(m, [(sd * (L + 1.6)) * K, 2.2 * K, 2.6 * K], 1.0 * K, 1.0 * K, 0.5 * K, fl([176, 158, 116]), 6, 3);
+      if (design !== 3) { m.prism((sd * (L + 1.8)) * K, -1.6 * K, 1.4 * K, 1.4 * K, 0, 3.2 * K, 10, { k: "planks", c: [124, 92, 60] }); for (const z of [0.6, 2.6]) m.prism((sd * (L + 1.8)) * K, -1.6 * K, 1.48 * K, 1.48 * K, z * K, (z + 0.25) * K, 10, fl([62, 54, 48])); }
       // the cloth sags between the poles (two panels a stripe, the middle let down), and at its low edge hangs a scalloped valance
       const W = L + 1, strip = (c, z0, z1, v0, v1, val = z1 < z0) => {
         const vm = (v0 + v1) / 2, zm = (z0 + z1) / 2 - 0.55;
@@ -1749,6 +1778,8 @@ const A3 = (() => {
   // a sprite let go: its canvases emptied at once, so the graphics memory comes back now and not whenever they are collected
   const free = (sp) => { if (sp) for (const v of Object.values(sp)) if (v instanceof HTMLCanvasElement) v.width = v.height = 0; };
   let deadline = Infinity;   // sprites are built a few at a time, so a new view never stalls a frame for long
+  // small things seen up close (people, carts, market stalls) are drawn at more pixels per unit, so they stay crisp at street zoom
+  const fine = (k, make) => () => { const o = OUT; if (OUT === OUT_HI) OUT = OUT_HI * k; try { return make(); } finally { OUT = o; } };
   const get = (key, make) => { key = OUT + key; let v = cache.get(key); if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); } return v; };
   const metaCache = new Map();
   function meta(id, stage, variant = 0) {
@@ -1794,13 +1825,13 @@ const A3 = (() => {
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
-    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, () => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); }),
+    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, (kind === "stall" ? (f) => fine(2, f) : (f) => f)(() => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); })),
     bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
     gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
     bridgeDeck: (o, al) => { const B = bridgeShape(o); return B.deck(al / SQ2); },
     mill: (season) => get(`m${season}`, () => render(millModel(), season)),
-    cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, () => render(turned(cartModel(load), dir), season)),
-    figure: (body, tone, pose, flip, season) => get(`fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`, () => { let m = figureModel(body, tone, pose); if (flip) m = m.mirror(); return render(m, season); }),
+    cart: (dir, load, season) => get(`ct${dir}|${load}|${season}`, fine(2, () => render(turned(cartModel(load), dir), season))),
+    figure: (body, tone, pose, flip, season) => get(`fg${body}|${tone}|${pose}|${flip ? 1 : 0}|${season}`, fine(3, () => { let m = figureModel(body, tone, pose); if (flip) m = m.mirror(); return render(m, season); })),
   };
 })();
