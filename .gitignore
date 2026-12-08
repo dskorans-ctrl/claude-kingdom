@@ -19,17 +19,10 @@ node_modules/
 # Environment
 .env*
 
-# Kingdom Village local data
-data/activity.json
-data/activity.json.tmp
-data/collector-state.json
-data/collector-state.json.tmp
-data/growth.json
-data/growth.json.tmp
-data/view.json
-data/view/
+# Kingdom Village local data: everything the collector, server and renderer write, and your own config
+data/*
+!data/.gdignore
+config/projects.json
+.codex/
 project.godot.bak
 __pycache__/
-data/remote-*.json
-data/remote-*.json.tmp
-data/kingdoms.json

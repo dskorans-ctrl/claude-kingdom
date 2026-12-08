@@ -159,6 +159,8 @@ class Handler(SimpleHTTPRequestHandler):
             return os.path.join(ROOT, "data", "view", p[6:])
         if p in ("/village.js", "/art3d.js"):
             return os.path.join(ROOT, "web", p.lstrip("/"))
+        if p == "/layout.json":   # this install's own hand-laid layout, if it has one (never published)
+            return os.path.join(ROOT, "data", "layout.json")
         if p == "/activity.json":
             return os.path.join(ROOT, "data", "activity.json")
         if p.startswith("/assets/") and ".." not in p:

@@ -132,8 +132,8 @@ Keys are folder names under `~/.claude/projects/` (your project's path with ever
   same-named villages here.
 - `fold` folds every remote folder that starts with a prefix into one village, so sub-folder names never show.
 
-The next collector run (within 15 s) picks up changes. Your edited `config/projects.json` holds your own project
-names: keep it out of any public fork (`git update-index --skip-worktree config/projects.json`).
+The next collector run (within 15 s) picks up changes. Start from the blank `config/projects.example.json`:
+copy it to `config/projects.json`, which git ignores, since it holds your own project names.
 
 ## Desktop version (Summer Engine / Godot, optional)
 
@@ -214,7 +214,7 @@ cut from a painted kingdom; the web page draws all of its own art in code and is
 
 - `web/`: the browser version: `serve.py`, `index.html`, `village.js` (world, layout, ground, rendering) and `art3d.js` (code-drawn 3D art).
 - `collector/collect.py`: the activity collector.
-- `config/projects.json`: renames, hides, remotes and folds (blank by default).
+- `config/projects.json`: renames, hides, remotes and folds (copy `config/projects.example.json`; git ignores it).
 - `data/`: generated feed and offsets (git-ignored).
 - `scripts/`, `shaders/`, `main.tscn`, `project.godot`: the Godot desktop game. `assets/`: its art. `tools/extract_art.py` rebuilt it from the source painting (not included).
 - `tests/autopilot/`: a Godot smoke test.

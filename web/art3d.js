@@ -1528,7 +1528,7 @@ const A3 = (() => {
   // a water mill on a river bank: a stone-footed mill house, its undershot wheel hung off the wall on the water side
   // with its foot down in the river. axis: the river runs along u or v; side: which way (+/-) the water lies from the
   // house; fr: the wheel's turn, one of WM_FR frames between one paddle and the next (so the frames loop)
-  const WM_FR = 6;
+  const WM_FR = 8;
   function watermillModel(axis, side, fr) {
     const m = new Model(97), P = (a, n, z) => axis === "u" ? [a, n * side, z] : [n * side, a, z];
     const R2 = (a0, a1, n0, n1) => { const p = P(a0, n0, 0), q = P(a1, n1, 0); return [Math.min(p[0], q[0]), Math.max(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[1], q[1])]; };
@@ -1539,10 +1539,9 @@ const A3 = (() => {
     m.gable(u0 - 0.4, u1 + 0.4, v0 - 0.4, v1 + 0.4, 16, 10, axis, { k: "thatch", c: [176, 148, 92] }, 2.4, { k: "timber", c: C.white, tc: C.timber });
     const ch = P(-9, -15, 0); m.chimney(ch[0], ch[1], 26, 8, 4);
     // a lean-to over the wheel pit against the wall, and the wheel's outer bearing on a post out in the water
-    const wood = { k: "planks", c: [100, 76, 52] }, wet = { k: "planks", c: [72, 58, 44] }, Z = (z) => Math.max(z, -0.3);   // (the wheel's foot cut off at the water)
-    const WA = 1, WZ = 4.2, R = 10.5, n1 = 1.2, n2 = 4.8;
-    { const [a0, a1, b0, b1] = R2(WA - 3, WA + 3, -3, n2 + 2.2); m.box(a0, a1, b0, b1, 15.6, 16.4, { k: "shingle", c: [96, 78, 60] }, {}); }
-    for (const a of [WA - 2.6, WA + 2.6]) { const q = P(a, n2 + 1.8, 0); m.box(q[0] - 0.5, q[0] + 0.5, q[1] - 0.5, q[1] + 0.5, -1.2, 15.6, wet, {}); }
+    const wood = { k: "planks", c: [128, 98, 66] }, wet = { k: "planks", c: [84, 66, 48] }, Z = (z) => Math.max(z, -0.3);   // (the wheel's foot cut off at the water)
+    const WA = 1, WZ = 5.2, R = 12.5, n1 = 1.2, n2 = 5.6;
+    { const q = P(WA, n2 + 1.6, 0); m.box(q[0] - 0.6, q[0] + 0.6, q[1] - 0.6, q[1] + 0.6, -1.2, WZ + 0.6, wet, {}); }   // (open above, so the whole wheel shows)
     { const [a0, a1, b0, b1] = R2(WA - 0.5, WA + 0.5, -3, n2 + 2.2); m.box(a0, a1, b0, b1, WZ - 0.5, WZ + 0.5, { k: "flat", c: [52, 48, 44] }, {}); }   // the axle
     // the wheel: rim, spokes and paddles, turned by fr
     const rot = -fr / WM_FR * (Math.PI * 2 / 12), at = (r, th) => [WA + r * Math.cos(th), WZ + r * Math.sin(th)];
@@ -1559,7 +1558,7 @@ const A3 = (() => {
       F([P(ra, n1 - 0.3, za), P(rb, n1 - 0.3, zb), P(rb, n2 + 0.3, zb), P(ra, n2 + 0.3, za)], wet, P(ca, (n1 + n2) / 2, cz));   // a paddle (both faces)
       F([P(ra, n1 - 0.3, za), P(ra, n2 + 0.3, za), P(rb, n2 + 0.3, zb), P(rb, n1 - 0.3, zb)], wet, P(cb, (n1 + n2) / 2, cz2));
       if (j % 2 === 0) for (const [nn, dn] of [[n1 + 0.2, 1], [n2 - 0.2, -1]]) {   // six spokes each side
-        const [h0, g0] = at(1.2, th - 0.05), [h1, g1] = at(1.2, th + 0.05), [e0, f0] = at(R - 1.2, th - 0.035), [e1, f1] = at(R - 1.2, th + 0.035), [mc, mz] = at(R / 2, th);
+        const [h0, g0] = at(1.2, th - 0.09), [h1, g1] = at(1.2, th + 0.09), [e0, f0] = at(R - 1.2, th - 0.05), [e1, f1] = at(R - 1.2, th + 0.05), [mc, mz] = at(R / 2, th);
         F([P(h0, nn, g0), P(e0, nn, f0), P(e1, nn, f1), P(h1, nn, g1)], wood, P(mc, nn + dn, mz));
       }
     }

@@ -17,7 +17,7 @@ import shutil
 
 from PIL import Image, ImageFilter, ImageStat
 
-SRC = os.path.expanduser("~/kingdom-village/page/village")
+SRC = os.environ.get("KV_ART_SRC") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "art-src")   # the source painting and masks
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets")
 SEASONS = {"spring": "spring", "summer": "summer", "autumn": "autumn-mid", "winter": "winter"}

@@ -1936,13 +1936,40 @@ function drawMill(g, o, ssn, t) {
 // river breaking white where the paddles go in and come up
 const WM_XY = (o, a, n, z = 0) => { const u = o.axis === "u" ? a : n * o.side, v = o.axis === "u" ? n * o.side : a; return V(o.x + u - v, o.y + (u + v) / 2 - z); };
 function drawWatermill(g, o, ssn, t) {
-  const F = A3.WM_FR, fr = Math.floor(t * 9 + o.phase * 10) % F;
-  const sp = A3.watermill(o.axis, o.side, fr, ssn) || A3.watermill(o.axis, o.side, 0, ssn); if (!sp) return;
+  // the wheel turns with the river: its lowest paddles go the way the water runs (o.flow, +1 or -1 along the wheel's
+  // plane), so it lifts water up the downstream side, which pours and drips back off the paddles
+  const F = A3.WM_FR, FPS = 14, fc = t * FPS + o.phase * 10, f0 = Math.floor(fc) % F, fl = o.flow || -1;
+  const fr = fl > 0 ? (F - f0) % F : f0;
+  // (a frame not drawn yet keeps the last one up, so the mill never blinks out while its frames are made)
+  const sp = A3.watermill(o.axis, o.side, fr, ssn) || (o._sp && o._sp.ssn === ssn ? o._sp.sp : A3.watermill(o.axis, o.side, 0, ssn)); if (!sp) return;
+  o._sp = { sp, ssn };
   g.drawImage(sp.c, o.x + sp.ox, o.y + sp.oy, sp.w, sp.h);
-  g.save(); g.fillStyle = ssn === "winter" ? "#dfe8ee" : "#d8e6ec";
-  for (const [a, k] of [[1 - 9.6, 0], [1 + 9.6, 1]]) for (let i = 0; i < 4; i++) {   // white water where the paddles break the surface
-    const n = 1.2 + (i + 0.5) * 0.9, p = WM_XY(o, a + Math.sin(t * 7 + i * 2.1 + k) * 0.7, n), r = 0.6 + 0.4 * Math.abs(Math.sin(t * 5 + i + k * 3));
-    g.globalAlpha = 0.25 + 0.25 * Math.abs(Math.sin(t * 6 + i * 1.7 + k)); g.fillRect(p.x - r, p.y - 0.35, r * 2, 0.7);
+  const WA = 1, WZ = 5.2, R = 12.5, n1 = 1.2, n2 = 5.6, rot = fl * Math.floor(fc) / F * (Math.PI / 6);
+  const foam = ssn === "winter" ? "#e4ecf2" : "#dcebf0", drip = ssn === "winter" ? "#cfe0ea" : "#b9d6e2";
+  g.save();
+  // water carried up and spilling off the paddles on the rising side: a thin fall from each paddle tip to the race
+  for (let j = 0; j < 12; j++) {
+    const th = rot + j / 12 * Math.PI * 2, ta = WA + (R + 1.2) * Math.cos(th), tz = WZ + (R + 1.2) * Math.sin(th);
+    if ((ta - WA) * fl <= 0.5 || tz < 1.2) continue;
+    for (let q = 0; q < 3; q++) {
+      const n = n1 + (q + 0.5) / 3 * (n2 - n1), top = WM_XY(o, ta, n, tz), bot = WM_XY(o, ta + fl * 0.6, n, 0);
+      g.globalAlpha = 0.18 + 0.1 * Math.sin(t * 9 + j + q); g.strokeStyle = drip; g.lineWidth = 0.45;
+      g.beginPath(); g.moveTo(top.x, top.y); g.lineTo(bot.x, bot.y); g.stroke();
+      for (let k = 0; k < 2; k++) {   // drops falling down the sheet
+        const f = (t * 1.9 + j * 0.37 + q * 0.29 + k * 0.5) % 1, p = WM_XY(o, ta + fl * 0.6 * f, n, tz * (1 - f * f));
+        g.globalAlpha = 0.55 * (1 - f * 0.5); g.fillStyle = foam; g.fillRect(p.x - 0.35, p.y - 0.5, 0.7, 1);
+      }
+    }
+  }
+  // white water where the paddles strike the river, churning either side of the wheel
+  for (const [a, k] of [[WA - R + 0.8, 0], [WA + R - 0.8, 1]]) for (let i = 0; i < 5; i++) {
+    const n = n1 + (i + 0.5) / 5 * (n2 - n1), p = WM_XY(o, a + Math.sin(t * 7 + i * 2.1 + k) * 0.9, n), r = 0.8 + 0.6 * Math.abs(Math.sin(t * 5 + i + k * 3));
+    g.globalAlpha = 0.35 + 0.3 * Math.abs(Math.sin(t * 6 + i * 1.7 + k)); g.fillStyle = foam; g.fillRect(p.x - r, p.y - 0.4, r * 2, 0.8);
+  }
+  // and a wake of foam carried away downstream
+  for (let i = 0; i < 9; i++) {
+    const s = (t * 0.22 + i / 9 + o.phase) % 1, n = n1 - 1 + ((i * 0.618) % 1) * (n2 - n1 + 2), p = WM_XY(o, WA + fl * (R + 1 + s * 34), n + Math.sin(t * 1.3 + i) * 0.6);
+    g.globalAlpha = 0.45 * (1 - s); g.fillStyle = foam; g.fillRect(p.x - (1.6 - s), p.y - 0.3, (1.6 - s) * 2, 0.6);
   }
   g.restore();
 }
@@ -2900,7 +2927,8 @@ function addWatermills(world, S, waters, roadPts) {
       const cu = Math.abs((tx * 1 + ty * 0.5) / tl / Math.hypot(1, 0.5)), cv = Math.abs((tx * -1 + ty * 0.5) / tl / Math.hypot(1, 0.5));
       const axis = cu > 0.96 ? "u" : cv > 0.96 ? "v" : null; if (!axis) continue;
       for (const side of [1, -1]) {
-        const o = { type: "watermill", x: c.x, y: c.y, axis, side, phase: (i * 7) % 10 / 10 };
+        const da = axis === "u" ? (tx + ty * 0.5) : (-tx + ty * 0.5);   // which way the river runs along the wheel's plane
+        const o = { type: "watermill", x: c.x, y: c.y, axis, side, phase: (i * 7) % 10 / 10, flow: da >= 0 ? 1 : -1 };
         // walk the mill back from mid-stream until its wheel's inner rim is at the bank: the wheel then hangs over the water
         const bank = -wt.w * 0.25;   // (the outer part of a river's band is its sandy bank: the water itself runs down the middle)
         for (let k = 0; k < 40 && pd(WM_XY(o, 1, -0.5)) < bank; k++) { const q = WM_XY(o, 0, -1); o.x = q.x; o.y = q.y; }
@@ -3946,7 +3974,7 @@ const townReach = (() => { const memo = new Map(); return (v) => {   // the room
 }; })();
 // Towns founded before plots were sized for the grown town keep the spots they had then (by a hash of the project's
 // key: [x, y, plot radius]), so they stay where the land, its rivers and its roads were laid round them
-const PINNED = {};
+let PINNED = {};   // filled from layout.json (see loadLayout); a new install has none
 function placeVillages(list) {
   const order = list.filter((v) => !v.outskirts).sort((a, b) => ((+a.first_active || Infinity) - (+b.first_active || Infinity)) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const reach = order.map((v) => Math.ceil(townReach(v) / 100) * 100);   // in steps, so a town only moves when it outgrows its plot
@@ -3963,28 +3991,17 @@ function placeVillages(list) {
   return map;
 }
 
-// The land's rivers round the towns as the owner laid them out (land coordinates): there the generated courses give
-// way to these. The great river comes down from the mountains between the two northern towns and on to the sea
-// east of the south town, a branch from the north-east joining it; a river rises north-west of the west town and runs
-// round its east side down to the south-west town and on to the sea; streams join them; and the west river runs straight
-// down to the river past the far-west town instead of looping back.
-const HAND = {
-  hills: [[3960, 846, 340, 1], [4190, 860, 300], [3760, 810, 300, 1], [3810, 560, 300, 1], [4010, 1113, 320]],   // [x, base y, width, crest]: round the two springs east of the windmill
-  main: [[-1817, -2084], [-1558, -1825], [-1252, -1543], [-970, -1284], [-758, -1049], [-570, -813], [-429, -555], [-287, -343], [-52, -225], [207, -108], [371, 128], [419, 434], [348, 810], [183, 1139], [19, 1375], [42, 1704], [230, 2034], [513, 2339], [771, 2575], [866, 2716]],
-  fall: [[-3299, -1213], [-3064, -1049], [-2734, -931], [-2405, -837], [-2146, -696], [-1991, -484], [-1916, -249], [-1916, -13], [-1981, 245], [-2146, 481], [-2400, 690], [-2620, 860], [-2790, 1020], [-2880, 1150],
-    [-2913, 1209], [-2944, 1273], [-2988, 1324], [-3030, 1380], [-3053, 1444], [-3021, 1508], [-2973, 1552], [-2924, 1602], [-2883, 1659], [-2842, 1719], [-2792, 1769], [-2756, 1831], [-2737, 1896], [-2746, 1962], [-2771, 2027], [-2802, 2091], [-2836, 2150], [-2885, 2205], [-2936, 2247], [-2975, 2308], [-2945, 2366], [-2894, 2408], [-2847, 2468], [-2829, 2534], [-2787, 2592], [-2748, 2653], [-2713, 2716], [-2733, 2781], [-2742, 2794]],
-  west: [[-4711, -837], [-4429, -743], [-4170, -578], [-3981, -366], [-3873, -131], [-3826, 57]],
-  streams: [
-    [[-358, -1778], [-476, -1590], [-593, -1402], [-687, -1213], [-760, -1049]],   // the north-east branch
-    [[-2876, -1449], [-2640, -1378], [-2358, -1284], [-1981, -1166], [-1558, -1082], [-1134, -1025], [-770, -1040]],   // from the hill north-west of the west town
-    [[-1252, -343], [-1040, -310], [-805, -333], [-570, -329], [-400, -338]],   // from the hill east of the west town
-    [[-1450, -215], [-1560, -150], [-1680, -100], [-1790, -50]],   // from the same hill, south-west into the west town's river
-    [[-1464, 1714], [-1700, 1700], [-1923, 1695], [-2150, 1705], [-2363, 1723], [-2584, 1803], [-2737, 1900]],   // from the woods south of Kingdom Village, west into it
-  ],
-};
+// A hand-laid layout, if this install has one (data/layout.json, never published): towns founded before plots were sized
+// keep their spots ("pinned": key hash -> [x, y, plot radius]), and drawn rivers, streams and hills ("hand") take the place
+// of the generated courses round them. Without it the land is all the seed's own.
+let HAND = null;
+async function loadLayout() {
+  try { const r = await fetch("layout.json", { cache: "no-store" }); if (r.ok) { const j = await r.json(); PINNED = j.pinned || {}; HAND = j.hand || null; } } catch (e) { /* none */ }
+}
 let HANDW = null;
 function landWaters(L) {
   if (HANDW && HANDW.L === L) return HANDW;
+  if (!HAND) return (HANDW = { L, rivers: L.rivers.map((r) => ({ ...r })), tribs: L.tribs, westCut: (pts) => pts });
   // a smooth course through the drawn points (Catmull-Rom), a point every 36 or so
   const cr = (P, amp = 0, seed = 1, keep = 0) => {
     const Q = P.map(([x, y]) => V(x, y)), out = [Q[0]];
@@ -4013,7 +4030,7 @@ function landWaters(L) {
   const rivers = L.rivers.map((r) => ({ ...r })), gone = new Set();
   const big = rivers.find((r) => near(r.pts, HAND.main[0])[1] < 300);
   if (big) { big.pts = cr(HAND.main, 120, 11); gone.add(L.rivers[rivers.indexOf(big)]); }
-  rivers.push({ pts: cr(HAND.fall, 110, 23, 28), k: "fall" });   // (its lower course, from the south-west town to the sea, is the land's own)
+  rivers.push({ pts: cr(HAND.fall, 110, 23, 28), k: "fall" });   // (its lower course, to the sea, is the land's own)
   // the generated streams of the great river, and the one that looped round the west river's bend, are replaced
   const tribs = L.tribs.filter((t) => !gone.has(L.rivers[t.river]) && dist(t.pts[0], V(-3550, -1154)) > 250)
     .concat(HAND.streams.map((s, i) => ({ pts: cr(s, 55, 40 + i) })));
@@ -4055,7 +4072,7 @@ function buildOverview(list) {
   { const ps = L.wall.map((pk) => ({ ...pk, ...loc(pk) })).filter((pk) => inView(pk, 1300)); if (ps.length) { ranges.push({ peaks: ps, wall: true, id: 0 }); peaks.push(...ps); } }
   for (const rg of L.ranges) { const ps = rg.peaks.map((pk) => ({ ...pk, ...loc(pk) })); if (ps.some((pk) => inView(pk, 900))) { ranges.push({ peaks: ps, id: rg.id + 1000 }); peaks.push(...ps); } }
   // a small range of hills drawn in by hand, east of the windmill, that two streams run down out of (land coordinates)
-  { const ps = HAND.hills.map(([x, y, w, crest]) => ({ x, y, w, crest: !!crest })).map((pk) => ({ ...pk, ...loc(pk) })); ranges.push({ peaks: ps, id: 9001 }); peaks.push(...ps); }
+  if (HAND) { const ps = HAND.hills.map(([x, y, w, crest]) => ({ x, y, w, crest: !!crest })).map((pk) => ({ ...pk, ...loc(pk) })); ranges.push({ peaks: ps, id: 9001 }); peaks.push(...ps); }
 
   // ---- rivers: the land's own, bent where a town stands on one so that it runs in through the town's channel
   const waters = [];
@@ -5381,7 +5398,7 @@ function draw(dt, dpr, vs) {
     } else if (o.type === "mill") {
       drawMill(ctx, o, ss, tnow);
     } else if (o.type === "watermill") {
-      drawWatermill(ctx, o, ss, tnow);
+      A3.detail(sharp ? "hi" : "lo"); drawWatermill(ctx, o, ss, tnow);
     } else if (o.type === "mountain") {
       const mc = mountainCanvas(o, ss); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
     } else if (o.type === "traveller") {
@@ -5487,6 +5504,7 @@ async function poll() {
 }
 (async function boot() {
   meta = await (await fetch("assets/art.json")).json();
+  if (!SIM) await loadLayout();
   if (SIM) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
   testInit();
   await A3.loadTextures("assets/gen/").catch(() => false);   // the painted textures and trees; without them the drawn ones are used
