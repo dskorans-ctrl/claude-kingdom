@@ -1539,6 +1539,23 @@ function layoutTown(plan, seed, opts) {
     lots.splice(0, lots.length, ...r.lots);
     outer = r.outer; walled = r.walled;
     if (plaza && r.market != null) plaza.stage = r.market;
+    // a young village's first houses go up close by its fire, on ground the square will take as the town grows: when
+    // the square widens over one it is pulled down and the house stands again on its own plot further out
+    if (plaza && plaza.stage != null && plaza.stage <= 1) {
+      const f = MARKET_SIZE[plaza.stage], dirs = [[0, -1, "h"], [0, 1, "h"], [-1, 0, 0], [1, 0, 0]], taken = [];
+      for (const l of lots.filter((q) => !big(q.b) && q.b.kind === "house").sort((a, b) => a.b.idx - b.b.idx)) {
+        if (taken.length >= dirs.length) break;
+        let done = false;
+        for (let d = 0; d < dirs.length && !done; d++) {
+          const [dx, dy, k] = dirs[(d + (seed % 4)) % 4]; if (taken.includes(dx + "," + dy)) continue;
+          for (let r = f + 0.25; r <= 0.95 && !done; r += 0.05) {   // as near the fire as the roads and the square allow
+            const fh = l.m.h * 0.62, base = V(Math.round(dx * r * plaza.rx), Math.round(dy * r * plaza.ry + fh / 2)), ft = { x: base.x - l.m.w * 0.45, y: base.y - fh, w: l.m.w * 0.9, h: fh + 3 };
+            if (!clearOf(ft, null, false) || lots.some((q) => q !== l && rectsHit(grow(ft, 4), q.foot))) continue;
+            Object.assign(l, { base, foot: ft, k, side: dy > 0 ? 1 : -1, plaza: true, byFire: true }); taken.push(dx + "," + dy); done = true;
+          }
+        }
+      }
+    }
     // the town's edge (its wall, once it has one) comes in stages: round the grown town's first 6, 10, 15 or 20 central
     // lots, whichever is the first it has not outgrown, and at last round the whole grown centre. Each stays put until
     // the town outgrows it, and the next takes in all the last did
