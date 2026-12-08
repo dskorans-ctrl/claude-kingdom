@@ -1160,7 +1160,8 @@ const A3 = (() => {
       const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
       // each plant its own shade: a bush may be a pale hazel or a dark box, a broadleaf yellower or bluer, so no two read as one stamp
       for (const p of placed) {
-        const vb = p.pine ? 0 : (p.vb - 0.5) * (p.bush ? 0.2 : 0.12), vh = p.pine ? 0 : (p.vh - 0.5) * (p.bush ? 26 : 16);
+        // a spruce's painting is dark by nature: lifted a little, each its own shade, so the conifers read as trees and not holes
+        const vb = p.pine ? 0.13 + (p.vb - 0.5) * 0.1 : (p.vb - 0.5) * (p.bush ? 0.2 : 0.12), vh = p.pine ? (p.vh - 0.5) * 8 : (p.vh - 0.5) * (p.bush ? 26 : 16);
         g.filter = season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
         g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
       }
