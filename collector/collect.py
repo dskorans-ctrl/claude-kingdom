@@ -28,6 +28,34 @@ STATE = os.path.join(ROOT, "data", "collector-state.json")
 CONFIG = os.path.join(ROOT, "config", "projects.json")
 LIVE_WINDOW = 5 * 60  # seconds
 STATE_VERSION = 3
+GROWTH = os.path.join(ROOT, "data", "growth.json")
+GROWTH_FIELDS = ("tokens", "sessions", "turns", "subagent_runs", "prompts", "output_tokens", "subagent_tokens")
+GROWTH_GAP = 5 * 60  # samples at least 5 minutes apart; the newest is brought up to date in between
+GROWTH_KEEP = 100    # samples kept per project
+
+
+def record_growth(villages, now):
+    """How each project's totals have grown, in samples of [time, *GROWTH_FIELDS] (numbers only). The page builds a
+    town at a steady pace from these, so the same town stands on every device however fast the tokens came."""
+    g = load_json(GROWTH, {})
+    g.setdefault("since", now)
+    log = g.setdefault("v", {})
+    for p in villages:
+        row = [round(now)] + [int(p.get(f, 0) or 0) for f in GROWTH_FIELDS]
+        s = log.setdefault(p["key"], [])
+        if s and s[-1][1:] == row[1:]:
+            continue
+        if len(s) >= 2 and s[-1][0] - s[-2][0] < GROWTH_GAP:   # the newest sample is kept up to date until it is GROWTH_GAP after the one before
+            s[-1] = [s[-1][0]] + row[1:]   # keeping the time of its first change: one building at a time, the schedule comes out the same
+        else:
+            s.append(row)
+        del s[:-GROWTH_KEEP]
+    tmp = GROWTH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(g, f, separators=(",", ":"))
+    os.replace(tmp, GROWTH)
+    return g
+
 
 HOME_PREFIX = "-" + os.path.expanduser("~").strip("/").replace("/", "-")  # -Users-name
 STRIP_PREFIXES = ["Documents-Claude-Projects-", "Documents-", "Downloads-", "Desktop-", "Projects-"]
@@ -355,6 +383,7 @@ def run_once():
         p["recent_tokens"] = [[d, t] for d, t in days]
         villages.append(p)
     villages.sort(key=lambda v: -v["tokens"])
+    growth = record_growth(villages, now)
 
     out = {
         "generated_at": now,
@@ -363,6 +392,7 @@ def run_once():
         "villages": villages,
         "outskirts": None if "outskirts" in hide else outskirts,
         "remotes": remotes_seen,
+        "growth": growth,
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     tmp = OUT + ".tmp"

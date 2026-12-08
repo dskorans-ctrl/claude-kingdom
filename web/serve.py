@@ -68,7 +68,7 @@ class Handler(SimpleHTTPRequestHandler):
         p = path.split("?", 1)[0].split("#", 1)[0]
         if p == "/view.html":   # the pictures the render service keeps (web/render.mjs), and its streamed live view
             return os.path.join(ROOT, "web", "view.html")
-        if p in ("/", "/live", "/index.html"):   # the full page, drawn on the device itself
+        if p in ("/", "/live", "/index.html", "/test"):   # the full page, drawn on the device itself (at /test, a blank test kingdom)
             return os.path.join(ROOT, "web", "index.html")
         if p.startswith("/view/") and "/" not in p[6:] and not p[6:].startswith("."):
             return os.path.join(ROOT, "data", "view", p[6:])
@@ -137,7 +137,7 @@ class Handler(SimpleHTTPRequestHandler):
         p = self.path.split("?", 1)[0]
         if getattr(self, "_nocache", False):
             pass  # set already
-        elif p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/view.html", "/live", "/index.html", "/village.js", "/art3d.js", "/view/index.json"):
+        elif p.startswith("/activity.json") or p.startswith("/kingdoms") or p in ("/", "/view.html", "/live", "/test", "/index.html", "/village.js", "/art3d.js", "/view/index.json"):
             self.send_header("Cache-Control", "no-store")
         else:
             self.send_header("Cache-Control", "max-age=3600")

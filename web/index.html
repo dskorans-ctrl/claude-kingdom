@@ -31,6 +31,12 @@
                      padding: 3px 8px; cursor: pointer; }
   #settings button:hover { color: var(--gold); }
   #settings button.on { background: #8a6a3a; color: #fff6dc; border-color: var(--gold); }
+  #testbar { left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 5; text-align: center; font-size: 14px; max-width: calc(100vw - 40px); }
+  #testbar b { color: var(--gold); font-weight: normal; font-size: 16px; margin-right: 8px; }
+  #testbar .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 6px; }
+  #testbar button { font: inherit; font-size: 13px; color: var(--ink); background: rgba(20,16,10,.6); border: 1px solid var(--edge); border-radius: 3px; padding: 3px 8px; cursor: pointer; }
+  #testbar button.on, #testbar #tgo { background: #8a6a3a; color: #fff6dc; border-color: var(--gold); }
+  #testbar .tip { font-size: 11px; color: #c9b48a; font-style: italic; margin-top: 4px; }
   #setnow { margin-top: 10px; font-size: 12px; color: #c9b48a; font-style: italic; }
   #info { top: 14px; right: 16px; font-size: 15px; white-space: pre; font-variant-numeric: tabular-nums; display: none; }
   #back { bottom: 16px; left: 16px; font: inherit; font-size: 16px; color: var(--ink); cursor: pointer; display: none; }

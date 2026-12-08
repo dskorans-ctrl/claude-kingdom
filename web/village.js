@@ -180,6 +180,7 @@ function hour() {
   if (clock.forcedHour >= 0) return clock.forcedHour;
   if (settings.time === "lock" && TIMES[settings.timeLock] != null) return TIMES[settings.timeLock];
   if (settings.time === "cycle") return (Date.now() / (90 * 60e3) % 1) * 24;
+  if (SIM && SIM.test) return (simSecs() / 3600 + 8) % 24;   // the test kingdom's own clock, from eight in the morning
   const d = new Date(); return d.getHours() + d.getMinutes() / 60;
 }
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
@@ -228,7 +229,7 @@ async function loadKingdoms() {
 function setKingdom(id) {
   kingdomId = id; localStorage.setItem("kv-kingdom", String(id)); fillKingdoms();
   if (!rawData) return;
-  data = applyKingdom(rawData);
+  data = paced(applyKingdom(rawData));
   sceneCache.clear();
   goTo("overview", "", { reset: true, overlay: `Entering ${curKingdom().name}` });
 }
@@ -239,6 +240,40 @@ kingdomEl.addEventListener("change", async () => {
   try { const r = await fetch("kingdoms/new", { method: "POST" }); if (r.ok) { const res = await r.json(); kingdoms = { kingdoms: res.kingdoms }; return setKingdom(res.new); } } catch (e) { /* fall through */ }
   fillKingdoms();
 });
+// ---- the test kingdom's bar (bottom middle): start, pause, speed, a new one
+const TEST_RATES = [[1, "1×"], [10, "10×"], [60, "1 min/s"], [600, "10 min/s"], [3600, "1 hr/s"], [86400, "1 day/s"]];
+let testEl = null;
+function testPause() {
+  if (!SIM || !SIM.test) return;
+  if (!SIM.running && !SIM.frozen && simSecs() === 0) return testStart();
+  const run = !SIM.running; simSet({ running: run }); SIM.frozen = !run; testBar(); poll();
+}
+function testStart() { simSet({ running: true }); SIM.frozen = false; testBar(); poll(); }
+function testBar() {
+  if (!testEl) return;
+  const t = simSecs(), d = Math.floor(t / 86400), h = hour(), started = t > 0 || SIM.running;
+  const M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  testEl.querySelector("#tclock").textContent = started ? `${M[Math.min(11, Math.floor(d / 30.42))]}, day ${Math.min(365, d + 1)}  ·  ${String(Math.floor(h)).padStart(2, "0")}:${String(Math.floor((h % 1) * 60)).padStart(2, "0")}  ·  ${data.villages.length} project${data.villages.length === 1 ? "" : "s"}${SIM.running ? "" : "  ·  paused"}` : "Blank. Press Start to begin.";
+  const go = testEl.querySelector("#tgo"); go.textContent = !started ? "▶ Start" : SIM.running ? "❚❚ Pause" : "▶ Resume";
+  for (const b of testEl.querySelectorAll("button[data-r]")) b.classList.toggle("on", +b.dataset.r === SIM.rate);
+}
+function testInit() {
+  if (!SIM || !SIM.test) return;
+  document.title = "Test · Kingdom Village";
+  testEl = document.createElement("div"); testEl.id = "testbar"; testEl.className = "panel";
+  testEl.innerHTML = `<b>Test kingdom</b> <span id="tclock"></span><div class="row"><button id="tgo"></button>${TEST_RATES.map(([r, l]) => `<button data-r="${r}" title="${l === "1×" ? "real time" : "kingdom time per real second"}">${l}</button>`).join("")}<button id="tnew" title="Start again with other projects">New</button></div><div class="tip">Space pauses everything, for pictures</div>`;
+  document.body.appendChild(testEl);
+  testEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "tgo") testPause();
+    else if (b.id === "tnew") location.search = "?test&seed=" + ((Date.now() % 9973) + 1);
+    else if (b.dataset.r) { simSet({ rate: +b.dataset.r }); testBar(); }
+    b.blur();
+  });
+  for (const ev of ["pointerdown", "wheel", "touchstart"]) testEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  setInterval(testBar, 250); testBar();
+}
 // ---- the settings panel: the gear opens it; a choice applies at once and is kept on this device
 const gearEl = document.getElementById("gear"), setEl = document.getElementById("settings");
 function fillSettings() {
@@ -287,7 +322,10 @@ function settlementList() { const l = data.villages.slice(); const o = outskirts
 // Made-up projects instead of the live feed, started one after another and worked at their own pace, so you can watch a
 // kingdom grow over a year. Every kingdom has the same village spots, filled oldest project first; what differs is how big
 // each village gets. &seed picks another person's year; &day starts part way through.
-const SIM = params.has("sim") ? { speed: isNaN(parseFloat(params.get("sim"))) ? 2 : parseFloat(params.get("sim")), seed: parseInt(params.get("seed") || "1", 10), day: parseFloat(params.get("day") || "0"), t0: performance.now() } : null;
+// ?test (the /test address): a blank test kingdom. Nothing is there until Start; then made-up projects begin one after
+// another and spend tokens, on a clock that runs at a chosen speed and stops with the space bar (for pictures)
+const SIM = params.has("test") || location.pathname === "/test" ? { test: true, seed: parseInt(params.get("seed") || "", 10) || (Date.now() % 9973) + 1, rate: 60, running: false, frozen: false, vt: 0, at: performance.now() }
+  : params.has("sim") ? { speed: isNaN(parseFloat(params.get("sim"))) ? 2 : parseFloat(params.get("sim")), seed: parseInt(params.get("seed") || "1", 10), day: parseFloat(params.get("day") || "0"), t0: performance.now() } : null;
 const SIM_NAMES = ["website", "notes", "api", "game", "budget", "blog", "scraper", "dashboard", "chat bot", "recipes", "photos", "garden log", "music", "cli tools", "mobile app", "docs", "tracker", "homework"];
 function simProjects(seed) {
   const r = rngOf(hashInt(seed * 7919 + 13)), n = 12 + r.int(5), out = [];
@@ -301,7 +339,7 @@ function simProjects(seed) {
 function simData(day) {
   const base = 1767225600, ps = simProjects(SIM.seed), villages = [];
   for (const p of ps) {
-    if (day < p.start) continue;
+    if (day < p.start || (SIM.test && day <= p.start)) continue;   // the test kingdom starts blank
     const worked = Math.max(0, Math.min(day, p.start + p.life) - p.start) * p.busy, tokens = Math.round(p.perDay * worked * (1 + worked / 120));
     const active = day < p.start + p.life, sessions = Math.max(1, Math.round(tokens / p.perSession));
     villages.push({ key: p.key, name: p.name, tokens, sessions, turns: Math.round(tokens / 15000), prompts: Math.round(tokens / 90000), subagent_runs: Math.round(tokens / 1.6e6), subagent_tokens: 0, output_tokens: Math.round(tokens / 40), folders: 1, worktrees: 0,
@@ -310,7 +348,69 @@ function simData(day) {
   const loose = Math.round(day * 40000);
   return { generated_at: base + day * 86400, villages, outskirts: loose > 0 ? { sessions: Math.ceil(day / 9), tokens: loose, live: 0, subagents_live: 0, last_active: base + day * 86400, folders: 1 } : null, remotes: [] };
 }
-const simDay = () => Math.min(365, SIM.day + (performance.now() - SIM.t0) / 1000 * SIM.speed);
+const simDay = () => SIM.test ? Math.min(365, simSecs() / 86400) : Math.min(365, SIM.day + (performance.now() - SIM.t0) / 1000 * SIM.speed);
+// the test kingdom's own clock, in seconds since it was started: it runs at SIM.rate times real time, and stops while paused
+function simSecs() { return SIM.vt + (SIM.running ? (performance.now() - SIM.at) / 1000 * SIM.rate : 0); }
+function simSet(ch) { SIM.vt = simSecs(); SIM.at = performance.now(); Object.assign(SIM, ch); }
+
+// ---- building at a steady pace: however fast the tokens come, a town puts up one thing at a time, each taking
+// BUILD_S of the kingdom's time. More tokens only lengthen its list of things to build. What a town is built from is its
+// totals as they were when its last building was finished (or, while one is going up, as they will be once it is),
+// worked out from the collector's record of how its totals grew (growth in activity.json), so every device shows the same
+const BUILD_S = 20 * 60;
+const PACED = ["tokens", "sessions", "turns", "subagent_runs", "prompts", "output_tokens", "subagent_tokens"];
+const ZERO = Object.fromEntries(PACED.map((k) => [k, 0]));
+const pickStats = (v) => Object.fromEntries(PACED.map((k) => [k, +v[k] || 0]));
+const mixStats = (a, b, f) => Object.fromEntries(PACED.map((k) => [k, Math.round(a[k] + (b[k] - a[k]) * f)]));
+// how much a town has to build: every building, each stage of a church, and each stage of a keep, dock or mine
+function townSize(v) {
+  const t = +v.tokens || 0, st = (at) => at.filter((x) => t >= x).length;
+  let n = v.outskirts ? 0 : st(KEEP_AT) + st(DOCK_AT) + st(MINE_AT);
+  for (const b of planBuildings(v)) n += 1 + (b.stage || 0);
+  return n;
+}
+class Builder {
+  constructor(t, built) { this.t = t; this.built = built; this.next = null; this.up = null; this.left = 0; }   // t: idle since, or this building begun
+  advance(t, target, base) {
+    const size = (s) => townSize({ ...base, ...s });
+    for (let guard = 0; guard < 400; guard++) {
+      const have = size(this.built), want = size(target);
+      this.left = Math.max(0, want - have);
+      if (want <= have) { this.built = { ...target }; this.next = this.up = null; break; }   // nothing more to raise: it stands as its totals say
+      if (this.next == null) {   // begin the next thing: the totals at which the town first grows by one
+        let lo = 0, hi = 1;
+        for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (size(mixStats(this.built, target, m)) > have) hi = m; else lo = m; }
+        this.up = mixStats(this.built, target, hi); this.next = this.t + BUILD_S;
+      }
+      if (this.next > t) break;
+      this.built = this.up; this.t = this.next; this.next = this.up = null;   // finished
+    }
+    if (this.next == null) this.t = Math.max(this.t, t);
+  }
+  frac(t) { return this.next == null ? 0 : Math.max(0, Math.min(1, 1 - (this.next - t) / BUILD_S)); }
+}
+const builders = new Map();
+const paced = (d) => d && d.villages ? { ...d, villages: paceVillages(d.villages, SIM ? (SIM.test ? simSecs() : simDay() * 86400) : Date.now() / 1000, d.growth) } : d;
+// the villages as built so far: each keeps its real totals in .real (for the labels and the panel); one with something going
+// up is laid out with it, and .cons says how far along it is
+function paceVillages(villages, now, growth) {
+  const hist = growth && growth.v, since = growth ? growth.since : -Infinity;
+  return villages.map((v) => {
+    if (v.outskirts) return v;
+    const bk = (SIM ? "sim" : kingdomId) + "|" + v.key;
+    let B = builders.get(bk);
+    if (!B) {
+      const fresh = SIM ? true : (+v.first_active || 0) >= since;   // begun since the record started: built from nothing
+      const K = !SIM && curKingdom(), BL = (K && K.baseline && K.baseline[v.key]) || {};   // a later kingdom counts from its founding
+      const s = hist && hist[v.key], row = (r) => Object.fromEntries(PACED.map((k, i) => [k, Math.max(0, (+r[i + 1] || 0) - (+BL[k] || 0))]));
+      if (s && s.length) { B = new Builder(s[0][0], fresh ? { ...ZERO } : row(s[0])); for (const r of fresh ? s : s.slice(1)) B.advance(r[0], row(r), v); }
+      else B = new Builder(now, fresh ? { ...ZERO } : pickStats(v));
+      builders.set(bk, B);
+    }
+    B.advance(now, pickStats(v), v);
+    return { ...v, ...(B.up || B.built), real: v, cons: B.frac(now), queue: B.left };
+  });
+}
 
 // plan.gd, line for line
 function planBuildings(v) {
@@ -3737,6 +3837,9 @@ function worksTick(t) {
   for (const st of world.settlements) {
     if (!st.works) continue;
     for (const w of st.works) for (const o of w.objs) o.cons = 0;
+    if (st.v && st.v.queue > 0 && st.works.length) {   // the next building going up (the newest house), as far along as it is
+      const w = st.works[0]; for (const o of w.objs) o.cons = 0.3 + 0.65 * (st.v.cons || 0); st.graph.site = w.node; continue;
+    }
     const live = st.v && (st.v.live | 0) > 0;
     if (!live || !st.works.length) { st.graph.site = st.site0; continue; }
     const k = Math.floor(t / WORK_S + (hashStr(st.key) % 7)) % st.works.length, w = st.works[k];
@@ -3983,7 +4086,7 @@ function syncVillagers() {
     const v = findVillage(st.key) || {}; st.v = v.key ? v : st.v;
     // townsfolk about their business in every town, more of them the bigger it is; a town being worked (live sessions)
     // is busier still, and its builders carry timber and stone to whatever is going up
-    const live = v.live | 0, size = st.size || 1, active = live > 0;
+    const live = v.live | 0, size = st.size || 1, active = live > 0 || v.queue > 0;
     let walkers, carriers;
     walkers = Math.min(14, 2 + Math.floor(size / 3)) + Math.min(12, live * 3);
     carriers = active ? Math.min(24, 3 + live + (v.live_subagents | 0) * 2) : 0;
@@ -4091,7 +4194,7 @@ function refreshUI() {
     ui.info.style.display = "none"; ui.back.style.display = "none";
     ui.hint.textContent = "Zoom in on a village (or click it) to enter  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
   } else {
-    const v = findVillage(villageKey) || {};
+    const v0 = findVillage(villageKey) || {}, v = v0.real || v0;
     ui.t1.textContent = v.name || "?";
     const l = v.live | 0;
     ui.t2.textContent = l > 0 ? `● ${l} live session${l === 1 ? "" : "s"}` : `Quiet  ·  last active ${fmtAgo(v.last_active)}`;
@@ -4101,6 +4204,7 @@ function refreshUI() {
     else rows.push(["Scratch folders", v.folders | 0]);
     const st = world && world.settlements.find((s2) => s2.key === villageKey);
     rows.push(["Live subagents", v.live_subagents | 0], ["Last active", fmtAgo(v.last_active)], ["Buildings", st ? st.size : 0]);
+    if (v0.queue > 0) rows.push(["Building", `${Math.round((v0.cons || 0) * 100)}%, ${v0.queue - 1} more to come`]);
     ui.info.textContent = rows.map(([k, val]) => k.padEnd(17) + val).join("\n");
     ui.info.style.display = "block"; ui.back.style.display = "block";
     ui.hint.textContent = "Zoom out (or Esc) for the kingdom map  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
@@ -4114,7 +4218,7 @@ function syncLabels() {
     keep.add(st.key);
     let el = tags.get(st.key);
     if (!el) { el = document.createElement("div"); el.className = "tag"; el.innerHTML = "<b></b><span></span>"; ui.labels.appendChild(el); tags.set(st.key, el); }
-    const v = findVillage(st.key) || st.v, l = v.live | 0;
+    const v0 = findVillage(st.key) || st.v, v = v0.real || v0, l = v.live | 0;
     el.firstChild.textContent = v.name;
     el.lastChild.textContent = l > 0 ? `● ${l} live  ·  ${fmtTokens(+v.tokens || 0)} tokens` : `${v.sessions | 0} session${(v.sessions | 0) === 1 ? "" : "s"}  ·  ${fmtAgo(v.last_active)}`;
     el.lastChild.className = l > 0 ? "live" : "";
@@ -4158,6 +4262,7 @@ function stepZoom(dir, sx, sy) {
 }
 const keys = new Set();
 addEventListener("keydown", (e) => {
+  if (e.code === "Space" && SIM && SIM.test && !e.repeat && !/INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); testPause(); }
   keys.add(e.key);
   if (e.key === "Escape" && villageKey) showOverview();
   if (e.key === "F5") { e.preventDefault(); setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings)
@@ -4175,7 +4280,7 @@ function glowSprite() {
 }
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const dt = SIM && SIM.frozen ? 0 : Math.min(0.1, (now - last) / 1000); last = now;   // paused in the test kingdom: everything holds still
   const dpr = Math.min(2, window.devicePixelRatio || 1), vs = viewSize();   // a phone's 3x screen paints 2.25 times the pixels for little gain
   if (cv.width !== Math.round(vs.x * dpr) || cv.height !== Math.round(vs.y * dpr)) { cv.width = Math.round(vs.x * dpr); cv.height = Math.round(vs.y * dpr); }
   if (world) {
@@ -4497,7 +4602,7 @@ function draw(dt, dpr, vs) {
 // ------------------------------------------------------------ boot
 async function poll() {
   if (SIM) {
-    data = simData(simDay());
+    data = paced(simData(simDay()));
     if (building) return;
     if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     return;
@@ -4505,7 +4610,7 @@ async function poll() {
   try {
     const r = await fetch("activity.json", { cache: "no-store" });
     if (r.ok) {
-      rawData = await r.json(); data = applyKingdom(rawData);
+      rawData = await r.json(); data = paced(applyKingdom(rawData));
       if (building) return;
       if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     }
@@ -4514,6 +4619,7 @@ async function poll() {
 (async function boot() {
   meta = await (await fetch("assets/art.json")).json();
   if (SIM) kingdomEl.style.display = "none"; else await loadKingdoms();
+  testInit();
   await A3.loadTextures("assets/gen/").catch(() => false);   // the painted textures and trees; without them the drawn ones are used
   await poll();
   const hk = decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");
