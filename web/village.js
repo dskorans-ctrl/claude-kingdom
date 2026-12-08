@@ -211,6 +211,15 @@ function weatherTick(dt) {
   else if (weather.snow < 0) weather.snow = sg * 0.4;   // on arrival: part way, so a fall is seen to build
   else weather.snow += sg > weather.snow ? Math.min(sg - weather.snow, dt / (weather.kind === "storm" ? 240 : 600)) : Math.max(sg - weather.snow, -dt / 1500);
 }
+// ---- the sun's course: the cast shadows turn and stretch through the day. The sprites' shadows are drawn for the early
+// afternoon (falling to the south-east); in the morning they swing round to the west and lie longer, in the evening
+// to the east, longest near sunrise and sunset. Turned in the ground plane (the map is seen at 2:1), about the foot
+const SUN_NOON = 13;
+function sunTurn(h = hour()) {
+  const t = Math.max(-1, Math.min(1, (Math.max(6, Math.min(20, h)) - SUN_NOON) / 7));   // -1 at sunrise .. 1 at sunset
+  const th = t * 0.8, L = 1 + 0.55 * t * t, c = Math.cos(th) * L, s = Math.sin(th) * L;
+  return { a: c, b: s / 2, c: -2 * s, d: c, th, L, key: Math.round(t * 16) };   // S(1,1/2) R(th) S(1,2), scaled by L
+}
 function ambient() {
   const k = daylight(), day = [255, 255, 255], dusk = [255, 199, 158];
   const night = season() === "winter" ? [82, 97, 158] : [64, 79, 133];
@@ -4742,6 +4751,11 @@ function frame(now) {
 const TILE_PX = 512, TILE_BLEED = 2;
 // each bush and tree its own size, so a thicket of the same few sprites never reads as clones
 const greenK = (o) => o.type === "bush" ? 0.78 + 0.44 * (hashInt(Math.round(o.x) * 31 + Math.round(o.y) * 17) % 1000) / 1000 : o.type === "forest" ? 0.86 + 0.28 * (hashInt(Math.round(o.x) * 13 + Math.round(o.y) * 29) % 1000) / 1000 : 1;
+// a cast shadow laid with the sun's turn (M from sunTurn) about the foot at x, y; B: the context's own transform
+function castShadow(g, o, sd, x, y, M, B) {
+  g.setTransform(B.a * M.a, B.d * M.b, B.a * M.c, B.d * M.d, B.a * x + B.e, B.d * y + B.f);
+  drawGreen(g, o, sd, 0, 0, sd.shadow, sd.sox, sd.soy, sd.sw, sd.sh);
+}
 function drawGreen(g, o, sp, x, y, img = sp.c, ox = sp.ox, oy = sp.oy, w = sp.w, h = sp.h) {
   const k = greenK(o), fx = (o.type === "forest" || o.type === "bush") && o.flip && img === sp.c;
   if (k === 1 && !fx) { g.drawImage(img, x + ox, y + oy, w, h); return; }
@@ -4765,8 +4779,10 @@ class Tiles {
       if (!STILL.has(o.type)) return;
       const sp = spriteFor(o, ss); if (!sp) return;
       const [x, y] = objAt(o), sd = sp.flipShadow || sp;
-      const rx = Math.max(Math.abs(sp.ox), Math.abs(sp.ox + sp.w), sp.shadow ? Math.max(Math.abs(sp.sox), Math.abs(sp.sox + sp.sw), Math.abs(sd.sox), Math.abs(sd.sox + sd.sw)) : 0) + 4;
-      const y0 = y + Math.min(sp.oy, sp.shadow ? Math.min(sp.soy, sd.soy) : 0) - 4, y1 = y + Math.max(sp.oy + sp.h, sp.shadow ? Math.max(sp.soy + sp.sh, sd.soy + sd.sh) : 0, o.type === "building" ? 20 : 0) + 4;
+      let R = 0;   // how far the shadow reaches over the ground, turned any way and stretched (see sunTurn)
+      if (sp.shadow) for (const q of [sp, sd]) for (const [px, py] of [[q.sox, q.soy], [q.sox + q.sw, q.soy], [q.sox, q.soy + q.sh], [q.sox + q.sw, q.soy + q.sh]]) R = Math.max(R, Math.hypot(px, 2 * py) * 1.56);
+      const rx = Math.max(Math.abs(sp.ox), Math.abs(sp.ox + sp.w), R) + 4;
+      const y0 = y + Math.min(sp.oy, -R / 2) - 4, y1 = y + Math.max(sp.oy + sp.h, R / 2, o.type === "building" ? 20 : 0) + 4;
       for (let gx = Math.floor((x - rx) / G); gx <= Math.floor((x + rx) / G); gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) {
         const k = gx * 4096 + gy; let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(i);
       }
@@ -4806,12 +4822,14 @@ class Tiles {
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
     greenShade(g, list, day, (o) => spriteFor(o, ss), 0.85);
+    const sun = sunTurn(this.hour), B = g.getTransform();
     g.globalAlpha = (0.38 + 0.42 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1);   // under cloud the sun's shadows fade to a soft trace
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp || !sp.shadow) continue;
       const [x, y] = objAt(o), sd = (o.type === "forest" || o.type === "bush") && o.flip && sp.flipShadow ? sp.flipShadow : sp;
-      drawGreen(g, o, sd, x, y, sd.shadow, sd.sox, sd.soy, sd.sw, sd.sh);
+      castShadow(g, o, sd, x, y, sun, B);
     }
+    g.setTransform(B);
     g.globalAlpha = 1;
     for (const o of list) {
       const sp = spriteFor(o, ss); if (!sp) continue;
@@ -4822,8 +4840,8 @@ class Tiles {
   }
   // draw the tiles covering the view (world units); paints missing ones within a time budget, coarser ones stand in
   draw(ctx, view, s, ss) {
-    const day = Math.round(daylight() * 8) / 8, key = ss + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day + "|" + overcast();   // repainted as the season, the ground or the light changes
-    if (key !== this.key || !this.grid) { this.map.clear(); if (!this.grid || !this.key.startsWith(ss + "|")) this.index(ss); this.key = key; this.day = day; }
+    const day = Math.round(daylight() * 8) / 8, key = ss + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day + "|" + overcast() + "|" + sunTurn().key;   // repainted as the season, the ground, the light or the sun changes
+    if (key !== this.key || !this.grid) { this.map.clear(); if (!this.grid || !this.key.startsWith(ss + "|")) this.index(ss); this.key = key; this.day = day; this.hour = SUN_NOON + sunTurn().key / 16 * 7; }
     const L = Math.pow(2, Math.min(0, Math.ceil(Math.log2(Math.max(1 / 16, s))))), t0 = performance.now();
     const tilesAt = (lv) => { const Tw = TILE_PX / lv, out = []; for (let ty = Math.floor(view.y / Tw); ty <= Math.floor((view.y + view.h) / Tw); ty++) for (let tx = Math.floor(view.x / Tw); tx <= Math.floor((view.x + view.w) / Tw); tx++) out.push([lv, tx, ty]); return out; };
     const want = tilesAt(L), missing = [];
@@ -4926,13 +4944,15 @@ function draw(dt, dpr, vs) {
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   greenShade(ctx, list, day, spriteOf);
+  const sun = sunTurn(), B = ctx.getTransform();
   ctx.globalAlpha = (0.4 + 0.36 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1);   // (on snow lighter: the sky's blue fills them)   // cast shadows: clear, but open enough to see the ground through; faint under cloud
   for (const o of list) {
     const sp = spriteOf(o); if (!sp || !sp.shadow) continue;
     const [x, y] = at(o, sp), fx = (o.type === "forest" || o.type === "bush") && o.flip;
     const sd = fx && sp.flipShadow ? sp.flipShadow : sp;   // a flipped tree's shadow still falls away from the sun
-    drawGreen(ctx, o, sd, x, y, sd.shadow, sd.sox, sd.soy, sd.sw, sd.sh);
+    castShadow(ctx, o, sd, x, y, sun, B);
   }
+  ctx.setTransform(B);
   ctx.fillStyle = "#1f2b1c";
   for (const o of list) if (o.type === "lamp") { ctx.beginPath(); ctx.moveTo(o.x - 0.6, o.y); ctx.lineTo(o.x + 12, o.y + 1.6); ctx.lineTo(o.x + 12.4, o.y + 0.8); ctx.lineTo(o.x + 0.6, o.y - 0.6); ctx.fill(); ctx.fillRect(o.x + 10.5, o.y + 0.2, 3, 2); }
   ctx.globalAlpha = 1;
@@ -4954,7 +4974,7 @@ function draw(dt, dpr, vs) {
       const t = o.tr, x = Math.round(t.x), y = Math.round(t.y - bridgeLift(t.x, t.y));
       if (t.cart) {
         A3.detail(sharp ? "hi" : "lo"); const sp = A3.cart(t.face, t.load, ss); if (!sp) continue;
-        if (sp.shadow) { ctx.globalAlpha = (0.3 + 0.28 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1); ctx.drawImage(sp.shadow, x + sp.sox, y + sp.soy, sp.sw, sp.sh); ctx.globalAlpha = 1; }
+        if (sp.shadow) { ctx.globalAlpha = (0.3 + 0.28 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1); { const B2 = ctx.getTransform(); castShadow(ctx, t, sp, x, y, sunTurn(), B2); ctx.setTransform(B2); } ctx.globalAlpha = 1; }
         ctx.drawImage(sp.c, x + sp.ox, y + sp.oy - (t.wait > 0 ? 0 : Math.floor(t.anim * 4) % 2 * 0.5), sp.w, sp.h);
       } else {   // a traveller on foot, a pack on the back and a staff in hand
         figShadow(ctx, x, y, day);
