@@ -547,7 +547,7 @@ class Ground {
     if (!paved && pts.length > 2) for (let it = 0; it < 2; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push(V(a.x * 0.75 + b.x * 0.25, a.y * 0.75 + b.y * 0.25), V(a.x * 0.25 + b.x * 0.75, a.y * 0.25 + b.y * 0.75)); } q.push(pts[pts.length - 1]); pts = q; }
     this.paths.push([pts, width, !!paved, wide]);
   }   // wide: how much broader than its lane an earth track is painted
-  addPlaza(c, rx, ry, sty) { this.plazas.push(sty == null ? [c, rx, ry] : [c, rx, ry, sty]); }
+  addPlaza(c, rx, ry, sty, stage) { this.plazas.push(stage != null ? [c, rx, ry, sty ?? null, stage] : sty == null ? [c, rx, ry] : [c, rx, ry, sty]); }
   addPaved(poly, sty = 0) { this.paved.push(poly); this.pavedSty = this.pavedSty || []; this.pavedSty.push(sty); }   // the inside of a walled town (setts, or sty 3 beaten earth) wherever nothing else is
   addField(poly) { this.fields.push(poly); }
   addWater(pts, width) { this.water.push([pts, width]); }
@@ -657,7 +657,7 @@ class Ground {
     const sea = this.sea ? [r(this.sea.P0.x), r(this.sea.P0.y), this.sea.n.x.toFixed(5), this.sea.n.y.toFixed(5), this.sea.a.toFixed(5), this.sea.b.toFixed(5), this.sea.c.toFixed(5), this.sea.bay || 0].join(",") : "";
     const parts = [this.w, this.h, this.cell, this.seed, sea, this.ox || 0, this.oy || 0,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
-      this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b, k]) => P([c]) + "|" + r(a) + "|" + r(b) + (k != null ? "|" + k : "")).join(";")).join("/"), this.paved.map(P).join(";") + "|" + (this.pavedSty || []).join("")];
+      this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b, k, st]) => P([c]) + "|" + r(a) + "|" + r(b) + (k != null ? "|" + k : "") + (st != null ? "~" + st : "")).join(";")).join("/"), this.paved.map(P).join(";") + "|" + (this.pavedSty || []).join("")];
     return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex35" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
@@ -701,7 +701,7 @@ class Ground {
     const blob = ([c, a, b]) => near([c], Math.max(a, b) + M);
     g.paths = this.paths.filter(([pts]) => near(pts)).map(([pts, wd, pv, wide]) => [TT(pts), wd, pv, wide]);
     g.water = this.water.filter(([pts]) => near(pts)).map(([pts, wd]) => [TT(pts), wd]);
-    g.plazas = this.plazas.filter(blob).map(([c, a, b, k]) => [T(c), a, b, k ?? plazaStyle(c)]);
+    g.plazas = this.plazas.filter(blob).map(([c, a, b, k, st]) => [T(c), a, b, k ?? plazaStyle(c), st]);
     const pv = this.paved.map((q, i) => [q, (this.pavedSty || [])[i] || 0]).filter(([q]) => near(q, 20));
     g.paved = pv.map(([q]) => TT(q)); g.pavedSty = pv.map(([, k]) => k);
     g.fields = this.fields.filter((q) => near(q, 40)).map(TT);
@@ -1538,6 +1538,7 @@ function layoutTown(plan, seed, opts) {
     const r = opts.reveal({ lots, terraces, lanes, outer });
     lots.splice(0, lots.length, ...r.lots);
     outer = r.outer; walled = r.walled;
+    if (plaza && r.market != null) plaza.stage = r.market;
     // the town's edge (its wall, once it has one) comes in stages: round the grown town's first 6, 10, 15 or 20 central
     // lots, whichever is the first it has not outgrown, and at last round the whole grown centre. Each stays put until
     // the town outgrows it, and the next takes in all the last did
@@ -1990,7 +1991,11 @@ function emitTown(world, town, cx, cy, key) {
   const off = (p) => V(p.x + cx, p.y + cy), g = new Graph(), nodes = new Map();
   const node = (p) => { const k = p.x + "," + p.y; if (!nodes.has(k)) nodes.set(k, g.add(p)); return nodes.get(k); };
   let site = -1, top = Infinity;
-  if (town.plaza) world.ground.addPlaza(V(cx, cy), town.plaza.rx, town.plaza.ry, town.paved || town.wallKind === "stone" ? 0 : null);   // a stone-walled town has a cobbled square
+  if (town.plaza) {
+    const st = town.plaza.stage ?? 4, f = MARKET_SIZE[st];
+    if (st === 0) world.objects.push({ type: "campfire", x: cx, y: cy + 4, seed: hashInt(cx * 7 + cy) % 1000, seats: 3 });   // the first fire, where the roads meet
+    else world.ground.addPlaza(V(cx, cy), Math.round(town.plaza.rx * f), Math.round(town.plaza.ry * f), st === 1 ? 3 : st === 6 ? 2 : town.paved || town.wallKind === "stone" ? (st === 5 ? 1 : 0) : st === 5 ? 1 : null, st);   // a stone-walled town has a cobbled square
+  }
   // within the walls the ground is all worked: setts from wall to wall in a busy, built-up town, beaten earth (with old
   // setts showing) in the rest; never meadow
   if (town.walled && town.poly) world.ground.addPaved(town.poly.map(off), town.paved && town.density >= 0.5 ? 0 : 3);
@@ -2029,7 +2034,7 @@ function emitTown(world, town, cx, cy, key) {
     if (hashInt(Math.round(pos.x * 13 + pos.y)) % 3) world.glows.push({ x: pos.x - (t.face === "u" ? U * 0.6 : -U * 0.1) - Vd * 0.3, y: pos.y - uh * 0.55 - (U + Vd) / 4, s: 0.42 });
     world.blockers.push({ x: pos.x - (U + Vd) / 2, y: pos.y - (U + Vd) / 2 - uh, w: U + Vd, h: (U + Vd) / 2 + uh });
   }
-  if (town.plaza) for (const a of [0.25, 0.75, 1.25, 1.75]) world.glows.push({ x: cx + Math.cos(a * Math.PI) * town.plaza.rx * 0.85, y: cy + Math.sin(a * Math.PI) * town.plaza.ry * 0.85, s: 0.8 });
+  if (town.plaza && (town.plaza.stage ?? 4) >= 2) for (const a of [0.25, 0.75, 1.25, 1.75]) world.glows.push({ x: cx + Math.cos(a * Math.PI) * town.plaza.rx * 0.85, y: cy + Math.sin(a * Math.PI) * town.plaza.ry * 0.85, s: 0.8 });
   const poly = town.poly.map(off);
   const riv = town.river && town.river.inTown ? { pts: town.river.pts.map(off), w: town.river.w } : null;
   // (on the map the town's streets are bridged later, over the rivers actually drawn: a town laid out round a river
@@ -2385,10 +2390,23 @@ function addYards(world, rng, waters) {
   }
   // the market squares, each its own: a centrepiece (well, fountain, market cross, statue, or on a green an old tree
   // or a maypole), and stalls in a ring, in two rows, or crowded along one side with the carts on the other
-  for (const [c, rx, ry, sty0] of world.ground.plazas) {
-    const sd = hashInt(Math.round(c.x) * 5 + Math.round(c.y)), sty = sty0 ?? plazaStyle(c), lay = sty === 2 ? 3 : (sd >>> 6) % 3;
+  for (const [c, rx, ry, sty0, stage0] of world.ground.plazas) {
+    const sd = hashInt(Math.round(c.x) * 5 + Math.round(c.y)), sty = sty0 ?? plazaStyle(c), stage = stage0 ?? 4, lay = sty === 2 ? 3 : (sd >>> 6) % 3;
     const put = (kind, p, seed, rot = "") => world.objects.push({ type: "prop", kind, seed, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot });
-    const centre = sty === 2 ? ((sd >>> 3) % 2 ? "tree" : "maypole") : ["well", "fountain", "cross", "statue", "well", "fountain"][(sd >>> 3) % 6];
+    if (stage === 1) {   // a cleared, trodden square round the fire: logs to sit on, a woodpile, nothing to sell yet
+      world.objects.push({ type: "campfire", x: c.x, y: c.y + 4, seed: sd % 1000, seats: 3 });
+      put("goods", V(c.x + rx * 0.55, c.y - ry * 0.35), sd % 4);
+      continue;
+    }
+    const centre = stage === 6 ? "fountain" : stage === 5 ? "fountain" : stage === 2 ? "well" : stage === 3 ? ["well", "cross"][(sd >>> 3) % 2]
+      : sty === 2 ? ((sd >>> 3) % 2 ? "tree" : "maypole") : ["well", "cross", "statue", "well"][(sd >>> 3) % 4];
+    if (stage === 6) for (let k = 0; k < 6; k++) {   // the garden market: flower beds and shrubs round the fountain, benches among them
+      const a = k / 6 * Math.PI * 2 + 0.5;
+      const gp = V(Math.round(c.x + Math.cos(a) * rx * 0.5), Math.round(c.y + Math.sin(a) * ry * 0.5));
+      if (k % 2) world.objects.push({ type: "bush", n: (sd + k * 7) % 12, flip: ((sd >> k) & 1) === 1, x: gp.x, y: gp.y + 1, square: true });
+      else world.objects.push({ type: "prop", yard: true, w: 20, d: 20, kind: "garden", seed: (sd + k) % 5, open: ["+u", "-u", "+v", "-v"][k % 4], x: gp.x, y: gp.y + 10, cx: gp, square: true });
+      put("bench", V(c.x + Math.cos(a + 0.5) * rx * 0.36, c.y + Math.sin(a + 0.5) * ry * 0.36), k, Math.abs(Math.cos(a + 0.5)) > 0.6 ? "v" : "");
+    }
     if (centre === "tree") {
       world.objects.push({ type: "forest", lone: true, n: sd % 12, flip: (sd & 1) === 1, x: c.x, y: c.y + 1 });
       for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + 0.4; put("bench", V(c.x + Math.cos(a) * 15, c.y + Math.sin(a) * 9), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
@@ -2397,7 +2415,7 @@ function addYards(world, rng, waters) {
       if (centre === "well") put("trough", V(c.x + 17, c.y + 7), 1, "v");
       if (centre !== "maypole") for (let k = 0; k < 2; k++) { const a = (k ? 0.9 : 3.9) + (sd % 5) * 0.1; put("bench", V(c.x + Math.cos(a) * 27, c.y + Math.sin(a) * 15), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
     }
-    if ((sd >>> 9) % 3 === 0) put("stocks", V(c.x + rx * 0.4 * ((sd & 2) ? 1 : -1), c.y - ry * 0.45), 0, "");
+    if (stage >= 4 && (sd >>> 9) % 3 === 0) put("stocks", V(c.x + rx * 0.4 * ((sd & 2) ? 1 : -1), c.y - ry * 0.45), 0, "");
     const goods = (p, a, k) => {   // the stall's own clutter: baskets of goods, crates and sacks round its legs
       for (let j = 0; j < 3; j++) {
         if (hashInt(sd + k * 11 + j) % 4 === 0) continue;
@@ -2417,10 +2435,10 @@ function addYards(world, rng, waters) {
       put("stall", p, (sd + k * 5) % 24, rot); goods(p, a, k);
       if (hashInt(sd + k * 23) % 3) folkAt(V(p.x - Math.cos(a) * 16, p.y - Math.sin(a) * 9 + 3), 1 + hashInt(sd + k * 29) % 3, k, Math.cos(a) < 0);   // customers on the open side
     };
-    const n = Math.max(3, Math.min(9, Math.round(rx / 24)));
-    if (lay === 0 || lay === 3) for (let k = 0; k < n; k++) {   // a ring (on a green, out on the earth round the grass)
+    const n = stage === 2 ? 3 : stage === 3 ? Math.max(3, Math.min(5, Math.round(rx / 30))) : Math.max(3, Math.min(9, Math.round(rx / 24)));
+    if (stage <= 3 || stage === 6 || lay === 0 || lay === 3) for (let k = 0; k < n; k++) {   // a ring (on a green, out on the earth round the grass)
       if (hashInt(sd + k) % 5 === 0) continue;
-      const rr = (lay === 3 ? 0.74 : 0.55) + ((hashInt(sd + k * 41) % 9) - 4) / 60, a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2;
+      const rr = (stage === 6 ? 0.84 : lay === 3 ? 0.74 : 0.55) + ((hashInt(sd + k * 41) % 9) - 4) / 60, a = (k + 0.3 * (hashInt(sd + k * 7) % 3)) / n * Math.PI * 2;
       stall(V(c.x + Math.cos(a) * rx * rr, c.y + Math.sin(a) * ry * rr), a, k, Math.abs(Math.cos(a)) > 0.7 ? "v" : "");
     } else if (lay === 1) {   // two facing rows across the square, a lane between them
       const m = Math.max(2, Math.round(rx / 30));
@@ -2539,7 +2557,8 @@ function addLamps(world, rng, waters) {
     return true;
   };
   const put = (p) => { const o = { type: "lamp", x: Math.round(p.x), y: Math.round(p.y) }; lamps.push(o); world.objects.push(o); world.glows.push({ x: o.x, y: o.y - 14, s: 0.3 }); };
-  for (const [c, rx, ry] of world.ground.plazas) for (let a = 0; a < 8; a++) {   // round the square, just outside the cobbles
+  for (const [c, rx, ry, , st] of world.ground.plazas) for (let a = 0; a < 8; a++) {   // round the square, just outside the cobbles (none yet round a bare clearing)
+    if (st === 1) break;
     const t = (a + 0.5) / 8 * Math.PI * 2, p = V(c.x + Math.cos(t) * (rx + 7), c.y + Math.sin(t) * (ry + 5));
     if (free(p)) put(p);
   }
@@ -2810,16 +2829,24 @@ function townLayout(v, seed, river) {
       out.push({ ...gl, b, m: spriteMeta(b) });
     });
     const dc = (t) => Math.hypot(t.c.u, t.c.v), ts = terraces.slice().sort((a, b) => dc(a) - dc(b));
+    const tsOut = dens > 0.05 && o.plaza ? ts.slice(0, Math.round(ts.length * Math.min(1, dens))) : [];
     return {
       lots: out,
-      terraces: dens > 0.05 && o.plaza ? ts.slice(0, Math.round(ts.length * Math.min(1, dens))) : [],
+      terraces: tsOut,
       lanes: dens >= 0.4 ? lanes : [],
       outer: o.walls && o.stone && plan.length >= 30 ? outer : null,
       walled: !!o.walls,
+      market: marketStage(out.length + tsOut.length),   // by every building standing, houses and rowhouses alike
     };
   };
   return layoutTown(gp, seed, { ...go, river, wallStone: o.wallStone, paved: o.paved, reveal });
 }
+// the middle of a town grows with it: a campfire among the first house or two, then a cleared square round it, then a
+// small market, a middle-sized one, a large one, a market round a fountain and at last a garden market. The square's
+// place and full size are the grown town's, so it only ever widens into ground kept for it
+const MARKET_AT = [3, 6, 10, 18, 40, 90];
+const marketStage = (n) => { let k = 0; while (k < MARKET_AT.length && n >= MARKET_AT[k]) k++; return k; };
+const MARKET_SIZE = [0, 0.5, 0.66, 0.82, 1, 1, 1];
 function townOpts(v, plan) {
   const city = plan.some((b) => b.kind === "town_hall") || plan.length >= 26;
   // how built-up the centre is: nothing below 100M tokens, packed terraces and blocks by about 1.5B
@@ -3248,7 +3275,7 @@ function urbanize(world, S) {
     if (o.type === "building" || o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill") return true;
     const p = V(o.x, o.y);
     if (wards.some((w) => inWard(w, p, 4))) return false;   // the ward is the keep's own: nothing of the town's in it
-    const st = walled.find((s2) => pointInPoly(p, s2.inner)); if (!st) return true;
+    const st = walled.find((s2) => pointInPoly(p, s2.inner)); if (!st || o.square) return true;   // (the garden market's beds stay)
     if (o.type === "bush") return false;
     if (o.type === "prop" && o.yard && greenK.has(o.kind)) return false;
     if (o.type === "forest") {
