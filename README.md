@@ -101,7 +101,7 @@ output, titles (`customTitle`) or `lastPrompt`. Byte offsets are saved in `data/
 read only new lines. The generated feed is `data/activity.json`. Both are git-ignored: never commit them.
 
 - Git worktree folders (`…--claude-worktrees-…`) fold into their parent project.
-- Scratch and tmp folders and `ssh-*` folders all go into one **Outskirts** hamlet, with counts only.
+- Scratch and tmp folders and `ssh-*` folders each become a **homestead** out in the wilds (one per session), with sizes only.
 - "Tokens" means input + output + cache-creation tokens. Cache reads are left out.
 
 Run it by hand with `python3 collector/collect.py` (once) or `python3 collector/collect.py --loop 15`.
@@ -120,7 +120,7 @@ Keys are folder names under `~/.claude/projects/` (your project's path with ever
 ```
 
 - `rename` gives a village a display name.
-- `hide` takes a folder key, a display name, or `"outskirts"` to drop the hamlet.
+- `hide` takes a folder key, a display name, or `"outskirts"` to drop the homesteads.
 - `remotes` lists other machines to include over SSH (key login, `python3` on the far side). Their projects merge into
   same-named villages here.
 - `fold` folds every remote folder that starts with a prefix into one village, so sub-folder names never show.
@@ -154,7 +154,7 @@ cut from a painted kingdom; the web page draws all of its own art in code and is
   - **Mines:** a town near the mountains digs into an outcrop on the mountain side of town: a timbered adit with rails and an ore cart at 30M tokens, a pithead with a headframe and winding house at 300M, and smelting works with a furnace chimney at 1.2B.
 - **Kingdom map (web).** The land is fixed, and the villages settle into it. It is the same land whatever projects there are, made from a fixed seed in the land's own coordinates:
   a wall of mountains along the north, ranges in the open country, and rivers that rise at the foot of the northern mountains, find their way round the ranges and widen on their way to the sea along the south, which has bays, a sandy beach and surf. Streams from the hills join the rivers. Mountains, sea and rivers never move.
-  - **Villages** settle in oldest first (by their first session), each on the best free plot nearest the middle of the land, clear of the mountains, the sea and the streams. Each plot is sized for the town as it stands (with room round it for its fields and keep), so the map can hold every town whole; a town that outgrows its plot, or a new village, can move the towns placed after it. The Outskirts hamlet keeps a plot of its own out towards the coast. As more projects arrive the kingdom spreads east and west along the land, and the map shows the part of the land round the villages, from the mountains down into the sea.
+  - **Villages** settle in oldest first (by their first session), each on the best free plot nearest the middle of the land, clear of the mountains, the sea and the streams. Each plot is sized for the town as it stands (with room round it for its fields and keep), so the map can hold every town whole; a town that outgrows its plot, or a new village, can move the towns placed after it. Work that belongs to no project gets no village: each such session is a **homestead** out in the wilds, off a road with a track to it, clear of the towns and of the plots new towns would take. Size follows its tokens: a camp (under 15K), a hut (under 100K), a cottage (under 1M) or a farmstead with its field. Each keeps the spot drawn from its own number, so it never moves; camps that find no room pitch beside another camp. As more projects arrive the kingdom spreads east and west along the land, and the map shows the part of the land round the villages, from the mountains down into the sea.
   - **Forest** covers the land on a fixed lattice, so each tree keeps its place. Villages, their farms and the roads between them clear it. Each town's fields and each road's course are seeded by the towns themselves, so they stay put when villages are added elsewhere.
   - **River towns:** a plot right on a river makes a river town. The river is bent locally to run in through the town's channel: it lines up with the channel before it flows in, so it never hooks back round the walls, and it rejoins its old course only out ahead of the town (or makes its own way to the sea).
   - The land is worked out once and kept in the browser's local storage, under a hash of the code that makes it.

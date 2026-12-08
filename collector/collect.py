@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import time
+import zlib
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(globals().get("__file__", "."))))  # no __file__ when piped over SSH
@@ -207,6 +208,7 @@ def scan(state):
 
     projects = {}
     outskirts = {"sessions": 0, "tokens": 0, "live": 0, "subagents_live": 0, "last_active": 0, "folders": 0}
+    loose = {}  # each session that belongs to no project (with its subagents): numbers only, under a short hash
 
     try:
         folders = sorted(os.listdir(PROJECTS))
@@ -257,6 +259,15 @@ def scan(state):
                         outskirts["subagents_live"] += int(live)
                     outskirts["tokens"] += st.get("tok", 0)
                     outskirts["last_active"] = max(outskirts["last_active"], last)
+                    parts = rel.split(os.sep)
+                    sid = parts[0] + "/" + (parts[1][:-6] if len(parts) == 2 else parts[1])
+                    e = loose.setdefault(sid, {"first": 0, "last": 0, "tok": 0, "live": 0, "turns": 0})
+                    e["tok"] += st.get("tok", 0)
+                    e["turns"] += st.get("turns", 0)
+                    e["last"] = max(e["last"], last)
+                    e["live"] = max(e["live"], int(live))
+                    if st.get("first"):
+                        e["first"] = min(e["first"] or st["first"], st["first"])
                     continue
                 p["tokens"] += st.get("tok", 0)
                 p["output_tokens"] += st.get("out", 0)
@@ -282,6 +293,10 @@ def scan(state):
             del files[rel]
     for key, p in projects.items():
         p["name"] = short_name(key)
+    # [id, first, last, tokens, live]: the page sets each down in the wilds as a camp, a hut, a house or a farmstead
+    rows = [[zlib.crc32(sid.encode()) % 1000000007, round(e["first"] or e["last"]), round(e["last"]), e["tok"], e["live"]]
+            for sid, e in loose.items() if e["turns"] > 0]
+    outskirts["loose"] = sorted(rows, key=lambda r: (r[1], r[0]))[-300:]
     return projects, outskirts
 
 
@@ -369,6 +384,7 @@ def run_once():
             merge_into(projects[key], rp)
         for f in ("sessions", "tokens", "live", "subagents_live", "folders"):
             outskirts[f] += got["outskirts"].get(f, 0)
+        outskirts["loose"] = sorted(outskirts.get("loose", []) + got["outskirts"].get("loose", []), key=lambda r: (r[1], r[0]))[-300:]
         outskirts["last_active"] = max(outskirts["last_active"], got["outskirts"].get("last_active", 0))
 
     villages = []

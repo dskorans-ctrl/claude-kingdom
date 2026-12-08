@@ -211,7 +211,7 @@ function applyKingdom(raw) {
     if (nv.tokens > 0 || (v.live | 0) > 0) villages.push(nv);
   }
   let o = raw.outskirts;
-  if (o) { const b = B.__outskirts__ || {}; o = { ...o, tokens: Math.max(0, (+o.tokens || 0) - (+b.tokens || 0)), sessions: Math.max(0, (o.sessions | 0) - (b.sessions | 0)) }; if (o.tokens <= 0 && !(o.live | 0)) o = null; }
+  if (o) { const b = B.__outskirts__ || {}; o = { ...o, loose: (o.loose || []).filter((r) => r[1] >= K.created), tokens: Math.max(0, (+o.tokens || 0) - (+b.tokens || 0)), sessions: Math.max(0, (o.sessions | 0) - (b.sessions | 0)) }; if (o.tokens <= 0 && !(o.live | 0)) o = null; }
   return { ...raw, villages, outskirts: o };
 }
 const kingdomEl = document.getElementById("kingdom") || document.createElement("select");   // a page cached from before kingdoms still runs
@@ -316,7 +316,9 @@ function wearOf(key) {
   return Math.min(3, Math.round(w * 3));
 }
 function findVillage(key) { if (key === "__outskirts__") return outskirtsVillage(); return data.villages.find((v) => v.key === key) || null; }
-function settlementList() { const l = data.villages.slice(); const o = outskirtsVillage(); if (o && o.sessions > 0) l.push(o); return l; }
+// (work that belongs to no project is no longer a hamlet of its own: each such session is a homestead out in the wilds,
+// see addHomesteads)
+function settlementList() { return data.villages.slice(); }
 
 // ------------------------------------------------------------ growth simulation (?sim, ?sim=days-per-second, &seed=n)
 // Made-up projects instead of the live feed, started one after another and worked at their own pace, so you can watch a
@@ -345,8 +347,10 @@ function simData(day) {
     villages.push({ key: p.key, name: p.name, tokens, sessions, turns: Math.round(tokens / 15000), prompts: Math.round(tokens / 90000), subagent_runs: Math.round(tokens / 1.6e6), subagent_tokens: 0, output_tokens: Math.round(tokens / 40), folders: 1, worktrees: 0,
       first_active: base + p.start * 86400, last_active: base + Math.min(day, p.start + p.life) * 86400, live: active && hashInt(p.start * 31 + Math.floor(day)) % 3 === 0 ? 1 : 0, live_subagents: 0, recent_tokens: [] });
   }
-  const loose = Math.round(day * 40000);
-  return { generated_at: base + day * 86400, villages, outskirts: loose > 0 ? { sessions: Math.ceil(day / 9), tokens: loose, live: 0, subagents_live: 0, last_active: base + day * 86400, folders: 1 } : null, remotes: [] };
+  const rows = [];   // a stray session every few days, each a homestead out in the wilds
+  for (let k = 0; k * 3 + 2 <= day && rows.length < 300; k++) { const h = hashInt(SIM.seed * 7919 + k), at = base + (k * 3 + 2) * 86400; rows.push([h % 1000000007, at, at + 3600, Math.round(Math.pow(10, 3.4 + (h % 1000) / 1000 * 3.2)), 0]); }
+  const loose = rows.reduce((t, r) => t + r[3], 0);
+  return { generated_at: base + day * 86400, villages, outskirts: rows.length ? { sessions: rows.length, tokens: loose, live: 0, subagents_live: 0, last_active: base + day * 86400, folders: 1, loose: rows } : null, remotes: [] };
 }
 const simDay = () => SIM.test ? Math.min(365, simSecs() / 86400) : Math.min(365, SIM.day + (performance.now() - SIM.t0) / 1000 * SIM.speed);
 // the test kingdom's own clock, in seconds since it was started: it runs at SIM.rate times real time, and stops while paused
@@ -2106,6 +2110,70 @@ function workNear(world, p, reach = 1400) {
   }
   return best;
 }
+// ---- homesteads: each session that belonged to no project, set down on its own out in the wilds: a camp for a quick
+// question, a hut for a little more, a house for a real piece of work and, for the biggest, a farmstead with its field,
+// each off a road with a track to it, clear of the towns and of the open spots where new towns would go. In the order
+// they were begun, each on a spot drawn from its own number, so one already standing never moves for a newer one.
+const HOME_KIND = (tok) => tok < 15e3 ? "camp" : tok < 100e3 ? "hut" : tok < 1e6 ? "house" : "farm";
+function addHomesteads(world, S, waters, roadPts, loose, O, place) {
+  const roads = (world.roads || []).filter((r) => r.length > 4); if (!roads.length || !loose.length) return;
+  const sites = [];   // the next few plots new towns would take, in the order they would take them: kept clear
+  for (const c of landSites()) {
+    if (sites.length >= 6) break;
+    if ([...place.values()].every((q) => landGd(c.p, q.p) >= 1300) && sites.every((q) => landGd(c.p, q) >= 900)) sites.push(c.p);
+  }
+  for (let k = 0; k < sites.length; k++) sites[k] = V(sites[k].x - O.x, sites[k].y - O.y);
+  const homes = [], camps = [], tdist = (p) => Math.min(...S.map((st) => Math.hypot((p.x - st.center.x) / 1.2, (p.y - st.center.y) / 0.72) - st.radius));
+  const spots = [];   // points on the roads out in the country, between the towns
+  for (const r of roads) for (let i = 1; i < r.length - 1; i++) if (tdist(r[i]) > 420) spots.push([r, i]);
+  if (!spots.length) return;
+  const wet = (a, b) => waters.some((wt) => wt.pts.some((q, j) => j > 0 && segX(a, b, wt.pts[j - 1], q)));
+  for (const [id, , , tok, live] of loose) {
+    const kind = HOME_KIND(+tok || 0), rng = rngOf(hashInt(id + 17));
+    const id0 = kind === "camp" ? "tent" : kind === "hut" ? ["hut", "cabin", "shack", "bothy"][rng.int(4)] : kind === "house" ? COTTAGES[rng.int(3)] : ["barn", COTTAGES[rng.int(3)]][rng.int(2)];
+    const m = spriteMeta({ id: id0 }); let placed = false;
+    for (let tries = 0; tries < 200; tries++) {
+      const [r, i] = spots[rng.int(spots.length)], a = r[i - 1], b = r[i + 1], q = r[i];
+      const d = GP(V(b.x - a.x, b.y - a.y)), l = Math.hypot(d.x, d.y) || 1, side = rng() < 0.5 ? -1 : 1;
+      const off = kind === "camp" ? rng.range(260, 760) : rng.range(150, 160 + Math.min(500, tries * 4));   // a camp further off in the wilds
+      const g = GP(q), p = SP(V(g.x - d.y / l * side * off, g.y + d.x / l * side * off)), hp = V(Math.round(p.x), Math.round(p.y));
+      const hb = { x: hp.x - m.w * 0.45, y: hp.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 + 4 };
+      if (hp.x < 120 || hp.y < 160 || hp.x > world.w - 120 || hp.y > world.h - 80) continue;
+      if (tdist(hp) < 300) continue;   // never in or by a town
+      if (sites.some((c) => Math.hypot((hp.x - c.x) / 1.2, (hp.y - c.y) / 0.72) < 600)) continue;   // nor where a town would go
+      if (world.sea && seaF(world.sea, hp) > -120) continue;
+      if (world.onMountain && (world.onMountain(hp) || world.onMountain(V(hp.x, hp.y - 60)))) continue;
+      if (waters.some((wt) => polyDist(hp, wt.pts) < wt.w / 2 + 60)) continue;
+      if (nearRoad(roadPts, hp, 90, 60)) continue;
+      if (homes.some((h) => Math.hypot(h.x - hp.x, (h.y - hp.y) * 2) < 150) || world.blockers.some((bb) => rectsHit(grow(hb, 30), bb))) continue;
+      const lane = [V(hp.x, hp.y + 4), V(Math.round((hp.x + q.x) / 2 + rng.range(-20, 20)), Math.round((hp.y + q.y) / 2 + 6)), q];
+      if (wet(lane[0], lane[1]) || wet(lane[1], lane[2])) continue;   // never a track across a river with no bridge
+      world.objects.push({ type: "building", id: id0, stage: 0, x: hp.x, y: hp.y, m, variant: hashInt(id) % 12, face: q.x < hp.x ? "u" : "v", home: true });
+      world.blockers.push(hb); homes.push(hp); if (kind === "camp") camps.push({ p: hp, n: 1 }); placed = true;
+      world.ground.addPath(lane, kind === "camp" ? 5 : kind === "hut" ? 6 : 9);
+      if (kind !== "camp") world.glows.push({ x: hp.x, y: hp.y - m.h * 0.3, s: 0.45 });
+      if (kind === "camp" && (live || rng() < 0.5)) world.objects.push({ type: "campfire", x: hp.x + (q.x < hp.x ? 16 : -16), y: hp.y + 9, seed: hashInt(id) % 1000, seats: 2 });
+      if (kind === "farm") {   // its field, behind the house from the road
+        const du = rng.range(150, 230), dv = rng.range(110, 170), gc = GP(hp), fx = -d.y / l * side, fy = d.x / l * side;
+        const fc = SP(V(gc.x + fx * (dv / 2 + 40), gc.y + fy * (dv / 2 + 40))), u = (fc.y + fc.x / 2) - du / 2, v = (fc.y - fc.x / 2) - dv / 2;
+        const quad = [[u, v], [u + du, v], [u + du, v + dv], [u, v + dv]].map(([a2, b2]) => V(Math.round(a2 - b2), Math.round((a2 + b2) / 2)));
+        const xs = quad.map((p2) => p2.x), ys = quad.map((p2) => p2.y), box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+        const ok = quad.every((p2) => !(world.sea && seaF(world.sea, p2) > -80) && !(world.onMountain && world.onMountain(p2)) && !waters.some((wt) => polyDist(p2, wt.pts) < wt.w / 2 + 20))
+          && !nearRoad(roadPts, V(box.x + box.w / 2, box.y + box.h / 2), box.w / 2 + 20, box.h / 2 + 14) && !world.blockers.some((bb) => rectsHit(box, bb));
+        if (ok) { world.ground.addField(quad); world.blockers.push(box); }
+      }
+      break;
+    }
+    if (!placed && kind === "camp") {   // no room for a camp of its own: it pitches beside another, a camping ground of a few tents
+      const c = camps.find((c) => c.n < 4 && rngOf(hashInt(id + c.n))() < 0.9); if (!c) continue;
+      const ang = c.n * 2.1 + rng() * 0.6, p = V(Math.round(c.p.x + Math.cos(ang) * 46), Math.round(c.p.y + Math.sin(ang) * 24));
+      const hb = { x: p.x - m.w * 0.45, y: p.y - m.h * 0.62, w: m.w * 0.9, h: m.h * 0.62 + 4 };
+      if (world.blockers.some((bb) => rectsHit(hb, bb) && !rectsHit(bb, { x: c.p.x - 30, y: c.p.y - 40, w: 60, h: 44 }))) continue;
+      world.objects.push({ type: "building", id: id0, stage: 0, x: p.x, y: p.y, m, variant: hashInt(id) % 12, face: rng() < 0.5 ? "u" : "v", home: true });
+      world.blockers.push(hb); c.n++;
+    }
+  }
+}
 function addYards(world, rng, waters) {
   const XY = (u, v) => V(u - v, (u + v) / 2);
   const houses = world.objects.filter((o) => o.type === "building" && !o.lm).map((o) => {
@@ -3361,8 +3429,7 @@ function despike(pts, idx) {
   }
   return idx ? keep : keep.map((k) => pts[k]);
 }
-// where each village stands: the oldest take the best plots, and the outskirts hamlet keeps one of its own out towards
-// the coast, whether it has any sessions yet or not
+// where each village stands: the oldest take the best plots
 let PLACED = { sig: null, map: null };
 // how far a town reaches at its full size (ground distance, as landGd measures), with room for its keep's ward and
 // fields round it: the map holds every town whole, so towns are spaced by their real size
@@ -3382,11 +3449,9 @@ function placeVillages(list) {
   const reach = order.map((v) => Math.ceil(townReach(v) / 100) * 100);   // in steps, so a town only moves when it outgrows its plot
   const sig = order.map((v, i) => v.key + "@" + reach[i]).join("|");
   if (PLACED.sig === sig) return PLACED.map;
-  const cands = landSites(), taken = [], map = new Map(), OUT = V(2600, 900);
+  const cands = landSites(), taken = [], map = new Map();
   const free = (c, r) => taken.every((q) => landGd(c, q.p) >= r + q.r + LAND.gap);
-  let ob = null;
-  for (const c of cands) if (!c.river && (!ob || dist(c.p, OUT) < dist(ob.p, OUT))) ob = c;
-  if (ob) { taken.push({ p: ob.p, r: LAND.res }); map.set("__outskirts__", { p: ob.p, river: false }); }
+
   let full = false;
   const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
   for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river) }); }
@@ -3859,6 +3924,7 @@ function buildOverview(list) {
     const ends = Object.values(st.exits).map((e) => { const d = GP(V(e.x - st.center.x, e.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return [e, SP(V(GP(e).x + d.x / l * 160, GP(e).y + d.y / l * 160))]; });
     addFarms(world, rngOf(hashStr(list[i].key) ^ 0xfa53), st, ends.concat(roads.filter((r) => r.some((p) => gdist(p, st) < st.radius + 500))), Math.min(9, 2 + Math.floor(towns[i].lots.length / 2)), waters, towns[i].lots.length >= 5 ? 1 : 0, 2);
   });
+  addHomesteads(world, S, waters, roadPts, (data.outskirts && data.outskirts.loose) || [], O, place);
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts);
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
   addWear(world);
