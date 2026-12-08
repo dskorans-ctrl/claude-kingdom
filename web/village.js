@@ -641,6 +641,19 @@ class Ground {
       // rotation of the plain x, y by each reach's angle would jump where one reach hands over to the next)
       field(we, wr, pts, width / 2, 24, (i, dx, dy, k, t, rx, ry) => { const L = Math.hypot(dx, dy) || 1; wa[i] = Math.atan2(dy, dx); ws[i] = off + cum[k] + t * L; wx[i] = (rx * dy - ry * dx) / L; });
     }
+    // no river runs like a canal: it swings a little from side to side within its course, widens into pools and narrows
+    // over riffles, and its banks are ragged where they have slumped or been trodden down
+    const hn = (x, y) => { let n = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+    const vn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+      const a = hn(ix, iy), b = hn(ix + 1, iy), c = hn(ix, iy + 1), d = hn(ix + 1, iy + 1); return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy; };
+    for (let i = 0; i < N; i++) {
+      if (we[i] > 22 || !wr[i]) continue;
+      const r = wr[i], d = ws[i], X = ((i % cw) + 0.5) * C, Y = (Math.floor(i / cw) + 0.5) * C;
+      const sh = r * 0.3 * (vn(d / 90, 3.1) * 2 - 1), wd = r * (1 + 0.22 * (vn(d / 55, 7.7) * 2 - 1));
+      const rag = 1.8 * (vn(X / 14, Y / 14) * 2 - 1) + 0.8 * (vn(X / 5, Y / 5) * 2 - 1);
+      const e0 = we[i], lim = r * 0.6 + 2;
+      we[i] = Math.max(e0 - lim, Math.min(e0 + lim, Math.abs(wx[i] - sh) - wd + rag));   // kept near the true course, so the river's ends and bends stay whole
+    }
     for (const [c, rx0, ry0, sty0] of this.plazas) {
       const sty = sty0 ?? plazaStyle(c);
       for (let y = Math.max(0, Math.floor((c.y - ry0 * 1.2 - 4) / C)); y <= Math.min(ch - 1, Math.ceil((c.y + ry0 * 1.2 + 4) / C)); y++)
@@ -1117,15 +1130,22 @@ class Ground {
             if (winter) col = lerp(col, [54, 74, 92], 0.5);
             else {
               col = mulc(col, 0.93 + 0.14 * (vn(X / 60, Y / 46) * 0.6 + vn(X / 23, Y / 19) * 0.4));                                     // long darker and lighter reaches
-              if (depth < 0.35) { col = lerp(col, [92, 98, 88], (1 - depth / 0.35) * 0.3); if (depth < 0.2 && h(x * 3 + 5, y * 7 + 3) > 0.9) col = mulc(col, 0.82); }   // silt and stones seen through the shallows
+              if (depth < 0.45) {   // the bed seen through the shallows: sandy silt, and pebbles, some pale and some dark
+                const sh = 1 - depth / 0.45, pb = h(Math.floor(X / 2.2), Math.floor(Y / 1.8) + 11);
+                col = lerp(col, [118, 116, 92], sh * sh * 0.42);
+                if (pb > 0.86) col = pb > 0.95 ? lerp(col, [150, 146, 124], 0.35 * sh) : mulc(col, 1 - 0.22 * sh);
+              }
             }
             col = lerp(col, [104, 136, 164], 0.05 + 0.22 * Math.max(0, vn(X / 90, Y / 60) - 0.25));      // the sky in it, in broad pale reaches
             col = mulc(col, 0.9 + 0.16 * (vn(X / 14, Y / 10) * 0.6 + vn(X / 5, Y / 4) * 0.4));             // a soft mottle, like the bed seen through clear water
             if (!winter) {   // the channel: deep and dark down the middle of the stream, pale over the shelving sides
               const cen = 1 - Math.min(1, Math.abs(ac) / Math.max(4, rr));
-              col = lerp(col, mulc(DEEP, 0.85), 0.14 * smooth(0.35, 0.95, cen) * smooth(4, 10, rr));
+              col = lerp(col, mulc(DEEP, 0.8), (0.1 + 0.22 * smooth(4, 10, rr)) * smooth(0.25, 0.95, cen));
+              const cl = vn(al / 16 + 5, ac * 0.9) * 0.7 + vn(al / 5, ac * 2.2 + 9) * 0.3;   // lines of the current, drawn out down the stream
+              if (cl > 0.6) col = lerp(col, [148, 172, 186], Math.min(0.22, (cl - 0.6) * 0.9) * (0.4 + 0.6 * cen));
+              else if (cl < 0.32) col = mulc(col, 0.9 + 0.3 * cl);
               const gl = vn(al / 3.2, ac * 1.1 + 3) * 0.8 + vn(al / 1.4, ac * 2) * 0.2;   // the sun caught on the current: a few soft glints, mid-stream
-              if (gl > 0.84 - 0.04 * cen) col = lerp(col, [190, 208, 220], Math.min(0.25, (gl - 0.84 + 0.04 * cen) * 2));
+              if (gl > 0.8 - 0.05 * cen) col = lerp(col, [196, 212, 222], Math.min(0.34, (gl - 0.8 + 0.05 * cen) * 2.2));
             }
             if (!winter && we0 > -12 && we[Math.max(0, i - 5 * cw)] > we[i] + 2) {   // the far bank mirrored: trees and rushes hang upside down in the water, broken by the current
               const rf = vn(X / 7, Y / 22) * 0.7 + vn(al / 3, ac) * 0.3, k = Math.min(1, (12 + we0) / 6);
@@ -1134,8 +1154,8 @@ class Ground {
             const st = vn(al / 30 + ac / 23, ac / 7) * 0.6 + vn(al / 70 - ac / 31, ac / 13 + 5) * 0.4, rp = vn(al / 6, ac / 2);   // skewed so the noise lattice never shows as blocks
             if (st > 0.62) col = lerp(col, STREAK, Math.min(0.3, (st - 0.62) * 1.2));
             // the margin, blended by distance rather than cut at fixed lines, so the edge never steps from cell to cell
-            const k7 = Math.max(0, Math.min(1, (we0 + 11) / 9));
-            if (k7 > 0) col = lerp(col, winter ? mulc(col, 0.86) : [14, 28, 42], (winter ? 1 : 0.55) * k7 * k7);   // the bank's shadow darkens the water along its edge
+            const bw = Math.min(9, Math.max(3, rr * 0.45)), k7 = Math.max(0, Math.min(1, (we0 + bw + 2) / bw));   // in a narrow stream only a thin band, or the whole of it goes dark
+            if (k7 > 0) col = lerp(col, winter ? mulc(col, 0.86) : [14, 28, 42], (winter ? 1 : 0.45) * k7 * k7);   // the bank's shadow darkens the water along its edge
             if (!winter) {
               col = lerp(col, [120, 130, 128], 0.1 * smooth(-3.2, -2.1, we0));                                   // a faint wet sheen along it
             }
