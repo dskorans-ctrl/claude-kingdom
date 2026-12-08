@@ -2219,6 +2219,35 @@ function addHomesteads(world, S, waters, roadPts, loose, O, place) {
     }
   }
 }
+// ---- livestock: beasts out on the grass beside the fields (a few cows, a flock of sheep or a knot of goats), and hens
+// scratching about the farmsteads. Each herd keeps to its own field, its kind and spot drawn from where the field lies.
+function addLivestock(world, S, waters, roadPts) {
+  const fields = world.ground.fields || [], herds = [];
+  const free = (p, rad) => !(world.sea && seaF(world.sea, p) > -60) && !(world.onMountain && world.onMountain(p))
+    && !waters.some((wt) => polyDist(p, wt.pts) < wt.w / 2 + 24) && !nearRoad(roadPts, p, rad + 14, rad * 0.6 + 10)
+    && !S.some((st) => insideTown(st, p, 30)) && !fields.some((f) => pointInPoly(p, f))
+    && !herds.some((h) => Math.hypot(h.x - p.x, (h.y - p.y) * 2) < 90)
+    && !world.blockers.some((bb) => rectsHit({ x: p.x - rad, y: p.y - rad * 0.6, w: rad * 2, h: rad * 1.2 }, bb));
+  for (const f of fields) {
+    const cx = f.reduce((a, q) => a + q.x, 0) / f.length, cy = f.reduce((a, q) => a + q.y, 0) / f.length, sd = hashInt(Math.round(cx) * 31 + Math.round(cy) * 7);
+    if (sd % 10 >= 6) continue;   // most fields have beasts beside them, not all
+    const kind = ["cows", "cows", "sheep", "sheep", "goats"][(sd >>> 4) % 5], rad = kind === "cows" ? 34 : 28;
+    for (let t = 0; t < 24; t++) {   // out past one of the field's edges, on open grass
+      const i = (sd + t) % f.length, a = f[i], b = f[(i + 1) % f.length], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const d = 30 + (t >> 2) * 22 + ((sd >>> (t % 8 + 2)) % 16), l = Math.hypot(mx - cx, my - cy) || 1, p = V(Math.round(mx + (mx - cx) / l * d), Math.round(my + (my - cy) / l * d * 0.6));
+      if (!free(p, rad)) continue;
+      world.objects.push({ type: "prop", kind, seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "", herd: true });
+      world.blockers.push({ x: p.x - rad, y: p.y - rad * 0.6, w: rad * 2, h: rad * 1.2 }); herds.push(p);
+      break;
+    }
+  }
+  for (const o of world.objects.filter((q) => q.type === "building" && (q.id === "barn" || (q.home && q.id !== "tent")))) {   // hens by the barns and homesteads
+    const sd = hashInt(o.x * 13 + o.y); if (sd % 3 === 0) continue;
+    const p = V(o.x + (sd % 2 ? 30 : -30), o.y + 10);
+    if (!world.blockers.some((bb) => rectsHit({ x: p.x - 8, y: p.y - 5, w: 16, h: 10 }, bb)) && !nearRoad(roadPts, p, 14, 9))
+      world.objects.push({ type: "prop", kind: "hens", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" });
+  }
+}
 function addYards(world, rng, waters) {
   const XY = (u, v) => V(u - v, (u + v) / 2);
   const houses = world.objects.filter((o) => o.type === "building" && !o.lm).map((o) => {
@@ -4007,6 +4036,7 @@ function buildOverview(list) {
     addFarms(world, rngOf(hashStr(list[i].key) ^ 0xfa53), st, ends.concat(roads.filter((r) => r.some((p) => gdist(p, st) < st.radius + 500))), Math.min(9, 2 + Math.floor(towns[i].lots.length / 2)), waters, towns[i].lots.length >= 5 ? 1 : 0, 2);
   });
   addHomesteads(world, S, waters, roadPts, (data.outskirts && data.outskirts.loose) || [], O, place);
+  addLivestock(world, S, waters, roadPts);
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts);
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
   addWear(world);

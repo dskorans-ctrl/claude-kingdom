@@ -1539,6 +1539,27 @@ const A3 = (() => {
         m.prism(u, v, 0.9, 0.7, 0.5, 1.9, 6, { k: "flat", c }); m.prism(u + dir * 1, v, 0.45, 0.4, peck ? 0.4 : 1.8, peck ? 1.2 : 2.7, 5, { k: "flat", c: mul(c, 1.05) });
         m.prism(u + dir * 1.35, v, 0.18, 0.18, peck ? 0.6 : 2.3, peck ? 0.9 : 2.6, 4, { k: "flat", c: [196, 56, 44] });
         m.prism(u - dir * 0.9, v, 0.4, 0.2, 1.4, 2.6, 4, { k: "flat", c: mul(c, 0.85) }); }
+    } else if (kind === "cows" || kind === "sheep" || kind === "goats") {   // a few beasts grazing, each its own way round
+      const n = kind === "cows" ? 2 + Math.floor(r(1) * 3) : 3 + Math.floor(r(1) * 4);
+      const COAT = kind === "cows" ? [[118, 74, 46], [86, 58, 40], [222, 214, 198], [60, 48, 40], [150, 104, 64]] : kind === "sheep" ? [[226, 220, 202], [214, 206, 186], [236, 230, 214], [70, 62, 56]] : [[236, 230, 218], [140, 104, 72], [96, 76, 60], [196, 170, 130]];
+      const S = kind === "cows" ? 1.3 : kind === "sheep" ? 0.9 : 0.8, spread = kind === "cows" ? 36 : 28, at = [];
+      for (let i = 0; i < n; i++) {
+        let u = 0, v = 0;
+        for (let t = 0; t < 8; t++) { u = (r(10 + i * 3 + t) - 0.5) * spread; v = (r(20 + i * 3 + t) - 0.5) * spread * 0.7; if (at.every(([a, b]) => Math.hypot(a - u, b - v) > 7 * S + 2)) break; }
+        at.push([u, v]);
+        const c = COAT[Math.floor(r(30 + i) * COAT.length)], along = r(40 + i) < 0.5, dir = r(50 + i) < 0.5 ? 1 : -1, graze = r(60 + i) < 0.55;
+        const L = 3.6 * S, W = 1.35 * S, z0 = 2.4 * S, z1 = (kind === "sheep" ? 5.0 : 4.8) * S, coat = { k: "flat", c }, dark = { k: "flat", c: mul(c, 0.72) };
+        const B = (du0, du1, dv0, dv1, h0, h1, mat) => along ? m.box(u + du0, u + du1, v + dv0, v + dv1, h0, h1, mat, {}) : m.box(u + dv0, u + dv1, v + du0, v + du1, h0, h1, mat, {});
+        if (kind === "sheep") { B(-L * 0.95, L * 0.95, -W * 1.3, W * 1.3, z0 - 0.4, z1 - 0.6 * S, coat); B(-L * 0.75, L * 0.75, -W * 1.05, W * 1.05, z1 - 0.6 * S, z1 + 0.3 * S, { k: "flat", c: mul(c, 1.04) }); }   // a deep fleece, rounded over the back
+        else B(-L, L, -W, W, z0, z1, coat);
+        if (kind === "cows" && r(70 + i) < 0.6) B(-L * 0.3, L * 0.4, -W - 0.05, W + 0.05, z0 + 0.6, z1 - 0.3, { k: "flat", c: [232, 226, 212] });   // a pied flank
+        for (const fu of [-L * 0.75, L * 0.75]) for (const fv of [-W * 0.6, W * 0.6]) B(fu - 0.35 * S, fu + 0.35 * S, fv - 0.3 * S, fv + 0.3 * S, 0, z0, dark);   // legs
+        const hu = dir * (L + 0.9 * S), hz0 = graze ? 0.6 * S : z1 - 0.8 * S, hz1 = graze ? 2.4 * S : z1 + 1.4 * S;
+        B(hu - 0.8 * S, hu + 0.8 * S, -W * 0.5, W * 0.5, hz0, hz1, kind === "sheep" ? { k: "flat", c: [92, 82, 72] } : coat);   // the head, down at the grass or up
+        if (!graze) B(dir * L - 0.5 * S, dir * L + 0.5 * S, -W * 0.5, W * 0.5, z1 - 1.2 * S, z1 + 0.6 * S, coat);   // the neck
+        if (kind === "goats") B(hu - 0.2 * S, hu + 0.2 * S, -W * 0.5, W * 0.5, hz1, hz1 + 1.4 * S, { k: "flat", c: [90, 80, 66] });   // horns
+        if (kind === "cows") B(-dir * L - 0.25, -dir * L + 0.25, -0.25, 0.25, z0 - 0.6, z1 - 0.4, dark);   // the tail
+      }
     } else if (kind === "stocks") {      // the stocks: two posts and a hinged plank with holes
       for (const u of [-3.4, 3.4]) m.box(u - 0.5, u + 0.5, -0.5, 0.5, 0, 5.2, { k: "planks", c: [104, 80, 56] }, {});
       m.box(-4, 4, -0.6, 0.6, 3, 4.6, { k: "planks", c: [132, 100, 66] }, {});
