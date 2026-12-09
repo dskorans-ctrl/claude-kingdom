@@ -786,7 +786,7 @@ class Ground {
     const { cw, ch, cell: C } = this, N = cw * ch;
     const pe = new Float32Array(N).fill(1e9), pr = new Float32Array(N), pv = new Uint8Array(N);
     const we = new Float32Array(N).fill(1e9), wr = new Float32Array(N), wa = new Float32Array(N), ws = new Float32Array(N), wx = new Float32Array(N);   // ws, wx: along the river and across it, in world units
-    const te = new Float32Array(N).fill(1e9), fm = new Uint8Array(N), ze = new Float32Array(N), za = new Float32Array(N), zs = new Uint8Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N);
+    const te = new Float32Array(N).fill(1e9), fm = new Uint8Array(N), ze = new Float32Array(N), za = new Float32Array(N), zs = new Uint8Array(N), rm = new Uint8Array(N), wm = new Uint8Array(N), zu = new Uint8Array(N);   // (zu: inside a young town's walls, how used the ground is)
     // for every cell near a polyline: distance past its edge (negative inside), the half-width, and the direction
     const field = (E, Rr, pts, r, reach, set, each) => {
       for (let k = 0; k < pts.length - 1; k++) {
@@ -813,6 +813,11 @@ class Ground {
       if (this.sea && pts.length > 1) {   // a river that reaches the coast carries on out to sea, so its mouth opens into the bay
         const e = pts[pts.length - 1], f = seaF(this.sea, e);
         if (f > -80 && f < 160) pts = pts.concat([V(e.x + this.sea.n.x * (170 - f), e.y + this.sea.n.y * (170 - f))]);
+        for (let k = 0; k < pts.length - 1; k++) {   // where it meets the shore: its mouth (in the whole ground's units), from which its water fans out into the sea
+          const fa = seaF(this.sea, pts[k]), fb = seaF(this.sea, pts[k + 1]); if (!(fa <= 0 && fb > 0)) continue;
+          const t = -fa / (fb - fa), mx = pts[k].x + (pts[k + 1].x - pts[k].x) * t + (this.ox || 0), my = pts[k].y + (pts[k + 1].y - pts[k].y) * t + (this.oy || 0), M = this._mouths || (this._mouths = []);
+          const was = M.find((m) => Math.hypot(m.x - mx, m.y - my) < 30); if (was) was.r = Math.max(was.r, width / 2); else M.push({ x: mx, y: my, r: width / 2 });
+        }
       }
       const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y));
       const off = ((pts[0].x + (this.ox || 0)) * 0.37 + (pts[0].y + (this.oy || 0)) * 0.61) % 997;   // each river its own phase (from where it starts on the whole ground, so a patch painted close up matches the ground round it)
@@ -856,11 +861,12 @@ class Ground {
         }
     }
     for (const [pi, poly] of this.paved.entries()) {   // within a town's walls the ground is setts or beaten earth, laid as the square's are (a little dirtier, away from the middle)
-      const sty = (this.pavedSty || [])[pi] || 0, q = poly.map((p) => V(p.x / C, p.y / C)), xs = q.map((p) => p.x), ys = q.map((p) => p.y);
+      const sty = (this.pavedSty || [])[pi] || 0, q = poly.map((p) => V(p.x / C, p.y / C)), xs = q.map((p) => p.x), ys = q.map((p) => p.y), ring = sty === 4 ? poly.concat([poly[0]]) : null;
       for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(ch - 1, Math.ceil(Math.max(...ys))); y++)
         for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(cw - 1, Math.ceil(Math.max(...xs))); x++) {
-          const i = y * cw + x; if (ze[i] && ze[i] < 1) continue;
-          if (pointInPoly(V(x + 0.5, y + 0.5), q)) { ze[i] = 0.62; zs[i] = sty; za[i] = NaN; }   // (NaN: a street, not the square)
+          const i = y * cw + x, was = ze[i]; if (was && was < 1) continue;
+          if (pointInPoly(V(x + 0.5, y + 0.5), q)) { ze[i] = 0.62; zs[i] = sty; za[i] = NaN;   // (NaN: a street, not the square)
+            if (ring) { const dw = polyDist(V((x + 0.5) * C, (y + 0.5) * C), ring); zu[i] = was ? 255 : dw < 15 ? Math.round((1 - dw / 15) * 190) : 0; } }   // a young town (sty 4): trodden round the square's rim and in a strip along the inside of the wall
         }
     }
     for (const poly of this.lawns || []) {   // the parks: no paving
@@ -881,6 +887,9 @@ class Ground {
         const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2; if (d < 1) wm[y * cw + x] = Math.max(wm[y * cw + x], Math.round((1 - d) * 255));
       }
     }
+    // a young town inside its walls is not one bare slab: the ground is beaten only where it is used, along the streets and
+    // round the houses that stand (so it spreads as the town grows); the rest is still rough grass
+    for (let i = 0; i < N; i++) if (zs[i] === 4 && ze[i] && za[i] !== za[i]) zu[i] = Math.max(zu[i], pe[i] < 0 ? 255 : pe[i] < 13 ? Math.round((1 - pe[i] / 13) * 255) : 0, Math.min(255, wm[i] * 1.5));
     this.fields.forEach((poly) => {
       const q = poly.map((p) => V(p.x / C, p.y / C)), xs = q.map((p) => p.x), ys = q.map((p) => p.y);
       const kind = 1 + hashInt(Math.round(poly[0].x + (this.ox || 0)) * 73 + Math.round(poly[0].y + (this.oy || 0)) * 19) % 4;   // its crop, from where it lies (not its place in the list: a new field elsewhere changes no other)
@@ -890,7 +899,7 @@ class Ground {
     });
     // desire lines: thin worn footpaths across the grass (see trails)
     { const TR = new Float32Array(N); for (const t of this.trailList || this.trails()) field(te, TR, t.pts || t, 1.4, 6, null); }
-    this._m = { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te };
+    this._m = { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te, zu };
   }
   // desire lines: from house to neighbouring house and out to the nearest field, bowed a little, never along a road or
   // through water. Worked out from where things lie alone (never from the order they were added, nor from the painted
@@ -1124,7 +1133,7 @@ class Ground {
   *steps(seasonName) {
     if (!this._m) this.masks();
     this.season = seasonName;
-    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
+    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te, zu } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
     const G = P.grass.map(hexRGB), D = P.dirt.map(hexRGB), F = P.field.map(hexRGB), SPK = P.speck.map(hexRGB);
     const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[108, 98, 84], [138, 126, 106], [168, 154, 128]];
     const sd = Math.round(seed * 7919) | 0;
@@ -1178,6 +1187,7 @@ class Ground {
     };
     const dirtAt = (X, Y, tint) => A3.texTint("dirt", X + 0.5 * Y, Y * 2 - 0.3 * X, tint);
     const cobAt = (X, Y, tint) => A3.texTint("cobble", X, Y * 2, tint);
+    const MOUTHS = sea && this._mouths && this._mouths.length ? this._mouths : null;
     const CX0 = this.cx0 || 0, CY0 = this.cy0 || 0;   // a square of the map: its cells numbered as the whole map's are, so the grain matches across its edges
     for (let yy = 0; yy < ch; yy++) { if ((yy & 7) === 7) yield; const y = yy + CY0; for (let xx = 0; xx < cw; xx++) {
       const x = xx + CX0, i = yy * cw + xx, X = OX + (xx + 0.5) * C, Y = OY + (yy + 0.5) * C, r = h(x, y);
@@ -1189,7 +1199,7 @@ class Ground {
       if (!winter) col = lerp(col, YEL, Math.max(0, vn(X / 150 + 4, Y / 110) - 0.55) * 0.9);      // sun-dried swathes
       if (TXG) col = grassAt(X, Y, col);
       else {
-        col = mulc(col, 0.9 + 0.18 * vn(X / 1.4, Y / 4.5));                                     // blades
+        col = mulc(col, winter ? 0.965 + 0.07 * (vn(X / 7, Y / 5) * 0.6 + vn(X / 2.6, Y / 2.2) * 0.4) : 0.9 + 0.18 * vn(X / 1.4, Y / 4.5));   // blades (under snow: soft, round drifts, no streaks)
         if (vn(X / 6, Y / 6) > 0.72) col = lerp(col, G[0], winter ? 0.1 : 0.3);                 // lush clumps
       }
       const grass0 = col;   // the bare lawn, before anything is painted over it (a village green takes it back)
@@ -1389,10 +1399,11 @@ class Ground {
         else if (on && tt < 2.6) col = lerp(col, DRY, 0.25);
       }
       // the market square
-      const z = ze[i];
+      const z = ze[i]; let townK = 1;   // (townK: in a young town, how beaten the ground is here; under 1 the grass shows)
       if (z) {
         const zr = TXC && !winter ? z + (vn(X / 14, Y / 10) - 0.5) * 0.3 + (vn(X / 4, Y / 4) - 0.5) * 0.1 : z;   // a ragged, worn rim instead of a drawn circle
-        const sty = winter ? 0 : zs[i];
+        const sty = winter ? 0 : zs[i], col0 = col, dir0 = dirK, cob0 = cobK;
+        if (sty === 4) townK = smooth(0.26, 0.6, zu[i] / 255 + (vn(X / 21 + 4, Y / 15) - 0.5) * 0.5 + (vn(X / 5.5, Y / 4.2) - 0.5) * 0.28);
         if (zr < 1) cobK = 0;   // the square paints over any road that runs into it
         if (winter && z < 1.18) {
           // under snow: the square is lying snow, trodden into grey slush along the ways in from the roads and in a ring
@@ -1400,14 +1411,26 @@ class Ground {
           // rim at all, the snow running on unbroken into the snow round it
           const zz = z + (vn(X / 16, Y / 12) - 0.5) * 0.22;
           const a = Number.isNaN(za[i]) ? 0 : za[i], spk = Math.abs(((a + Math.PI / 4 + (vn(z * 4, 3.3) - 0.5) * 0.4) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4) * z * 30;
-          const lane = Number.isNaN(za[i]) ? 0.35 + 0.55 * vn(X / 22, Y / 16) : Math.max(0, 1 - spk / (7 + 4 * vn(X / 9, Y / 9))) * Math.min(1, z * 3);   // the ways in (a walled town's streets: trodden in patches)
-          const ring = Math.max(0, 1 - Math.abs(zz - 0.42) / 0.16);                              // round the middle
+          const town = Number.isNaN(za[i]);
+          const lane = town ? 0 : Math.max(0, 1 - spk / (7 + 4 * vn(X / 9, Y / 9))) * Math.min(1, z * 3);   // the ways in
+          const ring = town ? 0 : Math.max(0, 1 - Math.abs(zz - 0.42) / 0.16);                              // round the middle
           let tr = Math.max(lane, ring * 0.85) * (0.55 + 0.6 * vn(X / 7 + 3, Y / 6)) * Math.max(0, Math.min(1, (1.02 - zz) * 4));
+          if (town) {
+            // inside the walls the snow is not one sheet: it is trodden to slush along the streets (worn through down the
+            // middle of the busy ones), cleared and packed round the doors of the houses that stand, crossed by a few beaten
+            // paths, and left lying deep and clean everywhere else, banked a little against the walls
+            const st = (1 - smooth(-2.5, 3.5, e)) * (0.6 + 0.5 * vn(X / 12 + 2, Y / 9)) + (e < -rr * 0.3 && rr >= 6 ? 0.24 * smooth(0.3, 0.7, vn(X / 17 + 8, Y / 12)) : 0);
+            const dr = smooth(45, 150, wm[i] + (vn(X / 6, Y / 5) - 0.5) * 70) * 0.6;
+            const pa = te[i] < 3 ? (1 - te[i] / 3) * 0.5 : 0;
+            tr = Math.max(st, dr, pa);
+            if (tr < 0.2) col = mulc(col, 0.955 + 0.075 * vn(X / 26 + 5, Y / 10 + 2) + (wm[i] > 0 && wm[i] < 70 ? 0.02 : 0));   // long low drifts in the lying snow
+          } else tr += 0.42 * smooth(0.92, 0.5, zz) * (0.35 + 0.9 * vn(X / 10 + 6, Y / 8)) * smooth(0.3, 0.6, vn(X / 30 + 2, Y / 22 + 7) + 0.25);   // and the square itself: churned to slush across the middle in broad patches, the snow left towards its rim
           tr += (vn(X / 3.2, Y / 2.6) - 0.5) * 0.25;   // footprints breaking up the edges
           if (tr > 0.25) {
             const k = Math.min(1, (tr - 0.25) * 2.2), slush = mulc([168, 164, 156], 0.92 + 0.1 * vn(X / 4, Y / 4));
             let c2 = lerp(col, slush, k * 0.85);
-            if (tr > 0.72) { cobble(X, Y, 5.2); const st = mulc(lerp(ramp(STN, 0.25 + cobId * 0.4), [92, 96, 104], 0.35), 0.85 + cobLit * 0.35); c2 = lerp(c2, cobEdge < 0.14 ? mulc(st, 0.6) : st, Math.min(0.8, (tr - 0.72) * 3)); }
+            if (tr > 0.72 && zs[i] >= 3) c2 = lerp(c2, mulc([104, 96, 90], 0.9 + 0.2 * vn(X / 3, Y / 2.4)), Math.min(0.5, (tr - 0.72) * 2.4));   // beaten earth: frozen mud showing through
+            else if (tr > 0.72) { cobble(X, Y, 5.2); const st = mulc(lerp(ramp(STN, 0.25 + cobId * 0.4), [92, 96, 104], 0.35), 0.85 + cobLit * 0.35); c2 = lerp(c2, cobEdge < 0.14 ? mulc(st, 0.6) : st, Math.min(0.8, (tr - 0.72) * 3)); }
             col = c2;
           } else if (tr > 0.12) col = mulc(col, 1 - (tr - 0.12) * 0.25);   // the snow scuffed and shadowed at the trodden edge
         } else if (zr < 1 && sty === 1) {   // great flagstones, pale and worn, with dark joints and earth in the cracks
@@ -1434,9 +1457,11 @@ class Ground {
             if (vn(X / 3, Y / 5 + 2) > 0.72) c2 = mulc(c2, 0.86);                                   // hoof and wheel scuffs
             col = c2;
           }
-        } else if (zr < 1 && sty === 3) {   // an earthen market ground: packed dirt, straw, a few old setts showing through
+        } else if (zr < 1 && sty === 4 && townK <= 0.01) { col = lerp(col0, lerp(YEL, DRY, 0.5), 0.1 + 0.12 * vn(X / 13 + 3, Y / 10)); cobK = cob0; }   // a young town's unused ground: rough grass, a little grazed and dry
+        else if (zr < 1 && (sty === 3 || sty === 4)) {   // an earthen market ground: packed dirt, straw, a few old setts showing through (and a young town's beaten ground, sty 4)
           let c2 = TXD ? lerp(dirtAt(X, Y, ramp(D, 0.5 + vn(X / 8, Y / 7) * 0.35)), SANDY, 0.3) : ramp(D, 0.45 + r * 0.35);
-          cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6) * 0.7 + Math.max(0, 0.55 - z) * 0.95 + 0.04;   // the old setts lie round the middle, by the well, and wear away toward the rim
+          const lived = sty === 4, inSt = lived && e < 0 ? Math.min(1, -e / 3) : 0;
+          cobble(X, Y, 5.2); const pt = vn(X / 16 + 2, Y / 12 + 6) * 0.7 + Math.max(0, 0.55 - z) * 0.95 + 0.04 + inSt * 0.16 * smooth(0.35, 0.7, vn(X / 44 + 9, Y / 32));   // the old setts lie round the middle, by the well, and wear away toward the rim
           const pe2 = pt + (vn(X / 2.2, Y / 2.2) - 0.5) * 0.08;   // the patch's edge broken up stone by stone, not cut like a decal
           if (pe2 > 0.6 && TXC) {   // old setts showing through in patches: laid by the fine cobble layer, so every stone is crisp, with earth over their edges
             const k = Math.min(1, (pe2 - 0.6) * 8); c2 = lerp(c2, mulc(ramp(STN, 0.48), 0.88 + 0.14 * vn(X / 9, Y / 7)), k); cobK = k * k; dirK = (1 - k) * 0.9;
@@ -1444,14 +1469,22 @@ class Ground {
           else if (pt > 0.58) c2 = mulc(c2, 0.94);   // the earth trodden thin at the patch's edge
           // worn paths in from the four roads to the middle: paler, packed hard, a pair of cart ruts down each
           { const a = za[i] || 0, sp = Math.abs(((a + Math.PI / 4 + (vn(z * 4, 3.3) - 0.5) * 0.35) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4) * z * 30;   // distance (in land units, roughly) from the nearest spoke
-            if (z > 0.3 && sp < 7 && !(cobK > 0.5)) { const pk = (1 - sp / 7) * Math.min(1, (z - 0.3) * 4); c2 = mulc(lerp(c2, SANDY, 0.42 * pk), 1 + 0.08 * pk); if (Math.abs(sp - 2.4) < 0.8 && pk > 0.25) c2 = mulc(c2, 0.8); } }
+            if (!lived && z > 0.3 && sp < 7 && !(cobK > 0.5)) { const pk = (1 - sp / 7) * Math.min(1, (z - 0.3) * 4); c2 = mulc(lerp(c2, SANDY, 0.42 * pk), 1 + 0.08 * pk); if (Math.abs(sp - 2.4) < 0.8 && pk > 0.25) c2 = mulc(c2, 0.8); } }
           // straw dropped from the carts in loose wisps, and pebbles trodden into the earth
           { const gx = X / 5, gy = Y / 4, ix = Math.floor(gx), iy = Math.floor(gy), hc = h(ix * 13 + 7, iy * 5 + 3), dx = X - (ix + 0.2 + 0.6 * h(ix + 9, iy)) * 5, dy = Y - (iy + 0.25 + 0.5 * h(iy + 4, ix)) * 4;
             if (hc < 0.07 && !(cobK > 0.5)) { const ang = h(ix, iy * 3) * Math.PI, along = dx * Math.cos(ang) + dy * Math.sin(ang), across = -dx * Math.sin(ang) + dy * Math.cos(ang); if (Math.abs(along) < 2.2 && Math.abs(across) < 0.75) c2 = lerp(c2, [212, 186, 116], 0.7 - Math.abs(across) * 0.5); }
             else if (hc > 0.95 && !(cobK > 0.5)) { const d = Math.hypot(dx, dy * 1.3); if (d < 1.1) c2 = lerp(c2, dx + dy < 0 ? ramp(STN, 0.8) : ramp(STN, 0.42), 0.8); else if (d < 1.9 && dx > 0 && dy > 0) c2 = mulc(c2, 0.82); } }
           // a puddle or two in the lowest hollows: the sky in it, dark wet earth round it
-          { const pd = vn(X / 26 + 9, Y / 19 + 2) + (vn(X / 6, Y / 6) - 0.5) * 0.1; if (pd > 0.8 && z > 0.25 && !(cobK > 0.5)) { const w = Math.min(1, (pd - 0.8) * 30); c2 = lerp(mulc(lerp(c2, MUD, 0.4), 0.78), lerp([118, 132, 140], [170, 182, 186], vn(X / 3, Y / 9)), w * 0.9); dirK *= 1 - w; } else if (pd > 0.76 && z > 0.25) c2 = mulc(lerp(c2, MUD, 0.2), 0.9); }
+          if (lived && !(cobK > 0.5)) {   // the streets packed pale and hard, a cart's ruts down them; the yards round the houses darker and dirtier
+            if (inSt > 0) { const dn = Math.min(1, Math.max(0, (e + rr) / Math.max(1, rr))); c2 = mulc(lerp(c2, SANDY, 0.34 * inSt), 1 + 0.07 * inSt); if (rr >= 5 && Math.abs(dn - 0.45) < 0.1 && vn(X / 24 + 4, Y / 18) > 0.35) c2 = mulc(c2, 0.84); }
+            else { const yd = Math.min(1, wm[i] / 170) * (1 - smooth(0, 8, 8 - e)); c2 = mulc(lerp(c2, MUD, 0.2 * yd + 0.1 * vn(X / 9 + 1, Y / 7)), 1 - 0.08 * yd); }
+          }
+          { const pd = vn(X / 26 + 9, Y / 19 + 2) + (vn(X / 6, Y / 6) - 0.5) * 0.1 - (lived ? 0.07 : 0); if (pd > 0.8 && z > 0.25 && !(cobK > 0.5)) { const w = Math.min(1, (pd - 0.8) * 30); c2 = lerp(mulc(lerp(c2, MUD, 0.4), 0.78), lerp([118, 132, 140], [170, 182, 186], vn(X / 3, Y / 9)), w * 0.9); dirK *= 1 - w; } else if (pd > 0.76 && z > 0.25) c2 = mulc(lerp(c2, MUD, 0.2), 0.9); }
           { const dh = vn(X / 30, Y / 22); if (dh > 0.66) c2 = mulc(lerp(c2, MUD, Math.min(0.14, (dh - 0.66) * 0.7)), 1 - Math.min(0.05, (dh - 0.66) * 0.25)); }   // damp hollows, faint
+          if (lived && townK < 1) {   // frayed into the grass: thin, scuffed turf at its edge
+            const g0 = lerp(col0, lerp(YEL, DRY, 0.5), 0.14 + 0.3 * townK); c2 = lerp(g0, c2, townK);
+            dirK = dir0 + (dirK - dir0) * townK; cobK = cob0 + (cobK - cob0) * townK;
+          }
           col = c2;
         } else if (zr < 1) {   // setts: each stone its own tone and lit on its rounded top, dark joints, earth filling the joints before it buries the stones
           cobble(X, Y, 5.2);
@@ -1479,8 +1512,16 @@ class Ground {
         const qd = this.inQuay(X, Y);
         if (qd >= 0) { const f0 = f; f = -200; if (f0 > -8 && qd < 5) col = lerp(winter ? [120, 122, 126] : [92, 86, 76], [58, 54, 50], 1 - qd / 5); }
       }
-      const we0 = (we[i] < 16 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(5, wr[i] * 0.22) : 0)   // the river swells a little into pools and narrows into runs
+      // a river's mouth: its water fans out from where it meets the shore, wider the further out, and is lost in the sea
+      let plume = 0;
+      if (MOUTHS && f > -26 && f < 215) for (const m of MOUTHS) {
+        const dx = X - m.x, dy = Y - m.y; if (dx > 330 || dx < -330 || dy > 330 || dy < -330) continue;
+        const l = Math.abs(dy * sea.n.x - dx * sea.n.y), hw = m.r * 1.15 + Math.max(0, f) * 0.8 + (vn(X / 44 + 3, Y / 30 + 8) - 0.5) * (10 + Math.max(0, f) * 0.25);
+        const pl = (1 - smooth(0.4, 1, l / Math.max(4, hw))) * (1 - smooth(40, 205, f)) * smooth(-24, 8, f); if (pl > plume) plume = pl;
+      }
+      const we0 = (we[i] < 22 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) - (f > -70 ? Math.min(17, (f + 70) * 0.19) : 0) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(5, wr[i] * 0.22) : 0)   // the river swells a little into pools and narrows into runs
         - (we[i] < 22 ? (vn(ws[i] / 60 + (wx[i] > 0 ? 31 : 0), 4.3) - 0.5) * Math.min(7, wr[i] * 0.35) : 0);   // and each bank wanders on its own in long smooth curves, so the two are never parallel
+      const toSea = f > -55 ? 1 - smooth(-55, 4, f) : 1;   // a river loses its banks' shade and its own dark colour as it comes to the shore
       if (we0 < 16) {
         const rr = wr[i];
         if (we0 >= 0) {   // the bank: wet mud at the water, then reeds
@@ -1516,7 +1557,7 @@ class Ground {
             if (eg < 1.1) col = lerp(col, [214, 226, 234], 0.6);   // a pale rim where it thins over the water
             else if (eg < 2.2) col = mulc(col, 0.92);
           } else {
-            if (we0 < -2) { wl.push(i); wal.push(al); wac.push(ac); wdp.push(Math.min(1, depth * 1.6) * (f > 0 ? Math.max(0, 1 - f / 110) : 1)); wsp.push(Math.max(7, 17 - rr / 3)); }   // open water: it moves (see waterLayer)
+            if (we0 < -2) { wl.push(i); wal.push(al); wac.push(ac); wdp.push(Math.min(1, depth * 1.6) * (f > 0 ? Math.max(0, 1 - f / 46) : 1)); wsp.push(Math.max(7, 17 - rr / 3)); }   // open water: it moves (see waterLayer)
             col = lerp(lerp(SHALLOW, [96, 132, 138], 0.35 * (1 - smooth(0, 0.4, depth))), DEEP, Math.pow(depth, 0.7));   // greener and paler over the shelving edge, deep blue in the channel
             if (winter) col = lerp(col, [54, 74, 92], 0.5);
             else {
@@ -1546,24 +1587,25 @@ class Ground {
             if (st > 0.62) col = lerp(col, STREAK, Math.min(0.3, (st - 0.62) * 1.2));
             // the margin, blended by distance rather than cut at fixed lines, so the edge never steps from cell to cell
             const bw = Math.min(9, Math.max(3, rr * 0.45)), k7 = Math.max(0, Math.min(1, (we0 + bw + 2) / bw));   // in a narrow stream only a thin band, or the whole of it goes dark
-            if (k7 > 0) col = lerp(col, winter ? mulc(col, 0.86) : [14, 28, 42], (winter ? 1 : 0.45) * k7 * k7);   // the bank's shadow darkens the water along its edge
+            if (k7 > 0) col = lerp(col, winter ? mulc(col, 0.86) : [14, 28, 42], (winter ? 1 : 0.45) * k7 * k7 * toSea);   // the bank's shadow darkens the water along its edge
             if (!winter) {
               col = lerp(col, [120, 130, 128], 0.1 * smooth(-3.2, -2.1, we0));                                   // a faint wet sheen along it
               const lap = 1 - Math.abs(we0 + 3.4) / 1.4, fo = vn(al / 4 + 13, ac * 0.6) * 0.7 + vn(al / 1.3, ac * 1.5 + 2) * 0.3;   // where the stream laps the bank: a broken line of pale froth
               if (lap > 0 && fo > 0.52) col = lerp(col, [206, 214, 210], Math.min(0.5, (fo - 0.52) * 2.2) * lap);
             }
-            col = lerp(col, [40, 36, 30], 0.5 * smooth(-2.9, -0.1, we0));                                   // the waterline: ramped over a few ground cells, so it never steps from cell to cell
+            col = lerp(col, [40, 36, 30], 0.5 * smooth(-2.9, -0.1, we0) * toSea);                                   // the waterline: ramped over a few ground cells, so it never steps from cell to cell
           }
         }
       }
-      if (!winter && we0 >= 0 && we0 < 2.2) col = lerp(col, [40, 36, 30], 0.5 * (1 - smooth(0, 2.2, we0)));   // the waterline carried a little onto the bank, so water and bank meet without a step
+      if (!winter && we0 >= 0 && we0 < 2.2) col = lerp(col, [40, 36, 30], 0.5 * (1 - smooth(0, 2.2, we0)) * toSea);   // the waterline carried a little onto the bank, so water and bank meet without a step
       if (sea) {
         if (f > -60) {
-          const riv = we0 < 0 ? 1 : we0 < 6 ? 1 - we0 / 6 : 0;            // how much of this is the river's own water
+          const rs = f > 0 ? Math.min(16, f * 0.9) : 0;   // (past the shore its edges go soft, wider the further out)
+          const riv = (we0 < -rs ? 1 : we0 < 6 ? (6 - we0) / (6 + rs) : 0) * (f > 0 ? 1 - smooth(0, 34, f) : 1);            // how much of this is the river's own water (out past the shore it is lost in the sea within a few yards)
           if (f <= 0) {   // beach: grass to dry sand to wet sand; the river cuts through it
             const t = Math.min(1, (f + 60) / 34) * (1 - riv);
             col = lerp(col, f > -12 ? SAND[1] : SAND[0], t * (0.75 + 0.25 * vn(X / 6, Y / 6)));
-            if (riv > 0) col = lerp(col, SEA[0], riv * Math.min(1, (f + 60) / 60) * 0.45);
+            if (riv > 0) col = lerp(col, lerp(SEA[0], SHALLOW, 0.4), riv * smooth(-60, 0, f) * 0.7);
           } else {
             cobK = 0; dirK = 0;   // (no setts or grit drawn over open water)
             const deep = Math.min(1, f / 520);
@@ -1576,12 +1618,17 @@ class Ground {
             if (wq > 0.66) sc = lerp(sc, CREST, Math.min(0.3, (wq - 0.66) * 1.7) * (1 - deep * 0.4));
             else if (wq < 0.38) sc = mulc(sc, 0.88 + wq * 0.3);
             if (!winter && wq > 0.62 && h(x * 3 + 5, y * 7 + 1) > 0.9975) sc = lerp(sc, [226, 234, 232], 0.6);   // the odd glint of sun
-            const mouth = Math.max(riv, we[i] < 60 ? (1 - we[i] / 60) * Math.max(0, 1 - f / 260) * 0.6 : 0);   // the river's paler water spreads out into the bay
+            const mouth = Math.max(riv, plume);   // the river's paler water spreads out into the bay
             // surf: a few broken lines of foam rolling in, wavering and breaking up, fading out to sea
             const band = (f + 9 * Math.sin(X / 23 + Y / 51) + 8 * vn(X / 40, Y / 20)) % 52, brk = vn(X / 28 + 7, Y / 12);
             if (f < 130 && brk > 0.38 && band < 2.5 + 3 * brk) sc = lerp(sc, FOAM, Math.min(0.5, (brk - 0.38) * 1.8) * (1 - f / 130) * (1 - mouth));
             if (f < 14) sc = lerp(sc, FOAM, 0.6 * (1 - f / 14) * (0.6 + 0.4 * vn(X / 9, Y / 5)) * (1 - mouth));
-            col = riv > 0 ? lerp(col, sc, Math.min(1, f / 120 + (we0 > -5 ? 0.55 + f / 60 : 0))) : lerp(sc, lerp(SHALLOW, SEA[0], 0.5), mouth * 0.5);
+            if (plume > 0) {   // the fan: paler, siltier water, streaked with the last of the current and a sand bar or two showing through
+              const silt = lerp(lerp(SHALLOW, SEA[0], 0.45), winter ? [120, 142, 152] : [112, 142, 138], 0.35 + 0.3 * vn(X / 60 + 4, Y / 34));
+              sc = lerp(sc, silt, plume * (0.62 + 0.2 * vn(X / 22 + 1, Y / 9)));
+              const bar = vn(X / 52 + 12, Y / 20 + 3) * 0.7 + vn(X / 14, Y / 6) * 0.3; if (bar > 0.6 && f < 90) sc = lerp(sc, SAND[1], Math.min(0.3, (bar - 0.6) * 1.5) * plume * (1 - f / 90));
+            }
+            col = lerp(sc, lerp(col, lerp(SEA[0], SHALLOW, 0.4), 0.7), Math.max(0, riv * (1 - (we0 > -5 ? 0.55 + f / 60 : 0))));   // the river's own colour runs out into it and is gone
           }
         }
       }
@@ -1589,7 +1636,7 @@ class Ground {
       col = sat(col, winter ? 0.9 : 0.92);   // a little muted, like a hazy day
       px[i * 4] = col[0]; px[i * 4 + 1] = col[1]; px[i * 4 + 2] = col[2]; px[i * 4 + 3] = 255;
       if (!winter) {   // how much of this is open meadow, for the fine grass laid over it at screen resolution (see grassDetail)
-        const m = fK || rm[i] || (ze[i] && ze[i] < 1.2) || f > -40 ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120);
+        const m = fK || rm[i] || (ze[i] && ze[i] < 1.2 && !(townK < 1)) || f > -40 ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120) * (1 - townK * (townK < 1 ? 1 : 0));
         const mg = !winter && zs[i] === 2 && ze[i] && ze[i] < 0.46 && !fK ? Math.min(0.85, (0.46 - ze[i]) / 0.08) : 0;   // a green's lawn takes the crisp grass too
         mpx[i * 4 + 3] = Math.max(m, mg) * 255;
         const fk = fK ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
@@ -2621,82 +2668,140 @@ class Terrain {
     this.SH = SH;
     // where the terrain stands on screen (cells of 12 px), so trees and fields keep off it
     this.bx0 = gx0; this.by0 = Math.floor(gy0 / 2 - zmax - 4); this.bx1 = gx0 + (nx - 1) * CS; this.by1 = Math.ceil(gy0 / 2 + (ny - 1) * CS / 2 + 4);
-    const MC = 12, mw = Math.ceil((this.bx1 - this.bx0) / MC) + 1, mh = Math.ceil((this.by1 - this.by0) / MC) + 1, M = new Uint8Array(mw * mh);
+    const MC = 12, mw = Math.ceil((this.bx1 - this.bx0) / MC) + 1, mh = Math.ceil((this.by1 - this.by0) / MC) + 1, M = new Uint8Array(mw * mh), ZM = new Uint16Array(mw * mh);   // (ZM: how high the slope drawn at each place stands)
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
       const zs = [H[j * nx + i], H[j * nx + i + 1], H[(j + 1) * nx + i], H[(j + 1) * nx + i + 1]], zt = Math.max(...zs);
-      if (zt < 70) continue;   // grassy foothills can carry trees
+      if (zt < 30) continue;
       const gx = gx0 + i * CS, gy = gy0 + j * CS, xa = Math.floor((gx - this.bx0) / MC), xb = Math.floor((gx + CS - this.bx0) / MC);
-      const ya = Math.floor((gy / 2 - zt - this.by0) / MC), yb = Math.floor(((gy + CS) / 2 - Math.min(...zs) * 0.6 - this.by0) / MC);
-      for (let y = Math.max(0, ya); y <= Math.min(mh - 1, yb); y++) for (let x = Math.max(0, xa); x <= Math.min(mw - 1, xb); x++) M[y * mw + x] = 1;
+      const ya = Math.floor((gy / 2 - zt - this.by0) / MC), yb = Math.floor(((gy + CS) / 2 - Math.min(...zs) * 0.6 - this.by0) / MC), zq = Math.min(65535, Math.round(zt));
+      for (let y = Math.max(0, ya); y <= Math.min(mh - 1, yb); y++) for (let x = Math.max(0, xa); x <= Math.min(mw - 1, xb); x++) { if (zt >= 70) M[y * mw + x] = 1; if (zq > ZM[y * mw + x]) ZM[y * mw + x] = zq; }   // (under 70: grassy foothills, which can carry trees)
     }
-    Object.assign(this, { M, mw, mh, MC });
+    Object.assign(this, { M, ZM, mw, mh, MC });
+  }
+  // how high the mountainside drawn at a place on screen stands (0 on open ground, and under 30)
+  heightOn(x, y) {
+    if (x < this.bx0 || y < this.by0 || x > this.bx1 || y > this.by1) return 0;
+    return this.ZM[Math.floor((y - this.by0) / this.MC) * this.mw + Math.floor((x - this.bx0) / this.MC)];
   }
   covered(x, y) {
     if (x < this.bx0 || y < this.by0 || x > this.bx1 || y > this.by1) return false;
     return !!this.M[Math.floor((y - this.by0) / this.MC) * this.mw + Math.floor((x - this.bx0) / this.MC)];
   }
+  // The triangles give the form only. Each is rasterised into buffers of height, light, slope and shade (light and slope
+  // from normals smoothed over the points of the land, with a part of the facet's own light kept as an accent), and what
+  // each pixel is made of (snow, rock, scree, grass) is then chosen pixel by pixel from its height, its slope and noise
+  // laid on the land itself: so a snowfield has a soft, wandering edge instead of the saw-teeth of its facets
   render(season) {
     const { H, SH, JX, JY, nx, ny, CS, gx0, gy0 } = this, S = T_SCALE, x0 = this.bx0, y0 = this.by0;
-    const c = document.createElement("canvas"); c.width = Math.ceil((this.bx1 - x0) * S); c.height = Math.ceil((this.by1 - y0) * S);
-    const g = c.getContext("2d"); g.lineJoin = "round"; g.lineWidth = 0.9;
-    const winter = season === "winter", snowZ = winter ? -1 : season === "summer" ? 165 : season === "autumn" ? 135 : 145;
-    const low = season === "autumn" ? [124, 104, 62] : season === "spring" ? [96, 112, 62] : [92, 102, 58];
-    const R2 = Math.SQRT1_2, sd = this.seed % 997;
-    const tri = (i0, j0, i1, j1, i2, j2, k) => {
-      const a = j0 * nx + i0, b = j1 * nx + i1, cc = j2 * nx + i2, za = H[a], zb = H[b], zc = H[cc];
-      const shade = (SH[a] + SH[b] + SH[cc]) / 3, zt = Math.max(za, zb, zc);
-      const X = (v) => (gx0 + (v % nx) * CS + JX[v] - x0) * S, Y = (v, z) => ((gy0 + Math.floor(v / nx) * CS + JY[v]) / 2 - z - y0) * S;
-      g.beginPath(); g.moveTo(X(a), Y(a, za)); g.lineTo(X(b), Y(b, zb)); g.lineTo(X(cc), Y(cc, zc)); g.closePath();
-      if (zt < 0.6) {   // open ground: only the mountain's shadow falls here
-        if (shade > 0.3) { g.globalAlpha = 0.3 * shade; g.fillStyle = "#1c2430"; g.fill(); g.globalAlpha = 1; }
-        return;
-      }
-      // the facet's normal, in real units (ground units are sqrt2 long)
-      const ux = ((i1 - i0) * CS + JX[b] - JX[a]) * R2, uy = ((j1 - j0) * CS + JY[b] - JY[a]) * R2, uz = zb - za, vx = ((i2 - i0) * CS + JX[cc] - JX[a]) * R2, vy = ((j2 - j0) * CS + JY[cc] - JY[a]) * R2, vz = zc - za;
-      let n0 = uy * vz - uz * vy, n1 = uz * vx - ux * vz, n2 = ux * vy - uy * vx; const nl = Math.hypot(n0, n1, n2) || 1; n0 /= nl; n1 /= nl; n2 /= nl;
-      if (n2 < 0) { n0 = -n0; n1 = -n1; n2 = -n2; }
-      let lit = Math.max(0, Math.min(1, 0.5 + 1.25 * (n0 * T_SUN[0] + n1 * T_SUN[1] + n2 * T_SUN[2] - T_SUN[2]))) * (1 - 0.75 * shade);
-      const zm = (za + zb + zc) / 3, hh = fhash((i0 + this.I0) * 2 + k + sd, j0 + this.J0), nz = fvn((i0 + this.I0) / 6 + sd, (j0 + this.J0) / 6);
-      let col;
-      const flat = n2 > 0.6 - 0.12 * nz, snow = winter ? n2 > 0.4 + 0.12 * nz + 0.06 * hh : (zm > snowZ * (0.8 + 0.4 * nz) && n2 > 0.45) || zm > snowZ + 110 && n2 > 0.28;
-      if (snow) { const t = lit; col = [118 + 132 * t, 136 + 116 * t, 172 + 82 * t]; }   // white in the sun, blue-grey in the shade
-      else if (!winter && zm < 46 + 30 * nz && flat) { const t = 0.62 + 0.5 * lit; col = low.map((v) => v * t * (0.92 + 0.16 * hh)); }   // grass and scrub at the foot
-      else { const t = 0.5 + 0.85 * lit, base = 82 + 24 * hh; col = [base * t * 1.08, base * t, base * t * 0.9]; }   // dark rock on the steep faces
-      if (zt < 10) g.globalAlpha = zt / 10;
-      const cs = `rgb(${col[0] | 0},${col[1] | 0},${col[2] | 0})`; g.fillStyle = cs; g.strokeStyle = cs; g.fill(); g.stroke();
-      g.globalAlpha = 1;
+    const W = Math.ceil((this.bx1 - x0) * S), Hh = Math.ceil((this.by1 - y0) * S);
+    const c = document.createElement("canvas"); c.width = W; c.height = Hh;
+    this.canvas = c; this.season = season;
+    if (!(W > 0 && Hh > 0)) return;
+    const R2 = Math.SQRT1_2, NV = nx * ny, ZQ = 60;
+    const VX = new Float32Array(NV), VY = new Float32Array(NV), AX = new Float32Array(NV), AY = new Float32Array(NV), AZ = new Float32Array(NV);
+    for (let v = 0; v < NV; v++) { VX[v] = (gx0 + (v % nx) * CS + JX[v] - x0) * S; VY[v] = ((gy0 + Math.floor(v / nx) * CS + JY[v]) / 2 - H[v] - y0) * S; }
+    const FN = [0, 0, 0];
+    const facet = (a, b, cc) => {   // the facet's normal, in real units (ground units are sqrt2 long), not yet of length one
+      const ia = a % nx, ja = Math.floor(a / nx), ux = (((b % nx) - ia) * CS + JX[b] - JX[a]) * R2, uy = ((Math.floor(b / nx) - ja) * CS + JY[b] - JY[a]) * R2, uz = H[b] - H[a];
+      const vx = (((cc % nx) - ia) * CS + JX[cc] - JX[a]) * R2, vy = ((Math.floor(cc / nx) - ja) * CS + JY[cc] - JY[a]) * R2, vz = H[cc] - H[a];
+      let n0 = uy * vz - uz * vy, n1 = uz * vx - ux * vz, n2 = ux * vy - uy * vx; if (n2 < 0) { n0 = -n0; n1 = -n1; n2 = -n2; }
+      FN[0] = n0; FN[1] = n1; FN[2] = n2;
+    };
+    const live = (i, j) => H[j * nx + i] || H[j * nx + i + 1] || H[(j + 1) * nx + i] || H[(j + 1) * nx + i + 1] || SH[j * nx + i] || SH[(j + 1) * nx + i + 1];
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      if (!live(i, j)) continue;
+      const a = j * nx + i, b = a + 1, d = a + nx, e = d + 1;
+      for (const [p, q, r] of [[a, b, d], [b, e, d]]) { facet(p, q, r); for (const v of [p, q, r]) { AX[v] += FN[0]; AY[v] += FN[1]; AZ[v] += FN[2]; } }
+    }
+    // at each point of the land: the light on it, how level it is, and how deep in cast shadow (softened over its neighbours)
+    const VL = new Float32Array(NV), VN = new Float32Array(NV), VS = new Float32Array(NV);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const v = j * nx + i; let s = 0, n = 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue; const wgt = di || dj ? 1 : 2; s += SH[jj * nx + ii] * wgt; n += wgt; }
+      VS[v] = s / n;
+      const l = Math.hypot(AX[v], AY[v], AZ[v]); if (!l) { VN[v] = 1; VL[v] = 0.5; continue; }
+      VN[v] = AZ[v] / l; VL[v] = Math.max(0, Math.min(1, 0.5 + 1.25 * ((AX[v] * T_SUN[0] + AY[v] * T_SUN[1] + AZ[v] * T_SUN[2]) / l - T_SUN[2])));
+    }
+    const ZB = new Uint16Array(W * Hh), LB = new Uint8Array(W * Hh), NB = new Uint8Array(W * Hh), SB = new Uint8Array(W * Hh);   // (NB 0: nothing here)
+    const tri = (a, b, cc) => {
+      const ax = VX[a], ay = VY[a], bx = VX[b], by = VY[b], cx = VX[cc], cy = VY[cc], area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (Math.abs(area) < 1e-4) return;
+      const X0 = Math.max(0, Math.floor(Math.min(ax, bx, cx) - 0.5)), X1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx) + 0.5)), Y0 = Math.max(0, Math.floor(Math.min(ay, by, cy) - 0.5)), Y1 = Math.min(Hh - 1, Math.ceil(Math.max(ay, by, cy) + 0.5));
+      if (X1 < X0 || Y1 < Y0) return;
+      facet(a, b, cc); const nl = Math.hypot(FN[0], FN[1], FN[2]) || 1;
+      const fl = Math.max(0, Math.min(1, 0.5 + 1.25 * ((FN[0] * T_SUN[0] + FN[1] * T_SUN[1] + FN[2] * T_SUN[2]) / nl - T_SUN[2]))), fn = FN[2] / nl;
+      const KF = 0.26;   // how much of the facet's own light and slope is kept
+      const la = (VL[a] * (1 - KF) + fl * KF) * (1 - 0.75 * VS[a]), lb = (VL[b] * (1 - KF) + fl * KF) * (1 - 0.75 * VS[b]), lc = (VL[cc] * (1 - KF) + fl * KF) * (1 - 0.75 * VS[cc]);
+      const na = VN[a] * 0.85 + fn * 0.15, nb = VN[b] * 0.85 + fn * 0.15, nc = VN[cc] * 0.85 + fn * 0.15, za = H[a], zb = H[b], zc = H[cc], sa = VS[a], sb = VS[b], sc = VS[cc];
+      const inv = 1 / area, eps = -0.04;
+      for (let py = Y0; py <= Y1; py++) { const fy = py + 0.5; for (let px = X0; px <= X1; px++) {
+        const fx = px + 0.5; let w0 = ((bx - fx) * (cy - fy) - (by - fy) * (cx - fx)) * inv, w1 = ((cx - fx) * (ay - fy) - (cy - fy) * (ax - fx)) * inv, w2 = 1 - w0 - w1;
+        if (w0 < eps || w1 < eps || w2 < eps) continue;
+        if (w0 < 0) w0 = 0; if (w1 < 0) w1 = 0; if (w2 < 0) w2 = 0; const ws = 1 / (w0 + w1 + w2); w0 *= ws; w1 *= ws; w2 *= ws;
+        const o = py * W + px;
+        ZB[o] = Math.min(65535, (w0 * za + w1 * zb + w2 * zc) * ZQ); LB[o] = Math.min(255, (w0 * la + w1 * lb + w2 * lc) * 255);
+        NB[o] = 1 + Math.max(0, Math.min(254, (w0 * na + w1 * nb + w2 * nc) * 254)); SB[o] = (w0 * sa + w1 * sb + w2 * sc) * 255;
+      } }
     };
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {   // back rows first, so nearer slopes cover farther ones
-      if (!(H[j * nx + i] || H[j * nx + i + 1] || H[(j + 1) * nx + i] || H[(j + 1) * nx + i + 1] || SH[j * nx + i] || SH[(j + 1) * nx + i + 1])) continue;
-      tri(i, j, i + 1, j, i, j + 1, 0); tri(i + 1, j, i + 1, j + 1, i, j + 1, 1);
+      if (!live(i, j)) continue;
+      const a = j * nx + i; tri(a, a + 1, a + nx); tri(a + 1, a + nx + 1, a + nx);
     }
-    this.texture(g, c, season);
-    this.canvas = c; this.season = season;
+    this.texture(c, { ZB, LB, NB, SB, ZQ }, season);
   }
-  // the facets given a surface, pixel by pixel, from what each already is: rock is scored by gullies running down the
-  // slope and banded by its strata, with grit; grass takes the meadow's own painted texture; snow is wind-rippled
-  texture(g, c, season) {
-    const W = c.width, Hh = c.height; if (!W || !Hh) return;
-    const im = g.getImageData(0, 0, W, Hh), d = im.data, S = T_SCALE, x0 = this.bx0, y0 = this.by0, sd = (this.seed % 997) * 1.7;
-    const TG = A3.hasTex("grass") && season !== "winter", GM = TG ? A3.texMean("grass") : null;
+  texture(c, B, season) {
+    const W = c.width, Hh = c.height, g = c.getContext("2d"), im = g.createImageData(W, Hh), d = im.data, S = T_SCALE, x0 = this.bx0, y0 = this.by0, sd = (this.seed % 997) * 1.7;
+    const { ZB, LB, NB, SB, ZQ } = B, winter = season === "winter", snowZ = season === "summer" ? 175 : season === "autumn" ? 140 : 150;
+    const low = season === "autumn" ? [124, 104, 62] : season === "spring" ? [96, 112, 62] : [92, 102, 58];
+    const TG = A3.hasTex("grass") && !winter, GM = TG ? A3.texMean("grass") : null;
+    const ox = (this.I0 * this.CS - this.gx0), oy = (this.J0 * this.CS - this.gy0);   // to the fixed land's own coordinates, so the same mountain is painted the same on any map
     for (let py = 0; py < Hh; py++) for (let px = 0; px < W; px++) {
-      const o = (py * W + px) * 4; if (d[o + 3] < 8) continue;
-      const r = d[o], gg = d[o + 1], b = d[o + 2], X = x0 + (px + 0.5) / S, Y = y0 + (py + 0.5) / S, L = (r + gg + b) / 3;
-      let k;
-      if (b > r + 14 && L > 120 || L > 200) {   // snow
-        k = 0.95 + 0.07 * fvn(X / 14 + sd, Y / 5) + 0.03 * fvn(X / 3, Y / 2);
-      } else if (gg > r + 4 && gg > b + 10) {   // grass and scrub on the gentle slopes
-        if (TG) { const t = A3.texAt("grass", X * 1.3, Y * 2.6); const m = 0.55; d[o] = r * (1 - m + m * t[0] / GM[0]); d[o + 1] = gg * (1 - m + m * t[1] / GM[1]); d[o + 2] = b * (1 - m + m * t[2] / GM[2]); }
-        k = 0.9 + 0.2 * fvn(X / 22 + sd, Y / 16);
-        if (fvn(X / 5 + 3, Y / 4) > 0.74) k *= 0.82;   // clumps of scrub
-      } else {   // rock
-        const wx = X + 26 * (fvn(X / 46 + sd, Y / 30) - 0.5) + 9 * (fvn(X / 13, Y / 11 + sd) - 0.5);   // the gullies wander and branch
-        const gully = 0.65 * fvn(wx / 8 + sd, Y / 20) + 0.35 * fvn(wx / 3.5 + 5, Y / 9), strata = fvn(X / 70 + sd, (Y + 8 * fvn(X / 30, Y / 50)) / 3.2), grit = fvn(X / 1.6, Y / 1.6);
-        k = 0.8 + 0.3 * gully + 0.1 * (strata - 0.5) + 0.1 * (grit - 0.5);
-        k *= 0.84 + 0.16 * smooth(0.2, 0.42, gully);   // the cleft of a gully, in shade
-        if (fvn(X / 18 + 9, Y / 9) > 0.78) { d[o] = d[o] * 0.9 + 12; d[o + 1] = d[o + 1] * 0.9 + 14; d[o + 2] = d[o + 2] * 0.9 + 6; }   // lichen and moss
+      const p = py * W + px, nb = NB[p]; if (!nb) continue;
+      const z = ZB[p] / ZQ, sh = SB[p] / 255, o = p * 4;
+      let am = 0;
+      const X = x0 + (px + 0.5) / S + ox, Y = y0 + (py + 0.5) / S + oy / 2, GY = (Y + z) * 2;   // on screen, and (X, GY) on the land
+      if (z > 0.4) am = smooth(1.5, 21, z + (fvn(X / 15 + sd, GY / 15) - 0.5) * 13 + (fvn(X / 4, GY / 4) - 0.5) * 5);   // the foot fades raggedly into the meadow
+      if (am <= 0.004) {   // open ground: only the mountain's shadow falls here
+        if (sh > 0.02) { d[o] = 28; d[o + 1] = 36; d[o + 2] = 48; d[o + 3] = 255 * 0.3 * sh; }
+        continue;
       }
-      d[o] = Math.min(255, d[o] * k); d[o + 1] = Math.min(255, d[o + 1] * k); d[o + 2] = Math.min(255, d[o + 2] * k);
+      const L = LB[p] / 255, n2 = (nb - 1) / 254, dth = fhash(px + 17, py + 3);
+      const nA = fvn(X / 190 + sd, GY / 190), nB2 = fvn(X / 44 + 7, GY / 44 + sd), nC = fvn(X / 11 + 3, GY / 11);
+      // snow: above a line that wanders with the land, lower in the hollows and on the level, never on the steepest faces;
+      // in winter everywhere but the steep faces
+      let sk;
+      if (winter) sk = smooth(0.54, 0.64, n2 + (nB2 - 0.5) * 0.16 + (nC - 0.5) * 0.1 + smooth(40, 0, z) * 0.3);
+      else sk = smooth(-7, 7, z - snowZ - (nA - 0.5) * 110 - (nB2 - 0.5) * 44 - (nC - 0.5) * 14 - Math.max(0, 0.74 - n2) * 420);
+      sk = sk <= 0 ? 0 : sk >= 1 ? 1 : Math.max(0, Math.min(1, sk + (dth - 0.5) * 0.5));   // a soft, broken edge, a few pixels wide
+      // grass and scrub on the gentle ground at the foot
+      let gk = winter ? 0 : smooth(9, -9, z - 40 - 52 * nA - 18 * (nC - 0.5)) * smooth(0.62, 0.8, n2 + (nB2 - 0.5) * 0.12);
+      gk = gk <= 0 ? 0 : gk >= 1 ? 1 : (gk + (dth - 0.5) * 0.6 > 0.5 ? 1 : gk * 0.4);
+      let r, gg, b;
+      // rock: scored by gullies running down the slope, banded by its strata, with grit; paler scree low down
+      {
+        const wx = X + 26 * (fvn(X / 46 + sd, Y / 30) - 0.5) + 9 * (fvn(X / 13, Y / 11 + sd) - 0.5);   // the gullies wander and branch
+        const gully = 0.65 * fvn(wx / 8 + sd, Y / 20) + 0.35 * fvn(wx / 3.5 + 5, Y / 9), strata = fvn(X / 70 + sd, (GY * 0.5 + 8 * nB2) / 3.2), grit = fvn(X / 1.6, Y / 1.6);
+        const crack = 1 - Math.abs(2 * fvn(wx / 6 + sd * 2, Y / 17 + 4) - 1);
+        let k = 0.74 + 0.4 * gully + 0.22 * (strata - 0.5) + 0.16 * (grit - 0.5) - 0.2 * smooth(0.9, 0.98, crack);
+        k *= 0.84 + 0.16 * smooth(0.2, 0.42, gully);   // the cleft of a gully, in shade
+        const t = (0.46 + 0.9 * L) * k, base = 80 + 26 * nB2 + 10 * (nA - 0.5), scree = smooth(70, 20, z) * smooth(0.5, 0.75, n2) * 0.5;
+        r = base * t * (1.08 + 0.06 * scree) + 18 * scree; gg = base * t + 14 * scree; b = base * t * (0.9 - 0.06 * scree) + 4 * scree;
+        if (fvn(X / 18 + 9, Y / 9) > 0.78 && !winter) { r = r * 0.9 + 12; gg = gg * 0.9 + 14; b = b * 0.9 + 6; }   // lichen and moss
+        if (winter) { const f = 0.06 + 0.3 * smooth(0.4, 0.6, n2 + (grit - 0.5) * 0.4 + (strata - 0.5) * 0.2); r += (176 - r) * f; gg += (184 - gg) * f; b += (198 - b) * f; }   // rimed with frost, snow caught on its ledges
+        if (sk > 0 || gk > 0) {
+          if (sk > 0) {   // snow: white in the sun, blue in the shade, rippled by the wind
+            const t2 = Math.min(1, Math.pow(L, 1.35) * 1.12), ks = 0.95 + 0.07 * fvn(X / 14 + sd, Y / 5) + 0.03 * fvn(X / 3, Y / 2) - 0.05 * (0.5 - gully);
+            r += ((126 + 124 * t2) * ks - r) * sk; gg += ((142 + 110 * t2) * ks - gg) * sk; b += ((176 + 78 * t2) * ks - b) * sk;
+          } else {
+            const t2 = (0.62 + 0.5 * L) * (0.9 + 0.2 * fvn(X / 22 + sd, Y / 16)) * (fvn(X / 5 + 3, Y / 4) > 0.74 ? 0.82 : 1) * (0.92 + 0.16 * nB2);
+            let c0 = low[0] * t2, c1 = low[1] * t2, c2 = low[2] * t2;
+            if (TG) { const tx = A3.texAt("grass", X * 1.3, Y * 2.6), m = 0.55; c0 *= 1 - m + m * tx[0] / GM[0]; c1 *= 1 - m + m * tx[1] / GM[1]; c2 *= 1 - m + m * tx[2] / GM[2]; }
+            r += (c0 - r) * gk; gg += (c1 - gg) * gk; b += (c2 - b) * gk;
+          }
+        }
+      }
+      const as = (1 - am) * 0.3 * sh, A = am + as;   // where the foot thins, the shadow on the ground shows under it
+      d[o] = Math.min(255, (r * am + 28 * as) / A); d[o + 1] = Math.min(255, (gg * am + 36 * as) / A); d[o + 2] = Math.min(255, (b * am + 48 * as) / A); d[o + 3] = 255 * A;
     }
     g.putImageData(im, 0, 0);
   }
@@ -2806,7 +2911,7 @@ function emitTown(world, town, cx, cy, key) {
   }
   // within the walls the ground is all worked: setts from wall to wall in a busy, built-up town, beaten earth (with old
   // setts showing) in the rest; never meadow
-  if (town.walled && town.poly) world.ground.addPaved(town.poly.map(off), town.paved && town.density >= 0.5 ? 0 : 3);
+  if (town.walled && town.poly) world.ground.addPaved(town.poly.map(off), town.paved && town.density >= 0.5 ? 0 : 4);   // (4: beaten only where it is used, see Ground.masks)
   // a street that runs a few paces on through a wall where it has no gate stops at the wall instead
   const rings = town.walled ? [town.poly, town.outer].filter(Boolean).map((r) => r.concat([r[0]])) : [], tgates = (town.gates || []).concat(town.outerGates || []);
   const stopShort = (pts, e, b) => {
@@ -5747,6 +5852,9 @@ function buildOverview(list) {
     dropBuildings(world, cut); }
   wallsClear(world);
   for (const t of world.terrain) t.level(world.ground.paths);   // every road, lane and track now laid: none runs under a rise in the ground
+  // the heights are bare: no lowland tree or bush stands drawn on the upper slopes or on the snow (the range reads as high as it is)
+  { const up = (o) => { let z = 0; for (const t of world.terrain) z = Math.max(z, t.heightOn(o.x, o.y), t.heightOn(o.x, o.y - 14)); return z; };
+    world.objects = world.objects.filter((o) => !((o.type === "forest" || o.type === "bush") && !o.square && up(o) > 62 + (hashInt(Math.round(o.x) * 31 + Math.round(o.y)) % 30))); }
   return world;
 }
 // No road, street, lane or track crosses a wall except through a gate: with every wall standing (a town's rings, its
@@ -6543,11 +6651,33 @@ addEventListener("keyup", (e) => keys.delete(e.key));
 function litBlobs(sp) {   // the lit panes gathered into windows: [x, y, size] in world units from the sprite's corner
   if (sp.litB) return sp.litB;
   const k = sp.w / sp.c.width, cells = new Map();
-  for (const [x, y, n] of sp.lit) { const key = Math.floor(x * k / 5) + "," + Math.floor(y * k / 7); const c = cells.get(key) || { x: 0, y: 0, n: 0 }; c.x += (x + n / 2) * k * n; c.y += y * k * n; c.n += n; cells.set(key, c); }
+  sp.litW = new Uint16Array(sp.lit.length);   // which window each run of panes belongs to
+  sp.lit.forEach(([x, y, n], j) => { const key = Math.floor(x * k / 5) + "," + Math.floor(y * k / 7); const c = cells.get(key) || { x: 0, y: 0, n: 0, i: cells.size }; c.x += (x + n / 2) * k * n; c.y += y * k * n; c.n += n; cells.set(key, c); sp.litW[j] = c.i; });
   return (sp.litB = [...cells.values()].map((c) => [c.x / c.n, c.y / c.n, Math.sqrt(c.n) * k]));
 }
+// Not every window is lit. Each house keeps its own hours (some are abed by nine, a few sit up past one, and the early
+// risers light a candle before dawn); while it is up, most of its windows are lit but not all, and after it has gone to bed
+// the odd one still shows a rushlight. So a town at dusk is all alight, at eleven about a third of it, and in the small
+// hours only a window here and there. Taverns keep theirs till they shut at midnight.
+const WIN_TONE = ["255,196,112", "255,208,138", "255,180,96", "255,220,160"];
+function houseUp(o, h) {   // 0..1: how far this house is from its bed (fading over a few minutes either side)
+  const u = (hashInt(Math.round(o.x) * 7919 + Math.round(o.y) * 104729 + 17) % 10007) / 10007, hh = h < 12 ? h + 24 : h;   // (the night as 12..36)
+  if (/tavern|inn/.test(o.id || "")) return hh < 24.2 ? 1 : Math.max(0, 1 - (hh - 24.2) * 3);
+  const bed = 20.3 + 5.2 * Math.pow(u, 1.35), rise = 28.6 + 2.6 * ((u * 7.3) % 1);   // to bed between a quarter past eight and half past one; up between half past four and seven
+  return Math.max(0, Math.min(1, Math.max((bed - hh) * 5, (hh - rise) * 5)));
+}
+function windowsLit(o, sp, h) {   // per window of this house: how bright (0 dark)
+  const bl = litBlobs(sp), n = bl.length, hs = Math.round(o.x) * 31 + Math.round(o.y) * 1009;
+  const out = o._wl && o._wl.length === n ? o._wl : (o._wl = new Float32Array(n));
+  const up = houseUp(o, h), church = /church|chapel|cathedral/.test(o.id || "");
+  for (let i = 0; i < n; i++) {
+    const r = (hashInt(hs + i * 7919) % 1009) / 1009;
+    out[i] = church ? (r < 0.3 ? 0.8 : 0) : r < 0.68 ? up : r > 0.93 ? Math.max(up, 0.75) : 0;   // two windows in three while the house is up; the odd one burns all night
+  }
+  return out;
+}
 function nightLights(g, list, spriteOf, k, tnow, gt, ss) {
-  const a = Math.min(1, k * 1.3), wet = Math.max(0, weather.k), haze = 1 + 0.3 * wet, snow = ss === "winter";
+  const a = Math.min(1, k * 1.3), wet = Math.max(0, weather.k), haze = 1 + 0.3 * wet, snow = ss === "winter", hnow = hour();
   // on snow the light carries: wider, paler pools, a little glitter in them; on rain-wet ground each light throws a
   // long wavering streak down towards the viewer, as on a wet street
   const pool = snow ? 1.35 : 1, sheen = !snow && wet > 0.3 ? Math.min(1, (wet - 0.3) * 2) : 0;
@@ -6571,15 +6701,15 @@ function nightLights(g, list, spriteOf, k, tnow, gt, ss) {
     if (o.type === "building" && !o.cons) {   // windows: the panes themselves, then a soft bloom
       const sp = spriteOf(o); if (!sp || !sp.lit || !sp.c.width) continue;
       const x = o.x + sp.ox, y = o.y + sp.oy, kk = sp.w / sp.c.width, fl = 0.9 + 0.1 * Math.sin(tnow * 1.3 + o.x * 0.07);
-      g.globalAlpha = a * 0.95 * fl; g.fillStyle = "rgb(255,196,112)";
-      for (const [rx, ry, n] of sp.lit) g.fillRect(x + rx * kk, y + ry * kk, n * kk, kk);
-      g.globalAlpha = a * (0.3 - 0.08 * wet) * fl;
-      const bl = litBlobs(sp);
-      for (const [bx, by, r] of bl) { const R = (3 + r * 1.6) * haze; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
-      if (snow || sheen) for (const [bx, by, r] of bl) {   // the window's light spilt on the snow (or the wet) below it
+      const bl = litBlobs(sp), wl = windowsLit(o, sp, hnow), lw = sp.litW;
+      g.fillStyle = "rgb(" + WIN_TONE[hashInt(Math.round(o.x) * 13 + Math.round(o.y) * 7) % WIN_TONE.length] + ")";
+      for (let j = 0; j < sp.lit.length; j++) { const w = wl[lw[j]]; if (w <= 0.02) continue; const q = sp.lit[j]; g.globalAlpha = a * 0.95 * fl * w; g.fillRect(x + q[0] * kk, y + q[1] * kk, q[2] * kk, kk); }
+      for (let j = 0; j < bl.length; j++) { if (wl[j] <= 0.02) continue; const [bx, by, r] = bl[j], R = (3 + r * 1.6) * haze; g.globalAlpha = a * (0.3 - 0.08 * wet) * fl * wl[j]; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
+      if (snow || sheen) for (let j = 0; j < bl.length; j++) {   // the window's light spilt on the snow (or the wet) below it
+        if (wl[j] <= 0.02) continue; const [bx, by, r] = bl[j];
         if (y + by < o.y - 30) continue;   // (only the ground-floor windows reach the ground)
         const gx = x + bx, gy = Math.min(o.y + 2, y + by + 8), Rw = (4 + r * 2) * pool;
-        g.globalAlpha = a * (snow ? 0.2 : 0.12 * sheen) * fl; g.drawImage(gt, gx - Rw, gy - Rw * 0.22, 2 * Rw, Rw * 0.44);
+        g.globalAlpha = a * (snow ? 0.2 : 0.12 * sheen) * fl * wl[j]; g.drawImage(gt, gx - Rw, gy - Rw * 0.22, 2 * Rw, Rw * 0.44);
         if (sheen) streak(gx, gy, 8, 1.2 + r * 0.4, a * 0.3 * sheen);
       }
     } else if (o.type === "lamp") {   // lamplight: halo, shaft and pool
