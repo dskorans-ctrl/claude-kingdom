@@ -3253,7 +3253,7 @@ function addHomesteads(world, S, waters, roadPts, loose, O, place, K) {   // (K:
   const sites = [];   // the next few plots new towns would take, in the order they would take them: kept clear
   for (const c of landSites()) {
     if (sites.length >= 6) break;
-    if ([...place.values()].every((q) => landGd(c.p, q.p) >= 1300) && sites.every((q) => landGd(c.p, q) >= 900)) sites.push(c.p);
+    if ([...place.values()].every((q) => (q.prov || 0) !== (world.prov || 0) || landGd(c.p, q.p) >= 1300) && sites.every((q) => landGd(c.p, q) >= 900)) sites.push(c.p);
   }
   for (let k = 0; k < sites.length; k++) sites[k] = V(sites[k].x - O.x, sites[k].y - O.y);
   const homes = [], camps = [];
@@ -5353,17 +5353,26 @@ const townReach = (() => { const memo = new Map(); return (v) => {   // the room
 // Towns founded before plots were sized for the grown town keep the spots they had then (by a hash of the project's
 // key: [x, y, plot radius]), so they stay where the land, its rivers and its roads were laid round them
 let PINNED = {};   // filled from layout.json (see loadLayout); a new install has none
-// ---- provinces. The land is far wider than one map can hold, so it is shown a province at a time: the home province
-// in the middle (HOME: the land's x from and to; an install whose founded towns already reach further has its own, in
-// layout.json), and beyond it bands PROV_W wide to the east (1, 2, ...) and west (-1, -2, ...). Each is a map of its
-// own (its own world, ground and scene). A town belongs to the province its centre stands in; a new town only takes a
-// plot whose whole grown reach, and its fields, lie inside one province, so no town ever spans a seam.
-const PROV_W = 8400, SEAM_PAD = 100;
-let HOME = [-4200, 4200];
-const provOf = (x) => (x < HOME[0] ? -Math.ceil((HOME[0] - x) / PROV_W) : x >= HOME[1] ? Math.floor((x - HOME[1]) / PROV_W) + 1 : 0);
-const provSpan = (k) => { const m = LAND.ext - 500, s = k === 0 ? HOME : k > 0 ? [HOME[1] + (k - 1) * PROV_W, HOME[1] + k * PROV_W] : [HOME[0] + k * PROV_W, HOME[0] + (k + 1) * PROV_W]; return [Math.max(-m, s[0]), Math.min(m, s[1])]; };
-const inProvince = (p, r) => { const [a, b] = provSpan(provOf(p.x)); return p.x - r * 1.2 - SEAM_PAD >= a && p.x + r * 1.2 + SEAM_PAD <= b; };
-const provName = (k) => (k === 0 ? "Home province" : (Math.abs(k) === 1 ? (k > 0 ? "East" : "West") : (Math.abs(k) === 2 ? "Far " : "Furthest ") + (k > 0 ? "east" : "west")) + " province");
+// ---- provinces. The kingdom is far wider than one map can hold, so it is shown a province at a time: the home
+// province in the middle (HOME: the land's x from and to; an install whose founded towns already reach further has its
+// own, in layout.json), then province 1 to its east and -1 to its west (what is left of the land on that side), and
+// beyond those as many more as the towns need (2, -2, 3, ...), each a stretch of the land PROV_W wide. The land itself
+// ends, so those far provinces each show a stretch of it of their own choosing, with their own towns, rivers bent
+// through them, roads and woods. Each province is a map of its own (its own world, ground and scene). A town belongs
+// to one province and its whole grown reach lies inside it, so no town ever spans a seam; when no plot is left in the
+// provinces there are, the next one out is opened (east, then west, turn about), so every town has a place.
+const PROV_W = 16800, PROV_MIN = 6000, SEAM_PAD = 100, PROV_MAX = 200;
+let HOME = [-8400, 8400];
+const provOf = (x) => (x < HOME[0] ? -1 : x >= HOME[1] ? 1 : 0);   // (of a spot on the land itself: a pinned town's)
+const provSpan = (() => { const memo = new Map(); return (k) => {
+  if (k === 0) return HOME;
+  const key = k + "|" + HOME; if (memo.has(key)) return memo.get(key);
+  const m = LAND.ext - 500, adj = k === 1 ? [HOME[1], Math.min(m, HOME[1] + PROV_W)] : k === -1 ? [Math.max(-m, HOME[0] - PROV_W), HOME[0]] : null;
+  let s = adj;
+  if (!s || s[1] - s[0] < PROV_MIN) { const idx = Math.max(0, Math.abs(k) - 2) * 2 + (k < 0 ? 1 : 0), a = -m + Math.floor(((0.31 + idx * 0.618034) % 1) * (2 * m - PROV_W) / 30) * 30; s = [a, a + PROV_W]; }   // (each a good way along the land from the one before)
+  memo.set(key, s); return s;
+}; })();
+const provName = (k) => { const n = Math.abs(k), w = k > 0 ? "east" : "west"; return k === 0 ? "Home province" : n === 1 ? (k > 0 ? "East" : "West") + " province" : (["Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"][n - 2] || n + "th") + " " + w + " province"; };
 // how many towns stand in each province; and the next province that holds a town, going west (-1) or east (1) from k
 function provCounts() { const m = new Map(); for (const q of placeVillages(settlementList()).values()) m.set(q.prov, (m.get(q.prov) || 0) + 1); return m; }
 function provNext(k, dir) { let best = null; for (const j of provCounts().keys()) if ((j - k) * dir > 0 && (best == null || (j - best) * dir < 0)) best = j; return best; }
@@ -5380,30 +5389,40 @@ function placeVillages(list) {
   const reach = order.map((v) => Math.ceil(townReach(v) / 100) * 100);   // in steps, so a town only moves when it outgrows its plot
   const sig = order.map((v, i) => v.key + "@" + reach[i]).join("|") + "|" + HOME;
   if (PLACED.sig === sig) return PLACED.map;
-  const cands = landSites(), taken = [], map = new Map();
-  const free = (c, r) => taken.every((q) => landGd(c, q.p) >= r + q.r + LAND.gap);
-  const freeIn = (c, r) => inProvince(c, r) && free(c, r);   // (a new town: free, and all of it in one province)
-
-  let full = false;
+  const cands = landSites(), map = new Map(), takenIn = new Map(), candsIn = new Map(), failed = new Map();
+  const taken = (k) => { let t = takenIn.get(k); if (!t) takenIn.set(k, (t = [])); return t; };
+  // a province's own plots, best first: the home province's and its neighbours' as the land ranks them (nearest the
+  // middle of the kingdom), a far province's from its own middle outward
+  const plots = (k) => { let c = candsIn.get(k); if (c) return c; const [a, b] = provSpan(k), mid = (a + b) / 2;
+    c = cands.filter((q) => q.p.x >= a && q.p.x <= b);
+    if (Math.abs(k) > 1) c = c.map((q) => [Math.hypot((q.p.x - mid) / 2.2, q.p.y - 150) + (q.cost - Math.hypot(q.p.x / 2.2, q.p.y - 150)), q]).sort((x, y) => x[0] - y[0]).map((e) => e[1]);
+    candsIn.set(k, c); return c; };
   const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
-  for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river), ...(P[3] ? { kind: P[3] } : {}) }); }
+  for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y), k = provOf(p.x); taken(k).push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river), ...(P[3] ? { kind: P[3] } : {}), prov: k }); }
   order.forEach((v, i) => {
-    if (full || pin(v)) return;
+    if (pin(v)) return;
     // a port takes a plot on the shore, a mountain town one under the peaks, a river town one on a river, if one is free;
     // every other town (and those when none is) an ordinary plot, never one kept for a port or a mountain town
     const want = styleIntent(v), fits = (q) => want === "port" ? q.coast : want === "mountain" ? q.hill : want === "river" ? q.river && !q.coast && !q.hill : false;
-    let c = null;
-    if (want === "port" || want === "mountain") {   // right on the shore; as far in under the mountains as a plot goes
-      const ok = cands.filter((q) => fits(q) && freeIn(q.p, reach[i]));
-      c = ok.length ? ok.reduce((b, q) => (want === "port" ? q.sf - q.cost / 40 > b.sf - b.cost / 40 : q.hd + q.cost / 40 < b.hd + b.cost / 40) ? q : b) : null;
-    } else if (want) c = cands.find((q) => fits(q) && freeIn(q.p, reach[i]));
-    const kind = c ? want : null;
-    if (!c) c = cands.find((q) => !q.coast && !q.hill && freeIn(q.p, reach[i]));
-    if (!c) { full = true; return; }
-    taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river, kind });
+    const r = reach[i];
+    // the provinces in turn, from home outward (east, then west): the first with a plot free for it, all of it inside
+    for (let n = 0; n < PROV_MAX; n++) {
+      const k = n === 0 ? 0 : n % 2 ? (n + 1) / 2 : -n / 2, [a, b] = provSpan(k), T = taken(k), cs = plots(k);
+      const fk = k + "|" + (want || ""); if (failed.has(fk) && r >= failed.get(fk)) continue;   // (a smaller town found no room here already)
+      const freeIn = (c) => c.x - r * 1.2 - SEAM_PAD >= a && c.x + r * 1.2 + SEAM_PAD <= b && T.every((q) => landGd(c, q.p) >= r + q.r + LAND.gap);
+      let c = null;
+      if (want === "port" || want === "mountain") {   // right on the shore; as far in under the mountains as a plot goes
+        const ok = cs.filter((q) => fits(q) && freeIn(q.p));
+        c = ok.length ? ok.reduce((b2, q) => (want === "port" ? q.sf - q.cost / 40 > b2.sf - b2.cost / 40 : q.hd + q.cost / 40 < b2.hd + b2.cost / 40) ? q : b2) : null;
+      } else if (want) c = cs.find((q) => fits(q) && freeIn(q.p));
+      const kind = c ? want : null;
+      if (!c) c = cs.find((q) => !q.coast && !q.hill && freeIn(q.p));
+      if (!c) { failed.set(fk, r); continue; }
+      T.push({ p: c.p, r }); map.set(v.key, { p: c.p, river: c.river, kind, prov: k });
+      break;
+    }
   });
-  map.unplaced = order.filter((v) => !map.has(v.key)).length;   // the land is full: these have no spot (said on the title)
-  for (const q of map.values()) q.prov = provOf(q.p.x);
+  map.unplaced = order.filter((v) => !map.has(v.key)).length;   // (none, short of PROV_MAX provinces all full)
   PLACED = { sig, map };
   return map;
 }
@@ -5416,7 +5435,7 @@ async function loadLayout() {
   try { const r = await fetch("layout.json", { cache: "no-store" }); if (r.ok) { const j = await r.json(); PINNED = j.pinned || {}; HAND = j.hand || null;
     // the home province holds every town founded before there were provinces: as wide as the map was then
     const xs = Object.values(PINNED).map((q) => q[0]);
-    HOME = Array.isArray(j.home) && j.home.length === 2 ? [+j.home[0], +j.home[1]] : [Math.min(-4200, ...xs.map((x) => x - LAND.res * 1.2 - 1000)), Math.max(4200, ...xs.map((x) => x + LAND.res * 1.2 + 1000))]; } } catch (e) { /* none */ }
+    HOME = Array.isArray(j.home) && j.home.length === 2 ? [+j.home[0], +j.home[1]] : [Math.min(-8400, ...xs.map((x) => x - LAND.res * 1.2 - 1000)), Math.max(8400, ...xs.map((x) => x + LAND.res * 1.2 + 1000))]; } } catch (e) { /* none */ }
 }
 let HANDW = null;
 function landWaters(L) {
@@ -6563,7 +6582,7 @@ function sceneFor(m, k, progress) {
   if (inflight.has(key)) return inflight.get(key);
   const pr = buildScene(m, k, progress).then((W2) => {
     inflight.delete(key);
-    if (W2) { W2.season = seasonKey(); sceneCache.set(key, W2); for (const old of [...sceneCache.keys()]) { if (sceneCache.size <= 4) break; if (sceneCache.get(old) !== world) sceneCache.delete(old); } }
+    if (W2) { W2.season = seasonKey(); sceneCache.set(key, W2); for (const old of [...sceneCache.keys()]) { if (sceneCache.size <= 2) break; const Wo = sceneCache.get(old); if (Wo !== world && Wo !== W2) { sceneCache.delete(old); freeWorld(Wo); } } }   // (two maps kept: each province is as big as the whole map once was)
     return W2;
   });
   inflight.set(key, pr);
