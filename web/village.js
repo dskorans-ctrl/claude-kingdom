@@ -354,8 +354,30 @@ function fillKingdoms() {
   const op = document.createElement("option"); op.value = "new"; op.textContent = "+ New kingdom"; kingdomEl.appendChild(op);
   kingdomEl.value = String(curKingdom().id);
 }
+// ---- pennants: every walled town flies its own colours from its towers, gates and wall-walks. The colours are heraldic
+// tinctures, some parted of two; a town's are its own by a steady hash of the town, until the owner picks others in the
+// town's panel. The pick is kept by the village server with the kingdoms (the owner's own data, never published), or in
+// this browser where the server cannot keep it.
+const PENNANTS = [["#c22a2e"], ["#2a5fb8"], ["#278a48"], ["#e0ae26"], ["#8a3fb0"], ["#26221f"], ["#eee8d6"], ["#d5701f"],
+  ["#c22a2e", "#eee8d6"], ["#2a5fb8", "#e0ae26"], ["#278a48", "#eee8d6"], ["#26221f", "#e0ae26"], ["#8a3fb0", "#e0ae26"], ["#2a5fb8", "#eee8d6"], ["#c22a2e", "#e0ae26"], ["#278a48", "#e0ae26"]];
+const PENNANT_NAMES = ["Red", "Blue", "Green", "Gold", "Purple", "Black", "White", "Orange", "Red and white", "Blue and gold", "Green and white", "Black and gold", "Purple and gold", "Blue and white", "Red and gold", "Green and gold"];
+let pennantPick = {};   // town key -> its place in PENNANTS, where the owner has chosen
+const penIdx = new Map();
+const pennantOf = (key) => { let i = penIdx.get(key); if (i == null) { const c = pennantPick[key]; i = Number.isInteger(c) && c >= 0 && c < PENNANTS.length ? c : hashStr("pennant:" + key) % PENNANTS.length; penIdx.set(key, i); } return i; };
+const penLocal = () => { try { const o = JSON.parse(localStorage.getItem("kv-pennants") || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } };
+async function setPennant(key, i) {
+  pennantPick[key] = i; penIdx.clear(); refreshUI();   // (the pennants are drawn afresh every frame: they change colour at once)
+  if (SIM) return;   // a test kingdom's towns are not the owner's: nothing kept
+  let kept = false;
+  try {
+    const r = await fetch("kingdoms/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pennant: { key, colour: i } }) });
+    if (r.ok) { const res = await r.json(); kept = !!(res.pennants && res.pennants[key] === i); if (kept) kingdoms.pennants = res.pennants; }
+  } catch (e) { /* no server: kept here */ }
+  try { const l = penLocal(); if (kept) delete l[key]; else l[key] = i; localStorage.setItem("kv-pennants", JSON.stringify(l)); } catch (e) { /* private browsing: kept for this visit */ }
+}
 async function loadKingdoms() {
   try { const r = await fetch("kingdoms.json", { cache: "no-store" }); if (r.ok) kingdoms = await r.json(); } catch (e) { /* keep Kingdom 1 */ }
+  pennantPick = { ...penLocal(), ...(kingdoms.pennants || {}) }; penIdx.clear();
   if (!kingdoms.kingdoms.some((k) => k.id === kingdomId)) kingdomId = kingdoms.kingdoms[0].id;
   fillKingdoms();
 }
@@ -3191,10 +3213,10 @@ function emitTown(world, town, cx, cy, key) {
         const n = Math.max(1, Math.ceil((s1 - s0) * len / 22));
         for (let j = 0; j < n; j++) { const q0 = at(s0 + (s1 - s0) * j / n), q1 = at(s0 + (s1 - s0) * (j + 1) / n); world.objects.push({ type: "wall", kind: fort ? "fort" : kind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: key }); }
       }
-      for (const [c0, c1] of cuts) for (const t of [c0, c1]) { const p = at(Math.max(0, Math.min(1, t))); world.objects.push({ type: "tower", kind, tall: fort, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
+      for (const [c0, c1] of cuts) for (const t of [c0, c1]) { const p = at(Math.max(0, Math.min(1, t))); world.objects.push({ type: "tower", kind, tall: fort ? 2 : false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
       const pv = local[i];
-      if (!pv.bank || pv.end) world.objects.push({ type: "tower", kind, tall: !pv.bank || fort, x: a.x, y: a.y + 2 });
-      if (fort && len > 150 && !cuts.length) { const p = at(0.5); world.objects.push({ type: "tower", kind, tall: true, x: p.x, y: p.y + 1 }); }   // a fortress wall: great towers all along it
+      if (!pv.bank || pv.end) world.objects.push({ type: "tower", kind, tall: fort ? 2 : !pv.bank, x: a.x, y: a.y + 2 });
+      if (fort && len > 150 && !cuts.length) { const p = at(0.5); world.objects.push({ type: "tower", kind, tall: 2, x: p.x, y: p.y + 1 }); }   // a fortress wall: great towers all along it
       top = Math.min(top, a.y - WALL_H - 60);
     }
   };
@@ -5068,7 +5090,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
       const nn = Math.max(1, Math.ceil((s1 - s0) * len / 22));
       for (let j = 0; j < nn; j++) { const q0 = at(s0 + (s1 - s0) * j / nn), q1 = at(s0 + (s1 - s0) * (j + 1) / nn); world.objects.push({ type: "wall", kind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: st.key, ward: true }); }
     }
-    world.objects.push({ type: "tower", kind, tall: mk.stage >= 2, x: a.x, y: a.y + 2 });
+    world.objects.push({ type: "tower", kind, tall: mk.stage >= 4 ? 2 : mk.stage >= 2, x: a.x, y: a.y + 2 });   // (round the high castle: great towers, crenellated)
     world.glows.push({ x: a.x, y: a.y - 12, s: 0.6 });
     if (i === 0) {
       const g = at(0.5), dir = V((b.x - a.x) / len, (b.y - a.y) / len);
@@ -6528,7 +6550,7 @@ class Villager {
 
 // ------------------------------------------------------------ app state
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
-const ui = { t1: document.getElementById("t1"), t2: document.getElementById("t2"), clock: document.getElementById("clock"), info: document.getElementById("info"),
+const ui = { t1: document.getElementById("t1"), t2: document.getElementById("t2"), clock: document.getElementById("clock"), info: document.getElementById("info"), infotext: document.getElementById("infotext"), pens: document.getElementById("pens"),
   back: document.getElementById("back"), hint: document.getElementById("hint"), labels: document.getElementById("labels"), pw: document.getElementById("pw"), pe: document.getElementById("pe") };
 let world = null, mode = "overview", villageKey = "", sig = "";
 let PROV = 0;   // the province on show (see provSpan)
@@ -7047,7 +7069,17 @@ function refreshUI() {
       rows.push(...wrapRow("Next", `${nx.name} at ${fmtTokens(nx.at)}`), ["", `${"█".repeat(n)}${"░".repeat(12 - n)} ${Math.floor(f * 100)}%`]);
       if (nx.then) rows.push(...wrapRow("Then", `${nx.then.name} at ${fmtTokens(nx.then.at)}`)); }
       const also = alsoNext(v); if (also) rows.push(...wrapRow("Also", also)); }
-    ui.info.textContent = rows.map(([k, val]) => k.padEnd(17) + val).join("\n");
+    (ui.infotext || ui.info).textContent = rows.map(([k, val]) => k.padEnd(17) + val).join("\n");
+    if (ui.pens) {   // a walled town: its pennant, and the colours it may fly instead
+      const on = !!(st && st.walled && !v.outskirts), cur = on ? pennantOf(villageKey) : -1;
+      ui.pens.hidden = !on;
+      if (on && ui.pens._key !== villageKey + "|" + cur) {
+        ui.pens._key = villageKey + "|" + cur;
+        if (!ui.pens.firstChild) { const l = document.createElement("span"); l.textContent = "Pennant"; ui.pens.appendChild(l); const row = document.createElement("div"); row.className = "sw"; ui.pens.appendChild(row);
+          PENNANTS.forEach((c, i) => { const b = document.createElement("button"); b.dataset.i = i; b.title = PENNANT_NAMES[i]; b.setAttribute("aria-label", PENNANT_NAMES[i] + " pennant"); b.style.background = c[1] ? `linear-gradient(${c[0]} 50%, ${c[1]} 50%)` : c[0]; row.appendChild(b); }); }
+        for (const b of ui.pens.querySelectorAll("button")) { const sel = +b.dataset.i === cur; b.classList.toggle("on", sel); b.setAttribute("aria-pressed", sel ? "true" : "false"); }
+      }
+    }
     ui.info.style.display = "block"; ui.back.style.display = "block";
     ui.hint.textContent = "Zoom out (or Esc) for the kingdom map  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
   }
@@ -7070,6 +7102,7 @@ function syncProvinces() {
     if (list._key !== key) { list._key = key; list.textContent = ""; for (const v of there.slice(0, 12)) { const b = document.createElement("button"); b.textContent = v.name; b.dataset.key = v.key; list.appendChild(b); } if (n > 12) { const m = document.createElement("span"); m.textContent = `and ${n - 12} more`; list.appendChild(m); } }
   }
 }
+if (ui.pens) ui.pens.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b || !villageKey) return; b.blur(); setPennant(villageKey, +b.dataset.i); });
 for (const [el, dir] of [[ui.pw, -1], [ui.pe, 1]]) if (el) el.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; b.blur(); if (b.dataset.key) enterVillage(b.dataset.key); else goProvince(provNext(PROV, dir)); });
 // a long line of the panel, broken over as many rows as it needs
 function wrapRow(k, text, w = 34) {
@@ -7401,6 +7434,108 @@ function drawGreen(g, o, sp, x, y, img = sp.c, ox = sp.ox, oy = sp.oy, w = sp.w,
   if (k === 1 && !fx) { g.drawImage(img, x + ox, y + oy, w, h); return; }
   g.save(); g.translate(x, y); g.scale(fx ? -k : k, k); g.drawImage(img, ox, oy, w, h); g.restore();
 }
+// ---- the pennants of a walled town: one on every tower, gatehouse and keep tower (from the poles their models carry),
+// and one on every third length of wall, on a pole of its own on the wall-walk. Found once for a world; flown every
+// frame, in the town's colours, streaming downwind (to the right, as the smoke drifts) and harder in a storm.
+const WALL_WALK = { wood: 20, stone: 24, fort: 33 };
+function tagPennants(W) {
+  W.penN = W.objects.length;
+  const G = 128, grid = new Map(), cnt = new Map(), list = [];
+  for (const o of W.objects) {
+    if (o.type !== "wall" || o.town == null) continue;
+    const k = Math.floor(o.x / G) * 8192 + Math.floor(o.y / G); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(o);
+    const i = cnt.get(o.town) | 0; cnt.set(o.town, i + 1);
+    o.pt = o.town; o.pf = null;
+    if (i % 3 === 1 && Math.abs(o.pb.x - o.pa.x) + Math.abs(o.pb.y - o.pa.y) > 9) { o.pf = [[(o.pa.x + o.pb.x) / 2, (o.pa.y + o.pb.y) / 2 - (WALL_WALK[o.kind] || 24) - 10, 0.72]]; list.push(o); }
+  }
+  for (const o of W.objects) {
+    if (o.type !== "tower" && o.type !== "gatehouse" && !(o.type === "building" && o.id === "keep")) continue;
+    let t = o.type === "building" ? o.town : null;
+    if (t == null) {   // a tower is its nearest wall's town's
+      let bd = 70 * 70; const gx = Math.floor(o.x / G), gy = Math.floor(o.y / G);
+      for (let i = gx - 1; i <= gx + 1; i++) for (let j = gy - 1; j <= gy + 1; j++) for (const w of grid.get(i * 8192 + j) || []) { const d = (w.x - o.x) ** 2 + (w.y - o.y) ** 2; if (d < bd) { bd = d; t = w.town; } }
+    }
+    o.pt = t; o.pf = undefined; if (t != null) list.push(o);
+  }
+  W.flown = list;
+}
+// For the close view the cloth is painted once for each colour (and each strength of wind) as a strip of frames, one
+// turn of its wave, and a pennant is a single blit of the frame its own place in the wave has come to.
+const PEN_FR = 16, PEN_OX = 1, PEN_OY = 4.5, penStrips = new Map();   // (a frame is 16 units square, the pole's head PEN_OX, PEN_OY into it)
+let penPhase = 0;
+function pennantStrip(ci, lv, PEN_K) {   // PEN_K: pixels to the unit
+  const key = ci * 4 + lv + PEN_K * 1000; let c = penStrips.get(key); if (c) return c;
+  const PEN_W = Math.round(16 * PEN_K), PEN_H = PEN_W;
+  c = document.createElement("canvas"); c.width = PEN_W * PEN_FR; c.height = PEN_H; penStrips.set(key, c); c.fw = PEN_W;
+  const g = c.getContext("2d"), col = PENNANTS[ci], k = lv / 2, A = 0.75 + 0.75 * k, droop = 0.16 - 0.13 * Math.min(1, k * 1.5), L = 13, h = 5.6;
+  for (let i = 0; i < PEN_FR; i++) {
+    const th = i / PEN_FR * Math.PI * 2, a = Math.sin(th), b = Math.sin(2 * th + 1.3), my = h * 0.5 + a * 0.85 * A + L * droop * 0.35, ty = h * 0.5 + (a * 0.5 + b) * 1.25 * A + L * droop, mx = L * 0.5;
+    g.setTransform(PEN_K, 0, 0, PEN_K, i * PEN_W + PEN_OX * PEN_K, PEN_OY * PEN_K);
+    const edge = (half) => { g.beginPath(); if (half) { g.moveTo(0, h * 0.5); g.quadraticCurveTo(mx, my + h * 0.02, L, ty); } else { g.moveTo(0, 0); g.quadraticCurveTo(mx, my - h * 0.46, L, ty); } g.quadraticCurveTo(mx, my + h * 0.46, 0, h); g.closePath(); };
+    edge(0); g.fillStyle = col[0]; g.fill();
+    if (col[1]) { edge(1); g.fillStyle = col[1]; g.fill(); }   // parted of two: the lower half
+    g.save(); edge(0); g.clip();   // the fold of the wave: a soft shade running down the cloth, a light beside it
+    const fx = L * (0.5 + 0.3 * Math.cos(th));
+    g.fillStyle = "rgba(0,0,0,0.2)"; g.fillRect(fx - 1.3, -6, 2.2, 20); g.fillStyle = "rgba(255,255,255,0.16)"; g.fillRect(fx + 1.6, -6, 1.8, 20);
+    g.restore();
+    edge(0); g.strokeStyle = "rgba(20,14,10,0.45)"; g.lineWidth = 0.3; g.stroke();
+  }
+  return c;
+}
+function pennantWind(dt, view) {
+  const k = Math.max(0, Math.min(1, weather.k || 0));
+  penPhase = (penPhase + Math.min(0.1, dt || 0) * (5.2 + 3.6 * k) / (Math.PI * 2)) % 4096;
+  return { ph: penPhase, lv: Math.round(k * 2), x0: view.x - 40, x1: view.x + view.w + 4, y0: view.y - 30, y1: view.y + view.h + 14 };
+}
+// where an object's pennants fly from, in the world (kept on it once its sprite has told us; a wall's are its own)
+function pennantsAt(o, sp) {
+  if (o.pf !== undefined || o.cons) return o.cons ? null : o.pf;
+  if (!sp || !sp.flags) return null;
+  return (o.pf = sp.flags.length ? sp.flags.map((f) => [o.x + f[0], o.y + f[1], f[2]]) : null);
+}
+// an object's own pennants, drawn straight after it (so whatever stands in front of it hides them as it should)
+function flyPennants(g, o, sp, w) {
+  const pf = pennantsAt(o, sp); if (!pf) return;
+  const strip = pennantStrip(pennantOf(o.pt), w.lv, 3), wall = o.type === "wall", fw = strip.fw;
+  for (const p of pf) {
+    const x = p[0], y = p[1]; if (x < w.x0 || x > w.x1 || y < w.y0 || y > w.y1) continue;
+    if (wall) { g.fillStyle = "#46362a"; g.fillRect(x - 0.3, y, 0.6, 10); }
+    const s = p[2], fr = Math.floor((w.ph + x * 0.059 + y * 0.037) * PEN_FR) % PEN_FR;
+    g.drawImage(strip, fr * fw, 0, fw, fw, x + 0.3 - PEN_OX * s, y + 0.4 - PEN_OY * s, 16 * s, 16 * s);
+  }
+}
+// the wide view, where the towns stand in painted tiles: the pennants of those in sight, flown over the picture, all of
+// one colour at one stroke as plain many-sided shapes (hundreds are in sight at once, and that is far the cheapest way
+// to draw so many). From far off only the towers', as flecks of the town's colour; the further off, the bigger they are
+// drawn, to be seen at all.
+const PEN_BUCKET = PENNANTS.map(() => []), PEN_POLES = [];
+function flyPennantsWide(g, W, z, ss, w) {
+  const far = z < 0.5, k = Math.min(2.4, 1.2 / z), lv = w.lv / 2, A = 0.75 + 0.75 * lv, droop = 0.16 - 0.13 * Math.min(1, lv * 1.5), ph = w.ph * Math.PI * 2;
+  for (const o of W.flown) {
+    if (o.x < w.x0 || o.x > w.x1 || o.y < w.y0 || o.y > w.y1 + 260) continue;
+    const wall = o.type === "wall"; if (far && wall) continue;
+    const pf = pennantsAt(o, o.pf === undefined && !o.cons ? spriteFor(o, ss) : null); if (!pf) continue;
+    if (wall) PEN_POLES.push(pf[0]);
+    const b = PEN_BUCKET[pennantOf(o.pt)]; for (const p of pf) b.push(p);
+  }
+  if (PEN_POLES.length) { g.fillStyle = "#46362a"; g.beginPath(); for (const p of PEN_POLES) g.rect(p[0] - 0.3, p[1], 0.6, 10); g.fill(); PEN_POLES.length = 0; }
+  for (let ci = 0; ci < PEN_BUCKET.length; ci++) {
+    const b = PEN_BUCKET[ci]; if (!b.length) continue;
+    const col = PENNANTS[ci];
+    for (let half = 0; half < (col[1] && !far ? 2 : 1); half++) {
+      g.fillStyle = col[half]; g.beginPath();
+      for (const p of b) {
+        const x = p[0] + 0.3, y = p[1] + 0.4, s = p[2] * k, L = 13 * s, h = 5.6 * s, th = ph + (p[0] * 0.059 + p[1] * 0.037) * Math.PI * 2, a = Math.sin(th), ty = y + h * 0.5 + (a * 0.5 + Math.sin(2 * th + 1.3)) * 1.25 * s * A + L * droop;
+        if (far) { g.moveTo(x, y); g.lineTo(x + L, ty); g.lineTo(x, y + h); continue; }
+        const mx = x + L * 0.5, my = y + h * 0.5 + a * 0.85 * s * A + L * droop * 0.35;
+        if (half) { g.moveTo(x, y + h * 0.5); g.lineTo(mx, my + h * 0.04); } else { g.moveTo(x, y); g.lineTo(mx, my - h * 0.36); }
+        g.lineTo(x + L, ty); g.lineTo(mx, my + h * 0.36); g.lineTo(x, y + h);
+      }
+      g.fill();
+    }
+    b.length = 0;
+  }
+}
 const STILL = new Set(["forest", "bush", "building", "wall", "tower", "gatehouse", "prop", "bridge"]);
 function objAt(o) { return o.type === "wall" ? [o.pa.x, o.pa.y] : o.type === "prop" && !o.yard ? [o.px, o.py] : [o.x, o.y]; }
 // a sharp ground patch over the part of the map in view
@@ -7649,11 +7784,14 @@ function draw(dt, dpr, vs) {
   for (const o of list) if (o.type === "lamp") { ctx.beginPath(); ctx.moveTo(o.x - 0.6, o.y); ctx.lineTo(o.x + 12, o.y + 1.6); ctx.lineTo(o.x + 12.4, o.y + 0.8); ctx.lineTo(o.x + 0.6, o.y - 0.6); ctx.fill(); ctx.fillRect(o.x + 10.5, o.y + 0.2, 3, 2); }
   ctx.globalAlpha = 1;
   // 2. the objects, back to front
+  if (world.penN !== world.objects.length) tagPennants(world);
+  const pwind = pennantWind(dt, view);
   for (const o of list) {
     if (o.type === "forest" || o.type === "bush" || o.type === "building" || o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "prop" || o.type === "bridge") {
       const sp = spriteOf(o); if (!sp) continue;
       const [x, y] = at(o, sp);
       drawGreen(ctx, o, sp, x, y);
+      if (o.pt != null) flyPennants(ctx, o, sp, pwind);
       if (o.label && cam.zoom >= 0.45) signLabel(ctx, o);
     } else if (o.type === "lamp") {
       drawLamp(ctx, o, ss);
@@ -7702,6 +7840,7 @@ function draw(dt, dpr, vs) {
       drawFig(ctx, sheet, v.row, v.pose, x, y, v.flip, ss, sharp);
     }
   }
+  if (tiled && cam.zoom >= 0.2) { A3.detail("lo"); flyPennantsWide(ctx, world, cam.zoom, ss, pwind); }
   // 2a. the people at work and the animals out in the woods, faintly again over everything, so one behind a tree's
   // crown still shows through it (drawn over itself where nothing hides it, it looks the same)
   ctx.globalAlpha = 0.38;

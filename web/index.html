@@ -39,6 +39,12 @@
   #testbar .tip { font-size: 11px; color: #c9b48a; font-style: italic; margin-top: 4px; }
   #setnow { margin-top: 10px; font-size: 12px; color: #c9b48a; font-style: italic; }
   #info { top: 14px; right: 16px; font-size: 15px; white-space: pre; font-variant-numeric: tabular-nums; display: none; }
+  #pens { display: flex; align-items: center; gap: 10px; margin-top: 7px; padding-top: 7px; border-top: 1px solid rgba(138,106,58,.55); white-space: normal; }
+  #pens[hidden] { display: none; }
+  #pens .sw { display: flex; flex-wrap: wrap; gap: 3px; max-width: 310px; }
+  #pens button { width: 16px; height: 13px; padding: 0; border: 1px solid rgba(243,230,200,.5); border-radius: 2px; cursor: pointer; }
+  #pens button:hover { transform: scale(1.2); }
+  #pens button.on { outline: 2px solid var(--gold); outline-offset: 1px; }
   #back { bottom: 16px; left: 16px; font: inherit; font-size: 16px; color: var(--ink); cursor: pointer; display: none; }
   #back:hover { color: var(--gold); background: rgba(90,68,38,.95); }
   .prov { position: fixed; top: 50%; transform: translateY(-50%); z-index: 4; }
@@ -115,7 +121,7 @@
 <div id="setup" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="setup-h"></div></div>
 <select id="kingdom" title="Kingdoms: each counts the work from its founding on"></select>
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
-<div id="info" class="panel"></div>
+<div id="info" class="panel"><div id="infotext"></div><div id="pens" hidden></div></div>
 <button id="back" class="panel">&#9664;&nbsp; Kingdom map</button>
 <div id="pw" class="prov" hidden><button class="go"><b>&#9664;&#xFE0E;</b><span></span></button><div class="towns"></div></div>
 <div id="pe" class="prov" hidden><button class="go"><b>&#9654;&#xFE0E;</b><span></span></button><div class="towns"></div></div>

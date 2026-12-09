@@ -116,9 +116,22 @@ def new_kingdom(body=None):
 
 
 def edit_kingdom(body):
-    """Rename a kingdom, or connect another service to it ("prior": its past work too, built up over a while; "new": from now on)."""
+    """Rename a kingdom, or connect another service to it ("prior": its past work too, built up over a while; "new": from now on).
+    Or, with body {pennant: {key, colour}}: keep the colour a town flies (its place in the page's palette; anything
+    else forgets the choice). Kept here with the kingdoms, in the owner's own data, for every kingdom the town is in."""
     with _klock:
         ks = load_kingdoms()
+        pen = body.get("pennant")
+        if isinstance(pen, dict):
+            key, c = pen.get("key"), pen.get("colour")
+            if isinstance(key, str) and 0 < len(key) <= 400:
+                picks = ks.setdefault("pennants", {})
+                if isinstance(c, int) and not isinstance(c, bool) and 0 <= c < 64:
+                    picks[key] = c
+                else:
+                    picks.pop(key, None)
+                _save(ks)
+            return ks, None
         k = next((x for x in ks["kingdoms"] if x["id"] == body.get("id")), None)
         if not k:
             return ks, None

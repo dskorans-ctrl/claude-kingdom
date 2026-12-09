@@ -364,7 +364,9 @@ const A3 = (() => {
 
   // ---------------------------------------------------------------- model building
   class Model {
-    constructor(seed) { this.f = []; this.seed = seed; this.chims = []; }
+    constructor(seed) { this.f = []; this.seed = seed; this.chims = []; this.flags = []; }
+    // a pole for the town's pennant: the cloth itself is flown by village.js from the pole's head, in the town's own colours (s: its size)
+    flag(u, v, z, h = 12, s = 1) { this.sbox(u - 0.3, u + 0.3, v - 0.3, v + 0.3, z, z + h, { k: "flat", c: [70, 54, 40] }, { k: "flat", c: [176, 150, 84] }); this.flags.push([u, v, z + h, s]); }
     face(pts, mat, center, o = {}) {
       let n = [0, 0, 0];
       for (let i = 0; i < pts.length; i++) {
@@ -495,21 +497,21 @@ const A3 = (() => {
         const pts = f.pts.map((p) => [p[0] * k, p[1] * k, p[2] * k]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
         m.face(pts, f.mat, [c[0] - f.n[0], c[1] - f.n[1], c[2] - f.n[2]], { dec: f.dec, zb: f.zb * k, top: f.top == null ? f.top : f.top * k, nosnow: f.nosnow, eave: f.eave, sm: f.sm && { a: f.sm.a.map((x) => x * k), b: f.sm.b.map((x) => x * k) } });
       }
-      m.anchor = this.anchor; m.chims = this.chims.map((p) => p.map((x) => x * k)); return m; }
+      m.anchor = this.anchor; m.chims = this.chims.map((p) => p.map((x) => x * k)); m.flags = this.flags.map((p) => p.map((x) => x * k)); return m; }
     rotated(deg) {   // turned about the upright through its anchor, by deg degrees (for things set at an angle, not square to the grid)
       const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), R = (p) => [p[0] * ca - p[1] * sa, p[0] * sa + p[1] * ca, p[2]], m = new Model(this.seed);
       for (const f of this.f) {
         const pts = f.pts.map(R), n = R(f.n), c = pts.reduce((q, p) => [q[0] + p[0] / pts.length, q[1] + p[1] / pts.length, q[2] + p[2] / pts.length], [0, 0, 0]);
         m.face(pts, f.mat, [c[0] - n[0], c[1] - n[1], c[2] - n[2]], { zb: f.zb, top: f.top, nosnow: f.nosnow, eave: f.eave, noshadow: f.noshadow, sm: f.sm && { a: R(f.sm.a), b: R(f.sm.b) } });
       }
-      m.anchor = this.anchor; m.chims = this.chims.map(R); return m; }
+      m.anchor = this.anchor; m.chims = this.chims.map(R); m.flags = this.flags.map((p) => [...R(p), p[3]]); return m; }
     mirror() {   // each face keeps its own outward side (mirrored), wherever it stands in the model
       const m = new Model(this.seed);
       for (const f of this.f) {
         const pts = f.pts.map((p) => [p[1], p[0], p[2]]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
         m.face(pts, f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow, eave: f.eave, sm: f.sm && { a: [f.sm.a[1], f.sm.a[0], f.sm.a[2]], b: [f.sm.b[1], f.sm.b[0], f.sm.b[2]] } });
       }
-      m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); return m; }
+      m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); m.flags = this.flags.map((p) => [p[1], p[0], p[2], p[3]]); return m; }
   }
 
   // ---------------------------------------------------------------- rasterizer
@@ -614,7 +616,8 @@ const A3 = (() => {
     const S0 = castAt(ground);
     const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
     const hub = model.hub ? ((q) => [q[0] - an[0], q[1] - an[1]])(proj(model.hub)) : null;   // where a mill's sails turn, from its anchor
-    return { c, chims, hub, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, ...S0, cast: sunCast(castAt, S0) };
+    const flags = (model.flags || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1], p[3] || 1]; });   // where its pennants fly from, from its anchor
+    return { c, chims, hub, flags, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, ...S0, cast: sunCast(castAt, S0) };
   }
 
   // ---------------------------------------------------------------- the buildings
@@ -940,8 +943,8 @@ const A3 = (() => {
     }
     if (!roofed) {   // the lord's banner on its pole above the roof
       m.box(-0.6, 0.6, -0.6, 0.6, h, h + 26, { k: "planks", c: [80, 62, 44] });
-      m.box(0.6, 11, -0.4, 0.4, h + 17, h + 25, { k: "flat", c: [158, 38, 36] }, { top: null });
-    }
+      m.flags.push([0, 0, h + 25.6, 1.25]);
+    } else m.flag(0, 0, h + 12 + k * 0.9 - 1.5, 13, 1.1);
     for (const [cu, cv] of [[-k, -k], [k, -k], [k, k], [-k, k]]) {   // corner turrets, corbelled out at the top
       m.prism(cu, cv, 3.6, 3.6, h - 10, h + 6, 8, mat); m.cone(cu, cv, 4.6, h + 6, 8, 8, { k: "slate" });
     }
@@ -950,6 +953,7 @@ const A3 = (() => {
   function setAt(m, du, dv, build) {
     const sub = new Model(m.seed + 1); build(sub);
     for (const f of sub.f) m.face(f.pts.map((p) => [p[0] + du, p[1] + dv, p[2]]), f.mat, [du, dv, 20], { dec: f.dec, zb: f.zb, top: f.top });
+    for (const p of sub.flags) m.flags.push([p[0] + du, p[1] + dv, p[2], p[3]]);
   }
   // a range of building: stone walls, a row of windows on its two visible faces, a gabled roof along its length
   function range(m, u0, u1, v0, v1, h, mat, roof, axis) {
@@ -957,16 +961,119 @@ const A3 = (() => {
     m.box(u0, u1, v0, v1, 0, h, mat, { top: null, dec: { u: row(Lv, h * 0.45), v: row(Lu, h * 0.45) } });
     m.gable(u0, u1, v0, v1, h, axis === "v" ? Lu * 0.42 : Lv * 0.42, axis, roof, 2, mat);
   }
+  // a great round tower: a battered foot, arrow slits up the shaft, a string course, and the fighting top corbelled out in
+  // two steps under its battlements, the wall-walk within them (z0: where it stands, top: the height of the walk's parapet)
+  function crownTower(m, u, v, r, z0, top, mat, pole = 15, fs = 1) {
+    const n = 12, H = top - z0, dk = { k: "stone", c: mul(mat.c, 0.8) }, lt = { k: "stone", c: mat.c.map((x) => Math.min(255, x + 10)) }, w = 2 * r * Math.sin(Math.PI / n);
+    const sl = (t, hh = 7.5) => ({ k: "slit", s: w / 2 - 1, t, w: 2, h: hh }), rp = r + 2.5, ri = r + 0.9;
+    const at = (rad, i, z) => { const a = (i / n) * Math.PI * 2 + 0.3; return [u + Math.cos(a) * rad, v + Math.sin(a) * rad, z]; };
+    m.prism(u, v, r + 2.2, r + 0.2, z0, z0 + 8, n, dk);
+    m.prism(u, v, r, r * 0.95, z0 + 8, top - 7, n, mat, { decs: { 11: [sl(z0 + H * 0.3), sl(top - 22)], 2: [sl(z0 + H * 0.36), sl(top - 25)], 0: [sl(z0 + H * 0.56, 5.5)], 1: [sl(z0 + H * 0.2, 5.5)] } });
+    m.prism(u, v, r * 0.975 + 0.5, r * 0.97 + 0.5, z0 + H * 0.47, z0 + H * 0.47 + 1.3, n, dk);      // a string course
+    m.prism(u, v, r * 0.95 + 0.8, r * 0.95 + 0.8, top - 8.6, top - 6.6, n, dk);                    // the corbel table, stepping out
+    m.prism(u, v, r + 1.7, r + 1.7, top - 6.6, top - 4.6, n, dk);
+    m.prism(u, v, rp, rp, top - 4.6, top, n, lt);                                                  // the parapet
+    for (let i = 0; i < n; i++) {
+      m.face([at(ri, i, top - 3.4), at(ri, i + 1, top - 3.4), at(ri, i + 1, top), at(ri, i, top)], dk, at(ri * 3, i + 0.5, top), { zb: top - 4, eave: false });   // its inner face, seen across the top
+      m.face([at(ri, i, top), at(ri, i + 1, top), at(rp, i + 1, top), at(rp, i, top)], lt, [u, v, top - 9], { nosnow: true });
+    }
+    m.face(Array.from({ length: n }, (_, i) => at(ri, i, top - 3.4)), { k: "stone", c: mul(mat.c, 0.6) }, [u, v, top - 20]);   // the leads of the walk
+    crenel(m, Array.from({ length: n }, (_, i) => at(rp - 0.8, i, 0).slice(0, 2)), top, lt, 4.5, 3, 4.2);
+    if (pole) m.flag(u, v, top - 3.4, pole + 3.4, fs);
+  }
+  // a stretch of curtain wall between two towers, standing on z0: a dripstone course, a walk, battlements on both edges
+  function curtain(m, u0, u1, v0, v1, z0, zt, mat, decs) {
+    const dk = { k: "stone", c: mul(mat.c, 0.8) }, walk = { k: "stone", c: mul(mat.c, 0.62) }, lt = { k: "stone", c: mat.c.map((x) => Math.min(255, x + 10)) }, alongU = u1 - u0 > v1 - v0;
+    m.box(u0, u1, v0, v1, z0, zt, mat, { top: walk, dec: decs });
+    m.box(u0 - (alongU ? 0 : 0.9), u1 + (alongU ? 0 : 0.9), v0 - (alongU ? 0.9 : 0), v1 + (alongU ? 0.9 : 0), zt - 1.8, zt, dk, { top: walk, zb: zt - 6 });
+    const L = alongU ? u1 - u0 : v1 - v0;
+    for (let s = 2; s < L - 3; s += 6) for (const e of [0, 1]) {
+      if (alongU) m.box(u0 + s, u0 + s + 3.2, e ? v1 - 0.7 : v0 - 0.9, e ? v1 + 0.9 : v0 + 0.7, zt, zt + 4.5, lt, { zb: zt - 6 });
+      else m.box(e ? u1 - 0.7 : u0 - 0.9, e ? u1 + 0.9 : u0 + 0.7, v0 + s, v0 + s + 3.2, zt, zt + 4.5, lt, { zb: zt - 6 });
+    }
+  }
+  // the outcrop a castle stands on: living rock rising steep from the ground to a level top (hw: half the top's width;
+  // the foot spreads further at the back and the sides than toward +v, where the way up is)
+  function outcrop(m, hw, H, seed, c = [128, 120, 104], dc = [104, 98, 88]) {
+    const N = 32, P = 5, lv = [[1.22, 0], [1.15, 0.36], [1.05, 0.76], [1, 1]];
+    const rr = (a) => hw / Math.pow(Math.pow(Math.abs(Math.cos(a)), P) + Math.pow(Math.abs(Math.sin(a)), P), 1 / P);
+    const R = lv.map(([k, z], q) => Array.from({ length: N }, (_, i) => {
+      const a = i / N * Math.PI * 2 + 0.1, toV = Math.max(0, Math.sin(a)), kk = 1 + (k - 1) * (1 - 0.6 * toV) * (q < 3 ? 0.55 + 0.62 * hash(seed + i * 3, 11 + q) : 1), r = rr(a) * kk;
+      return [Math.cos(a) * r, Math.sin(a) * r, z * H * (q && q < 3 ? 0.88 + 0.24 * hash(seed + i, 5 + q) : 1)]; }));
+    const core = [0, 0, -hw * 0.5], o = { sm: { a: core, b: core }, eave: false, zb: -9 };
+    for (let q = 0; q + 1 < R.length; q++) for (let i = 0; i < N; i++) { const j = (i + 1) % N, k = 0.9 + 0.2 * hash(seed + i * 5 + q, 7 + i);
+      m.face([R[q][i], R[q][j], R[q + 1][j], R[q + 1][i]], { k: "rock", c: (hash(seed + i * 3, q * 11) < 0.3 ? dc : c).map((x) => Math.round(x * k)), tz: 2 }, [0, 0, 0], o); }
+    m.face(R[R.length - 1], { k: "rock", c, tz: 2 }, [0, 0, -20], { eave: false, zb: -9 });
+  }
+  // The high castle (the keep's last stage), on its rock: tall round towers with corbelled fighting tops at three corners
+  // and midway along one wall, a shorter round tower under a conical roof at the fourth, high curtain walls with
+  // battlements between them, a square gate keep in the wall toward +v, the hall and lodgings roofed within; and the way
+  // up to the gate: a stone stair against the rock, then a timber trestle bridge along under the wall to the gate.
+  function highCastle(m, variant) {
+    const z0 = 18, st = { k: "stone", c: [172, 164, 147] }, st2 = { k: "stone", c: [163, 155, 138] }, dk = { k: "stone", c: [130, 124, 111] }, slate = { k: "slate" }, red = { k: "tile", c: [150, 82, 62] };
+    const E = 40, T = 2.6, zt = z0 + 29, sl = (s, t, hh = 6.5) => ({ k: "slit", s, t, w: 1.7, h: hh });
+    outcrop(m, 51, z0, 930 + variant);
+    for (const [bu, bv, br, bh] of [[-60, 14, 5, 6], [57, -22, 4.5, 5], [-24, -61, 4, 4.5]]) heap(m, bu, bv, br, br * 0.8, bh, [124, 117, 102], 5 + variant, [[1, 0], [0.62, 0.6]], {});   // boulders fallen at its foot
+    m.box(-E, E, -E, E, z0, z0 + 0.3, dk, { top: { k: "stone", c: [132, 126, 112] } });   // the court, paved
+    // within: the great hall under red tiles along one side, the lodgings slated across the back
+    const rangeAt = (u0, u1, v0, v1, h, roof, axis) => {
+      const Lu = u1 - u0, Lv = v1 - v0, row = (L) => Array.from({ length: Math.max(1, Math.floor((L - 8) / 11)) }, (_, i) => awin(6 + i * 11, z0 + h * 0.5, 3.4, 8));
+      m.box(u0, u1, v0, v1, z0, z0 + h, st2, { top: null, dec: { u: row(Lv), v: row(Lu) } }); m.gable(u0, u1, v0, v1, z0 + h, axis === "v" ? Lu * 0.44 : Lv * 0.44, axis, roof, 2, st2); };
+    rangeAt(-35, -13, -30, 22, 31, red, "v"); rangeAt(-9, 29, -35, -15, 29, slate, "u");
+    m.chims.push([-24, -18, z0 + 46], [10, -25, z0 + 42]);
+    // the curtain, high on the rock's edge
+    curtain(m, -E, E, E - T, E + T, z0, zt, st, { v: [sl(18, z0 + 15), sl(60, z0 + 15)] });
+    curtain(m, E - T, E + T, -E, E, z0, zt, st, { u: [sl(20, z0 + 15), sl(60.5, z0 + 15)] });
+    curtain(m, -E, E, -E - T, -E + T, z0, zt, st); curtain(m, -E - T, -E + T, -E, E, z0, zt, st);
+    // the towers
+    crownTower(m, -E, -E, 11.5, 4, 124, st, 17, 1.15);
+    crownTower(m, -E, E, 10.5, 4, 106, st, 15, 1);
+    crownTower(m, E, -E, 10.5, 4, 111, st, 15, 1);
+    crownTower(m, E + 1, -2, 8, 5, 80, st2, 12, 0.9);
+    { const u = E, v = E, r = 10.5, top = 66, w = 2 * r * Math.sin(Math.PI / 12), s2 = (t) => sl(w / 2 - 0.85, t, 6);   // the shorter tower, under its conical roof
+      m.prism(u, v, r + 2.2, r + 0.2, 4, 12, 12, dk);
+      m.prism(u, v, r, r * 0.96, 12, top - 5, 12, st2, { decs: { 11: [s2(26), s2(top - 19)], 2: [s2(31), s2(top - 21)], 0: [s2(18)] } });
+      m.prism(u, v, r * 0.97 + 0.5, r * 0.97 + 0.5, 40, 41.3, 12, dk);
+      m.prism(u, v, r * 0.96 + 0.9, r * 0.96 + 0.9, top - 6.5, top - 4.5, 12, dk); m.prism(u, v, r + 1.8, r + 1.8, top - 4.5, top, 12, st2, { decs: { 11: [win(1.6, top - 3.6, 2, 2.4)], 0: [win(1.6, top - 3.6, 2, 2.4)], 2: [win(1.6, top - 3.6, 2, 2.4)] } });
+      m.cone(u, v, r + 3.4, top, 27, 12, { k: "tile", c: [142, 80, 60] }); m.flag(u, v, top + 25.5, 11, 0.9); }
+    // the square gate keep, astride the wall: the gate under its arch, a chamber over it, battlements corbelled out
+    { const gu = 12.5, v0 = E - 9, v1 = E + 10, top = z0 + 66, band = { k: "stone", c: [164, 158, 145] };
+      m.box(-gu, gu, v0, v1, z0 - 6, top, { ...st, plinth: z0 + 5, pc: dk.c }, { top: { k: "stone", c: [94, 90, 82] }, dec: {
+        v: [{ k: "gate", s: gu - 5.5, t: z0, w: 11, h: 14.5, arch: true }, awin(gu - 6.6, z0 + 27, 3.2, 8), awin(gu + 3.4, z0 + 27, 3.2, 8), sl(gu - 0.85, z0 + 43, 7)],
+        u: [sl(5, z0 + 13), sl(11.5, z0 + 29, 7), awin(7, z0 + 43, 3.2, 7)] } });
+      for (const z of [z0 + 21, z0 + 39]) m.box(-gu - 0.7, gu + 0.7, v0 - 0.7, v1 + 0.7, z, z + 1.5, band, { top: null });
+      m.box(-gu - 0.9, gu + 0.9, v0 - 0.9, v1 + 0.9, top - 7, top - 5, dk, { top: null }); m.box(-gu - 1.9, gu + 1.9, v0 - 1.9, v1 + 1.9, top - 5, top, band, { top: { k: "stone", c: [94, 90, 82] } });
+      crenel(m, sq(-gu - 1.1, gu + 1.1, v0 - 1.1, v1 + 1.1), top, band, 5, 3.2, 4.6);
+      for (const [cu, cv] of [[-gu, v1], [gu, v1]]) { m.prism(cu, cv, 3.4, 3.4, top - 11, top + 5, 8, st); m.cone(cu, cv, 4.4, top + 5, 8, 8, slate); }   // bartizans at its outer corners
+      m.flag(0, (v0 + v1) / 2, top, 17, 1.1); }
+    // the way up: the stair in stone, then the trestle
+    const W = { k: "planks", c: [124, 96, 64] }, DW = { k: "flat", c: [84, 64, 44] }, a0 = E + 13.4, a1 = E + 23.4, uS = 41, n = 9;
+    for (let i = 0; i < n; i++) { const ua = 64 - (64 - uS) * (i + 1) / n, ub = 64 - (64 - uS) * i / n; m.box(ua, ub, a0, a1, 0, z0 * (i + 1) / n, st2, { top: { k: "stone", c: [156, 150, 136] } }); }
+    m.box(uS - 5, uS, a0 - 0.6, a1 + 0.6, 0, z0, st, { top: { k: "stone", c: [150, 144, 130] } });   // the stair head: a stone pier the bridge springs from
+    m.box(uS, 64.5, a0 - 1.2, a0, 0, z0 + 3, st, { top: { k: "stone", c: [150, 144, 130] } });       // and a wall up its inner side
+    const d0 = -10, d1 = uS - 5;
+    m.box(d0, d1, a0, a1, z0 - 1.1, z0, W, { top: { k: "planks", c: [146, 116, 80] }, zb: 0 });
+    for (let u = d1 - 4; u > d0; u -= 7.5) {   // the bents: two posts, a cap, cross-braced
+      for (const v of [a0 + 0.9, a1 - 0.9]) m.sbox(u - 0.6, u + 0.6, v - 0.6, v + 0.6, 0, z0 - 1.1, DW, null);
+      m.sbox(u - 0.7, u + 0.7, a0 - 0.4, a1 + 0.4, z0 - 2.3, z0 - 1.1, DW);
+      limb(m, [u, a0 + 0.9, 1], [u, a1 - 0.9, z0 - 2.6], 0.7, DW); limb(m, [u, a1 - 0.9, 1], [u, a0 + 0.9, z0 - 2.6], 0.7, DW);
+      if (u - 7.5 > d0) limb(m, [u, a1 - 0.9, z0 - 2.4], [u - 7.5, a1 - 0.9, 1.5], 0.6, DW);
+    }
+    m.box(-8, 8, E + 9.5, a0, z0 - 1.1, z0, W, { top: { k: "planks", c: [146, 116, 80] }, zb: 0 });   // the landing before the gate
+    for (const v of [a0 + 0.3, a1 - 0.3]) for (let u = d1; u >= d0; u -= 7.5) if (v > a0 + 1 || Math.abs(u) > 7) m.sbox(u - 0.3, u + 0.3, v - 0.3, v + 0.3, z0, z0 + 3.6, DW, null);   // a handrail either side
+    m.sbox(d0, d1, a1 - 0.52, a1 - 0.08, z0 + 3.1, z0 + 3.6, DW); m.sbox(7, d1, a0 + 0.08, a0 + 0.52, z0 + 3.1, z0 + 3.6, DW); m.sbox(d0, -7, a0 + 0.08, a0 + 0.52, z0 + 3.1, z0 + 3.6, DW);
+  }
   // The keep, the great building at the heart of its ward (the ward's walls, towers and gate are the town's own wall
   // pieces, laid out by the village). 0 the site: footings, the first courses under scaffolding, stone and timber
   // stacked, the masons' lodge · 1 a great keep with its forebuilding and a hall · 2 a castle: keep, great hall, chapel
   // and a range of lodgings round a court · 3 a fortress: the keep roofed and taller, a chapel spire, a round tower ·
-  // 4 a citadel: a second great tower and a gatehouse range closing the court.
+  // 4 the high castle on its rock (highCastle).
   function castle(stage, variant) {
     const m = new Model(900 + stage * 17 + variant), st = { k: "stone", c: stage >= 3 ? [152, 146, 134] : [142, 134, 120] }, roof = { k: "slate" }, red = { k: "tile", c: [150, 82, 62] };
     const wood = { k: "planks", c: [118, 90, 60] }, dwood = { k: "planks", c: [92, 70, 48] }, SB = { k: "stone", c: [168, 158, 138] };
     let H;
-    if (stage === 0) {
+    if (stage >= 4) { highCastle(m, variant); H = 66; }
+    else if (stage === 0) {
       H = 52;
       // the keep's footings, a course or two up, and its back corner already rising under scaffolding
       const K = 46, k = K / 2, c0 = -10, T = 5;
@@ -1000,13 +1107,12 @@ const A3 = (() => {
       // the forebuilding, with the stair up to the door
       m.box(kc - 8, kc + 8, kc + K / 2, kc + K / 2 + 16, 0, 30, st, { dec: { v: [adoor(5, 0, 6, 10), awin(5.5, 18, 3, 6)] } }); crenel(m, sq(kc - 8, kc + 8, kc + K / 2, kc + K / 2 + 16), 30, st, 5);
       if (stage >= 3) roundTower(m, 50, 44, 12, 64, st, roof);
-      if (stage >= 4) { roundTower(m, -52, -52, 13, 96, st, roof); range(m, -20, 30, 40, 58, 22, st, red, "u"); }
       H = stage === 1 ? 50 : 66;
     }
     // the whole of it half as big again: a very large building, its windows spread over the bigger walls
     const F = stage === 0 ? 1.35 : 1.5, big = new Model(m.seed);
     for (const f of m.f) big.face(f.pts.map((q) => [q[0] * F, q[1] * F, q[2] * F]), f.mat, f.pts.reduce((a, q) => [a[0] + q[0] * F / f.pts.length - f.n[0] / f.pts.length, a[1] + q[1] * F / f.pts.length - f.n[1] / f.pts.length, a[2] + q[2] * F / f.pts.length - f.n[2] / f.pts.length], [0, 0, 0]), { dec: f.dec && f.dec.map((d) => ({ ...d, s: d.s * F, t: d.t * F, w: d.w * 1.2, h: d.h * 1.2 })), zb: f.zb != null ? f.zb * F : f.zb, top: f.top, eave: f.eave });
-    big.chims = m.chims;
+    big.chims = m.chims; big.flags = m.flags.map((q) => [q[0] * F, q[1] * F, q[2] * F, (q[3] || 1) * 1.25]);
     const U = Math.round(H * 2 * F);
     big.anchor = [0, U / 2]; big.U = U; big.V = U;
     return big;
@@ -1980,7 +2086,7 @@ const A3 = (() => {
     return m;
   }
   function towerModel(kind, tall) {
-    const m = new Model(tall ? 71 : 72);
+    const m = new Model(tall === 2 ? 73 : tall ? 71 : 72);
     if (kind === "wood") {   // a watchtower: four posts, a planked room, a roof
       // a lookout on four raking legs, cross-braced; a jettied platform with a boarded breastwork, open above it under a thatched cap; a ladder up one side
       const r = 7, top = tall ? 36 : 28, fl = top - 10, LG = { k: "flat", c: [112, 86, 58] }, BR = { k: "flat", c: [88, 66, 46] }, PL = { k: "planks", c: [128, 100, 68] }, DK = { k: "planks", c: [92, 72, 52] };
@@ -1998,9 +2104,12 @@ const A3 = (() => {
       m.box(-R, R, -R, -R + 0.8, fl + 0.5, bw, DK, W); m.box(-R, -R + 0.8, -R, R, fl + 0.5, bw, DK, W);       // the breastwork: the far sides seen from within, the near ones from without
       m.box(-R, R, R - 0.8, R, fl + 0.5, bw, PL, W); m.box(R - 0.8, R, -R, R, fl + 0.5, bw, PL, W);
       for (const [a, b] of legs) m.sbox(a * (R - 0.6) - 0.6, a * (R - 0.6) + 0.6, b * (R - 0.6) - 0.6, b * (R - 0.6) + 0.6, fl + 0.5, top + 0.4, BR, null);
+      m.flag(0, 0, top + 10.5, 9, 0.8);
       m.pyramid(-R, R, -R, R, top, 12, { k: "thatch" }, 2.5);   // (thatched, as it was: the pale cap is what picks the towers out along a dark palisade)
       for (const du of [-1.6, 1.6]) limb(m, [du - 2.5, R + 3.2, 0], [du - 2.5, R + 0.5, fl + 0.4], 0.6, BR);                                // the ladder
       for (let z = 2.2; z < fl; z += 2.6) m.sbox(-4.1, -0.9, R + 3.2 - 2.7 * z / fl - 0.2, R + 3.2 - 2.7 * z / fl + 0.2, z, z + 0.45, BR, null);
+    } else if (tall === 2) {   // a great tower: round, its fighting top corbelled out and crenellated
+      crownTower(m, 0, 0, 8.6, 0, 56, { k: "stone", c: [156, 149, 133] }, 13, 0.95);
     } else {   // a round stone tower with a conical roof
       const r = 8.5, top = tall ? 46 : 36, sc = [150, 142, 126];
       m.prism(0, 0, r + 1.8, r + 0.2, 0, 6, 12, { k: "stone", c: mul(sc, 0.82) });             // a battered base
@@ -2008,6 +2117,7 @@ const A3 = (() => {
       m.prism(0, 0, r * 0.97, r * 0.97, top - 6, top - 4.8, 12, { k: "stone", c: mul(sc, 0.75) });
       m.prism(0, 0, r + 1.4, r + 1.4, top - 3, top + 3, 12, { k: "stone", c: C.dstone });   // the corbelled fighting gallery
       m.cone(0, 0, r + 2.4, top + 3, tall ? 24 : 18, 12, tall ? { k: "slate", c: [92, 92, 98] } : { k: "slate", c: [120, 72, 58] });
+      m.flag(0, 0, top + 3 + (tall ? 24 : 18) - 1.5, 10, 0.85);
     }
     m.anchor = [0, 0];
     return m;
@@ -2056,7 +2166,7 @@ const A3 = (() => {
         hip(c0 - w - 1.2, c0 + w + 1.2, -w - 1.2, w + 1.2, z1, 5.5, RF);
         const q = P(c0, 0, 0), z = z1 + 4.6;
         m.box(q[0] - 0.3, q[0] + 0.3, q[1] - 0.3, q[1] + 0.3, z, z + 10, { k: "flat", c: [70, 54, 40] }, { top: null });
-        m.box(q[0] + 0.3, q[0] + 6.5, q[1] - 0.15, q[1] + 0.15, z + 6.2, z + 9.8, { k: "flat", c: [156, 40, 38] }, { top: null }); }
+        m.flags.push([q[0], q[1], z + 10, 0.8]); }
     } else {
       // a towered gate: the gate passage with its arch and portcullis set back between two taller towers, each with its
       // own battlements and a steep little roof; all on the old footprint (the wall's line, D either side of it)
@@ -2083,7 +2193,7 @@ const A3 = (() => {
       }
       { const q = P(sdFlag(ex) * (h - tw / 2), 0, 0), z = tw >= 7 ? Ht + Math.max(9, tw * 1.1) - 1 : Ht;   // the town's pennant over one tower
         m.box(q[0] - 0.35, q[0] + 0.35, q[1] - 0.35, q[1] + 0.35, z, z + 13, { k: "flat", c: [70, 54, 40] }, { top: null });
-        m.box(q[0] + 0.35, q[0] + 7.5, q[1] - 0.15, q[1] + 0.15, z + 8.4, z + 12.6, { k: "flat", c: [156, 40, 38] }, { top: null }); }
+        m.flags.push([q[0], q[1], z + 13, 0.9]); }
     }
     m.anchor = [0, 0];
     return m;
