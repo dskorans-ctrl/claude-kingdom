@@ -2224,9 +2224,9 @@ function layoutTown(plan, seed, opts) {
     for (let u = Math.ceil(a / 24) * 24; u < b; u += 24) if (Math.abs(u - uc) > 6) us.add(u);
     for (const u of extra[k] || []) us.add(u);
     us.delete(uc);
-    const pts = [...us].map((u) => [u, S(k, u)]).concat([[uc, cross[k].p]]).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
-    if (k === 0 && plaza) {
-      const L = pts.filter((p) => p.x < 0 && !inPlaza(p, 0.4)), Rr = pts.filter((p) => p.x > 0 && !inPlaza(p, 0.4));
+    const ent = [...us].map((u) => [u, S(k, u)]).concat([[uc, cross[k].p]]).sort((p, q) => p[0] - q[0]), pts = ent.map((x) => x[1]);
+    if (k === 0 && plaza) {   // (its two halves by where they lie along it, not by side of the square: a street that bends round comes back across)
+      const L = ent.filter(([u, p]) => u < 0 && !inPlaza(p, 0.4)).map((x) => x[1]), Rr = ent.filter(([u, p]) => u > 0 && !inPlaza(p, 0.4)).map((x) => x[1]);
       paths.push({ pts: L.concat([V(0, 0)]), width: SW + 4, paved }, { pts: [V(0, 0)].concat(Rr), width: SW + 4, paved });
     } else paths.push({ pts, width: k === 0 ? SW + 4 : SW, paved });
   }
@@ -2236,10 +2236,10 @@ function layoutTown(plan, seed, opts) {
   for (const v of extra.h || []) if (v > ends.ne && v < ends.sw) hv.push([v, H(v)]);
   hv.push([ends.ne, exits.ne], [ends.sw, exits.sw]);
   for (const k of used0) hv.push([cross[k].v, cross[k].p]);
-  const hs = hv.sort((p, q) => p[0] - q[0]).map((x) => x[1]).filter((p, i, a) => i === 0 || p.x !== a[i - 1].x || p.y !== a[i - 1].y);
+  const he = hv.sort((p, q) => p[0] - q[0]).filter((x, i, a) => i === 0 || x[1].x !== a[i - 1][1].x || x[1].y !== a[i - 1][1].y), hs = he.map((x) => x[1]);
   if (plaza) {
-    paths.push({ pts: hs.filter((p) => p.y < 0 && !inPlaza(p, 0.4)).concat([V(0, 0)]), width: SW + 4, paved });
-    paths.push({ pts: [V(0, 0)].concat(hs.filter((p) => p.y > 0 && !inPlaza(p, 0.4))), width: SW + 4, paved });
+    paths.push({ pts: he.filter(([v, p]) => v < 0 && !inPlaza(p, 0.4)).map((x) => x[1]).concat([V(0, 0)]), width: SW + 4, paved });
+    paths.push({ pts: [V(0, 0)].concat(he.filter(([v, p]) => v > 0 && !inPlaza(p, 0.4)).map((x) => x[1])), width: SW + 4, paved });
   } else paths.push({ pts: hs, width: SW + 4, paved });
 
   // ---- boulevards: a row of small trees along each side of the two main streets, from the square out to the walls,
@@ -2815,9 +2815,28 @@ function emitTown(world, town, cx, cy, key) {
       const l = dist(pts[b], x) || 1, k = Math.max(0, l - 8) / l; pts[e] = V(Math.round(pts[b].x + (x.x - pts[b].x) * k), Math.round(pts[b].y + (x.y - pts[b].y) * k)); return;
     }
   };
+  // and no street is ever laid across a wall except at a gate: one that would cross is cut at the wall, a few paces
+  // short of it on either side (a stub left beyond the wall is not laid at all)
+  const wallCut = (pts) => {
+    const pieces = []; let cur = [pts[0]], hit = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1], xs = [];
+      for (const R of rings) for (let j = 0; j < R.length - 1; j++) { const x = segX(a, b, R[j], R[j + 1]); if (x && !tgates.some((gq) => dist(gq, x) < 30)) xs.push(x); }
+      xs.sort((p, q) => dist(a, p) - dist(a, q));
+      for (const x of xs) {
+        const l = dist(a, b) || 1, d = dist(a, x), back = Math.max(0, d - 8) / l, on = Math.min(l, d + 8) / l, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
+        hit = true; cur.push(at(back)); pieces.push(cur); cur = [at(on)];
+      }
+      cur.push(b);
+    }
+    pieces.push(cur);
+    if (!hit) return [pts];
+    const len = (q) => { let t = 0; for (let i = 1; i < q.length; i++) t += dist(q[i - 1], q[i]); return t; };
+    return pieces.filter((q) => q.length > 1 && len(q) >= 48);
+  };
   for (const p of town.paths) {
     if (rings.length && p.pts.length > 1) { p.pts = p.pts.slice(); stopShort(p.pts, p.pts.length - 1, p.pts.length - 2); stopShort(p.pts, 0, 1); }
-    const pts = p.pts.map(off); if (!p.hidden) world.ground.addPath(pts, p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
+    const pts = p.pts.map(off); if (!p.hidden) for (const q of rings.length && p.pts.length > 1 ? wallCut(p.pts) : [p.pts]) world.ground.addPath(q === p.pts ? pts : q.map(off), p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
     let prev = -1;
     pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
     if (p.door && p.lot) { p.lot._door = node(pts[0]); if (p.lot.b && p.lot.b.kind === "tavern") g.tavern = p.lot._door; }
@@ -2881,10 +2900,12 @@ function emitTown(world, town, cx, cy, key) {
   const wallGates = [];
   const emitWall = (poly, local, gates, kind = town.wallKind, fort = false) => {
     const GAP = 26;
+    // (a gate found a few paces off the wall's line, where its street meets the wall at a slant, opens in the nearest stretch all the same)
+    const gedge = gates.map((gp) => { let bi = -1, bd = 24; for (let i = 0; i < poly.length; i++) { const d = segDist(gp, poly[i], poly[(i + 1) % poly.length]); if (d < 9) return -1; if (d < bd) { bd = d; bi = i; } } return bi; });
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i], b = poly[(i + 1) % poly.length], len = dist(a, b) || 1, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
       const cuts = [];
-      for (const gp of gates) if (segDist(gp, a, b) < 9 && !wallGates.some((q) => dist(q.p, gp) < 4)) {
+      for (const [gi, gp] of gates.entries()) if ((segDist(gp, a, b) < 9 || gedge[gi] === i) && !wallGates.some((q) => dist(q.p, gp) < 4)) {
         const t = ((gp.x - a.x) * (b.x - a.x) + (gp.y - a.y) * (b.y - a.y)) / (len * len); cuts.push([t - GAP / len, t + GAP / len]);
         wallGates.push({ p: at(Math.max(0, Math.min(1, t))), dir: V((b.x - a.x) / len, (b.y - a.y) / len), gap: GAP, kind });
       }
@@ -4289,7 +4310,9 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     let n = reuse ? V(reuse.dx, reuse.dy) : V(-t.y / tl, t.x / tl); if (n.x * rd.x + n.y * rd.y < 0) n = V(-n.x, -n.y);
     const len = reuse ? reuse.len : water.w * 1.6 + 40, gx = GP(reuse ? V(reuse.x, reuse.y) : x);
     // in a built-up street there is no room to bend the road: there the bridge follows the street as before
-    const built = world.objects.some((o) => o.type === "building" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < len * 1.6 + 60);
+    // nor by a town's wall (as it will stand when the town is grown), where a bend would carry the road off its gate and through the wall
+    const built = world.objects.some((o) => o.type === "building" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < len * 1.6 + 60)
+      || (world.settlements || []).some((st) => Math.abs(st.center.x - x.x) < 2200 && Math.abs(st.center.y - x.y) < 1500 && [st.grown, st.reach].some((rg) => rg && rg.length > 2 && polyDist(x, rg.concat([rg[0]])) < (len / 2 + 56) * 1.5 + 40));
     if (built && !reuse) { const rl = Math.hypot(rd.x, rd.y) || 1; world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: rd.x / rl, dy: rd.y / rl, ww: water.w }); continue; }
     if (!reuse) world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: n.x, dy: n.y, ww: water.w });
     // and the road is bent to meet it head on: a straight run onto each end of the bridge
@@ -4770,7 +4793,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
       const g = at(0.5), dir = V((b.x - a.x) / len, (b.y - a.y) / len);
       world.objects.push({ type: "gatehouse", kind, x: g.x, y: g.y + 3, dir, gap: GAP });
       world.glows.push({ x: g.x, y: g.y - 14, s: 0.8 });
-      w.gate = g;
+      w.gate = g; (world.wardGates = world.wardGates || []).push(g);
     }
   }
   // the keep itself, set back from the gate
@@ -5722,8 +5745,43 @@ function buildOverview(list) {
         || ts.some((t) => { if (Math.abs(t.x - o.x) > 90 || Math.abs(t.y - o.y) > 60) return false; const c = UVOF(V(t.x, t.y)), du = Math.max(b.u0 - c.u, 0, c.u - b.u1), dv = Math.max(b.v0 - c.v, 0, c.v - b.v1); return Math.hypot(du, dv) < 9; })) cut.add(o);
     }
     dropBuildings(world, cut); }
+  wallsClear(world);
   for (const t of world.terrain) t.level(world.ground.paths);   // every road, lane and track now laid: none runs under a rise in the ground
   return world;
+}
+// No road, street, lane or track crosses a wall except through a gate: with every wall standing (a town's rings, its
+// fortress wall, its keep's ward) and every way laid, any way that still runs across a wall away from a gate is cut
+// there, stopping a few paces short of the wall on either side; a stub left over is taken up.
+function wallsClear(world) {
+  const by = new Map();
+  for (const o of world.objects) if (o.type === "wall") { let g = by.get(o.town); if (!g) by.set(o.town, g = { walls: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, gates: (world.wardGates || []).slice() }); g.walls.push(o); g.x0 = Math.min(g.x0, o.pa.x, o.pb.x); g.x1 = Math.max(g.x1, o.pa.x, o.pb.x); g.y0 = Math.min(g.y0, o.pa.y, o.pb.y); g.y1 = Math.max(g.y1, o.pa.y, o.pb.y); }
+  if (!by.size) return;
+  for (const st of world.settlements || []) { const g = by.get(st.key); if (g) for (const q of st.wallGates || []) g.gates.push(q.p); }
+  const groups = [...by.values()], len = (q) => { let t = 0; for (let i = 1; i < q.length; i++) t += dist(q[i - 1], q[i]); return t; };
+  const out = [];
+  for (const e of world.ground.paths) {
+    const pts = e[0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    const near = groups.filter((g) => g.x1 >= x0 && g.x0 <= x1 && g.y1 >= y0 && g.y0 <= y1);
+    if (!near.length || pts.length < 2) { out.push(e); continue; }
+    const pieces = []; let cur = [pts[0]], hit = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1], xs = [], sx0 = Math.min(a.x, b.x), sx1 = Math.max(a.x, b.x), sy0 = Math.min(a.y, b.y), sy1 = Math.max(a.y, b.y);
+      for (const g of near) { if (g.x1 < sx0 || g.x0 > sx1 || g.y1 < sy0 || g.y0 > sy1) continue;
+        for (const w of g.walls) { if (Math.max(w.pa.x, w.pb.x) < sx0 || Math.min(w.pa.x, w.pb.x) > sx1 || Math.max(w.pa.y, w.pb.y) < sy0 || Math.min(w.pa.y, w.pb.y) > sy1) continue;
+          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => dist(gq, x) < 32) && !xs.some((q) => dist(q, x) < 2)) xs.push(x); } }
+      xs.sort((p, q) => dist(a, p) - dist(a, q));
+      for (const x of xs) {
+        const l = dist(a, b) || 1, d = dist(a, x), at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
+        hit = true; cur.push(at(Math.max(0, d - 8) / l)); pieces.push(cur); cur = [at(Math.min(l, d + 8) / l)];
+      }
+      cur.push(b);
+    }
+    pieces.push(cur);
+    if (!hit) { out.push(e); continue; }
+    for (const q of pieces) if (len(q) >= 48) out.push([q, e[1], e[2], e[3]]);
+  }
+  world.ground.paths.length = 0; for (const e of out) world.ground.paths.push(e);
 }
 
 // ------------------------------------------------------------ works and travellers
