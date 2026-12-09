@@ -1521,7 +1521,7 @@ const TOWN_STYLES = {
   3: { name: "winding lanes", row: 0.92, amp: 34, per: 0.55, bend: 1.4, cross: 1.4, px: 0.9, py: 0.62 },
   4: { name: "planned grid", row: 0.86, amp: 0, per: 1, bend: 0.12, cross: 0.12, px: 0.85, py: 0.5 },
   river: { name: "river town", row: 1, amp: 10, per: 1, bend: 0.8, cross: 0.6, px: 0.9, py: 0.55 },
-  mountain: { name: "mountain town", row: 0.8, amp: 6, per: 0.8, bend: 1, cross: 0.4, cup: -2.1, px: 0.8, py: 0.6 },
+  mountain: { name: "mountain town", row: 0.8, amp: 6, per: 0.8, bend: 1, cross: 0.4, cup: 1.9, px: 0.8, py: 0.6 },
   port: { name: "port town", row: 0.95, amp: 8, per: 1.2, bend: 0.5, cross: 0.5, px: 1.15, py: 0.48 },
 };
 function layoutTown(plan, seed, opts) {
@@ -1535,6 +1535,7 @@ function layoutTown(plan, seed, opts) {
   const VA = typeof style === "number" ? TOWN_STYLES[style] : TOWN_STYLES[style] || TOWN_STYLES[0];
   if (style === "river" && rows.length > 1) { const a = Math.max(...rows); rows = []; for (let k = -(a - 1); k <= a + 2; k++) rows.push(k); }   // the river runs down the middle, between streets 1 and 2
   if (style === "port" && rows.length > 1) rows = rows.map((k) => k - Math.max(...rows));   // all inland of the waterfront
+  if (style === "mountain" && rows.length > 1) rows = rows.map((k) => k - Math.min(...rows));   // the high street along the foot of the mountain, the town spreading down from it
   const RW = Math.round(ROW * VA.row);
   // streets are straight near the square and bend more the further out they run
   const sgn = () => (rng() < 0.5 ? -1 : 1);
@@ -4095,6 +4096,10 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
     return { poly, gpoly, C, gd, R };
   };
   let best = null;
+  // the side it stands on: a mountain town's up against the mountain, a port's inland, any other town's whichever side
+  // its own plan gives it (all eight ways round)
+  const pk = PLACED.map && PLACED.map.get(v.key), ang = pk && (pk.kind === "mountain" || pk.kind === "port") ? -Math.PI / 2 : (hashInt(seed + 5) % 8) * Math.PI / 4;
+  const PX = Math.cos(ang), PY = Math.sin(ang);
   const Rs = [1, 0.85, 0.72].map((f) => WARD_R[mk.stage] * f);
   for (const R of Rs) {
     for (const ring of walled ? [st.inner || st.poly, st.poly].filter((r, i, a) => a.indexOf(r) === i) : [null]) {
@@ -4108,7 +4113,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
         for (let t = 0.15; t <= 0.85; t += 0.1) for (const df of [0.6, 0.72]) {
           const e = V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), C = V(e.x + nx * R * df, e.y + ny * R * df);
           const w = tryWard(C, V(-nx, -ny), R); if (!w) continue;
-          const sc = -ny * 1.5 - df + (hashInt(seed + i * 31 + Math.round(t * 10)) % 100) / 300;   // away from the viewer, snug to the wall
+          const sc = (nx * PX + ny * PY) * 1.5 - df + (hashInt(seed + i * 31 + Math.round(t * 10)) % 100) / 300;   // on its side of the town, snug to the wall
           if (!best || sc > best.sc) best = { ...w, sc };
         }
       }
@@ -4120,7 +4125,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
           const C = V(c.x + dir.x * d, c.y + dir.y * d);
           if (insideTown(st, SP(C), R + 50)) continue;
           const w = tryWard(C, V(-dir.x, -dir.y), R); if (!w) continue;
-          const sc = -d - dir.y * 200;   // close by, and toward the back
+          const sc = -d + (dir.x * PX + dir.y * PY) * 200;   // close by, and on its side
           if (!best || sc > best.sc) best = { ...w, sc };
           break;
         }
@@ -4329,16 +4334,17 @@ function landSites() {
     for (let ix = 0, x = -E + 2500; x < E - 2500; ix++, x += 130) {
       const c = V(x + (iy % 2) * 65, y);
       // (a port's plot comes down to the shore, a mountain town's up under the peaks: those plots are kept for them)
-      const sf = seaF(L.sea, c), coast = sf > -(R * 1.1 + 420);
-      if (c.y < landFront(c.x) + 120 || sf > -(R * 0.55 + 140)) continue;
+      const sf = seaF(L.sea, c), coast = sf > -(R * 1.1 + 420), fr = c.y - landFront(c.x);
+      if (fr < -260 || sf > -(R * 0.3 + 80)) continue;
       const k = Math.floor(c.x / 1000);
-      let bad = false, river = false, hill = c.y < landFront(c.x) + 300;
-      for (let kk = k - 2; kk <= k + 2 && !bad; kk++) for (const pk of pb.get(kk) || []) { const d = landGd(c, pk); if (d < R * 0.45 + 60 + pk.w * 0.4) { bad = true; break; } if (d < R * 0.9 + 140 + pk.w * 0.4) hill = true; }
-      if (coast && hill) continue;
+      let bad = false, river = false, hill = fr < 300, hd = fr;   // hd: how far in under the mountains (less is further in)
+      for (let kk = k - 2; kk <= k + 2 && !bad; kk++) for (const pk of pb.get(kk) || []) { const d = landGd(c, pk); if (d < R * 0.15 + pk.w * 0.25) { bad = true; break; } if (d < R * 0.9 + 140 + pk.w * 0.4) { hill = true; hd = Math.min(hd, d - pk.w * 0.4); } }
+      if (bad || (coast && hill)) continue;
+      if (!coast && !hill && (fr < 300 || sf > -(R * 0.55 + 140))) continue;
       for (const t of tb) if (!bad && near(t, c, R + 300) && polyDist(c, t.pts) < R * 0.8 + 60) bad = true;
       for (const r of rv) if (!bad && near(r, c, R * 1.2 + 200)) { const d = polyDist(c, r.pts); if (d < 90) river = true; else if (d < R * 0.85 + 120) bad = true; }
       if (bad) continue;
-      out.push({ p: c, river, coast, hill, cost: Math.hypot(c.x / 2.2, c.y - 150) + fhash(ix, iy) * 90 });
+      out.push({ p: c, river, coast, hill, hd: Math.round(hd), sf: Math.round(sf), cost: Math.hypot(c.x / 2.2, c.y - 150) + fhash(ix, iy) * 90 });
     }
   }
   out.sort((a, b) => a.cost - b.cost);
@@ -4430,7 +4436,12 @@ function placeVillages(list) {
     // a port takes a plot on the shore, a mountain town one under the peaks, a river town one on a river, if one is free;
     // every other town (and those when none is) an ordinary plot, never one kept for a port or a mountain town
     const want = styleIntent(v), fits = (q) => want === "port" ? q.coast : want === "mountain" ? q.hill : want === "river" ? q.river && !q.coast && !q.hill : false;
-    let c = want ? cands.find((q) => fits(q) && free(q.p, reach[i])) : null, kind = c ? want : null;
+    let c = null;
+    if (want === "port" || want === "mountain") {   // right on the shore; as far in under the mountains as a plot goes
+      const ok = cands.filter((q) => fits(q) && free(q.p, reach[i]));
+      c = ok.length ? ok.reduce((b, q) => (want === "port" ? q.sf - q.cost / 40 > b.sf - b.cost / 40 : q.hd + q.cost / 40 < b.hd + b.cost / 40) ? q : b) : null;
+    } else if (want) c = cands.find((q) => fits(q) && free(q.p, reach[i]));
+    const kind = c ? want : null;
     if (!c) c = cands.find((q) => !q.coast && !q.hill && free(q.p, reach[i]));
     if (!c) { full = true; return; }
     taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river, kind });
@@ -4509,12 +4520,19 @@ function buildOverview(list) {
   world.ground.sea = sea;
   list.forEach((v, i) => {
     const c = loc(at[i]);
-    const st = emitTown(world, towns[i], c.x, c.y, v.key);
+    const n0 = world.objects.length, st = emitTown(world, towns[i], c.x, c.y, v.key);
     st.name = v.name; st.v = v; st.radius = radii[i]; world.settlements.push(st);
-    for (const l of towns[i].lots) world.blockers.push({ x: l.foot.x + c.x, y: l.foot.y + c.y, w: l.foot.w, h: l.foot.h });
+    // a town on the shore builds nothing out in the sea: its walls stop at the water's edge (open to the harbour) and no house stands in it
+    const wetAt = (q, m) => seaF(L.sea, V(at[i].x + q.x - c.x, at[i].y + q.y - c.y)) > -m;
+    if (seaF(L.sea, at[i]) > -(radii[i] + 400)) {
+      const fresh = world.objects.splice(n0).filter((o) => !((o.type === "wall" && (wetAt(o.pa, 6) || wetAt(o.pb, 6))) || ((o.type === "tower" || o.type === "gatehouse") && wetAt(o, 10)) || ((o.type === "building" || o.type === "prop" || o.type === "forest") && wetAt(o, 16))));
+      world.objects.push(...fresh);
+    }
+    for (const l of towns[i].lots) { if (wetAt(V(l.foot.x + c.x + l.foot.w / 2, l.foot.y + c.y + l.foot.h), 16)) continue; world.blockers.push({ x: l.foot.x + c.x, y: l.foot.y + c.y, w: l.foot.w, h: l.foot.h }); }
   });
   const S = world.settlements, gdist = (p, st) => Math.hypot((p.x - st.center.x) / 1.2, (p.y - st.center.y) / 0.72);
 
+  for (const st of world.settlements) st.nestled = !!(st.v && PLACED.map && (PLACED.map.get(st.v.key) || {}).kind === "mountain");
   // ---- the mountains on show: the northern wall as one range, then each range in the open country
   const inView = (pk, m) => pk.x > -m && pk.x < w + m && pk.y > -m && pk.y < hgt + m;
   const peaks = [], ranges = [];
@@ -4522,6 +4540,10 @@ function buildOverview(list) {
   for (const rg of L.ranges) { const ps = rg.peaks.map((pk) => ({ ...pk, ...loc(pk) })); if (ps.some((pk) => inView(pk, 900))) { ranges.push({ peaks: ps, id: rg.id + 1000 }); peaks.push(...ps); } }
   // a small range of hills drawn in by hand, east of the windmill, that two streams run down out of (land coordinates)
   if (HAND) { const ps = HAND.hills.map(([x, y, w, crest]) => ({ x, y, w, crest: !!crest })).map((pk) => ({ ...pk, ...loc(pk) })); ranges.push({ peaks: ps, id: 9001 }); peaks.push(...ps); }
+  // a mountain town stands in a notch in the range: no peak rises among its houses
+  { const inN = (pk) => world.settlements.some((st) => st.nestled && (pointInPoly(V(pk.x, pk.y), st.poly) || polyDist(V(pk.x, pk.y), st.poly.concat([st.poly[0]])) < pk.w * 0.3));
+    for (const rg of ranges) rg.peaks = rg.peaks.filter((pk) => !inN(pk)); for (let i = ranges.length - 1; i >= 0; i--) if (!ranges[i].peaks.length) ranges.splice(i, 1);
+    const kept = peaks.filter((pk) => !inN(pk)); peaks.length = 0; peaks.push(...kept); }
 
   // ---- rivers: the land's own, bent where a town stands on one so that it runs in through the town's channel
   const waters = [];
@@ -4881,7 +4903,7 @@ function buildOverview(list) {
   const carve = (gx, gy) => {
     const i = Math.round(gx / CG), j = Math.round(gy / CG), d = (i >= 0 && j >= 0 && i < cw && j < ch ? DG[j * cw + i] : 1e9) * CG;
     let f = smooth((d - 44) / 200);   // a wide, flat-floored pass wherever a road runs, the slopes rising well back from it
-    for (const st of S) { const td = Math.hypot((gx - st.center.x) / 1.2, (gy / 2 - st.center.y) / 0.72) - st.radius; if (td < 600) f *= smooth((td - 120) / 460); }
+    for (const st of S) { const td = Math.hypot((gx - st.center.x) / 1.2, (gy / 2 - st.center.y) / 0.72) - st.radius; if (td < 600) { if (st.nestled) { const q = V(gx, gy / 2), pc = st._pc || (st._pc = st.poly.concat([st.poly[0]])), dd = pointInPoly(q, st.poly) ? 0 : polyDist(q, pc) * 1.4; f *= smooth((dd - 25) / 140); } else f *= smooth((td - 120) / 460); } }   // (a mountain town's slopes rise right behind its last houses)
     return f;
   };
   world.terrain = ranges.map((rg) => new Terrain(rg.peaks.map((pk) => ({ x: pk.x, y: pk.y, w: pk.w, h: pk.w * (rg.wall ? 0.34 : 0.42) })), carve, 4111 + rg.id * 977, O));
@@ -4919,6 +4941,14 @@ function buildOverview(list) {
   }, O);
   addOutposts(world, S, waters, roadPts, list);
   addPens(world, S, waters, roadPts, list);   // (after the woods are planted: they stand at the woods' edge)
+  // last of all, no house ever stands across a wall or under a tower: any one that would is left unbuilt
+  { const ws = world.objects.filter((o) => o.type === "wall"), ts = world.objects.filter((o) => o.type === "tower" || o.type === "gatehouse");
+    const sd = (p, a, b) => { const ax = a.x, ay = a.y * 2, dx = b.x - ax, dy = b.y * 2 - ay, l = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - ax) * dx + (p.y * 2 - ay) * dy) / l)); return Math.hypot(ax + dx * t - p.x, ay + dy * t - p.y * 2); };
+    world.objects = world.objects.filter((o) => {
+      if (o.type !== "building" || o.lm) return true;
+      const p = V(o.x, o.y - 4);
+      return !ws.some((w) => Math.abs(w.x - o.x) < 60 && Math.abs(w.y - o.y) < 40 && sd(p, w.pa, w.pb) < 14) && !ts.some((t) => Math.hypot(t.x - o.x, (t.y - o.y) * 2) < 20);
+    }); }
   return world;
 }
 
