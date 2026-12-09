@@ -16,6 +16,12 @@ const A3 = (() => {
   const SUN = nrm([-1.25, 0.75, 1.5]);          // toward the sun: a summer forenoon from the west-north-west, shadows a little longer than the things that cast them
   const proj = (p) => [p[0] - p[1], (p[0] + p[1]) / 2 - p[2]];
   const ground = (p) => [p[0] - SUN[0] * p[2] / SUN[2], p[1] - SUN[1] * p[2] / SUN[2], 0], groundSun = ground;
+  // a sprite's shadow as the sun stands now: cast again from its real shape along the turned sunlight (th: the turn from the
+  // drawn direction, in the ground plane; L: how much longer it lies), so the foot of the shadow stays under the thing itself.
+  // One is kept per sprite, made anew when the sun has moved on (k: the sun's step, 0 for the drawn direction). Always drawn through cast()
+  const sunCast = (castAt, S0) => { let key = 0, S = S0; return (th, L, k) => {
+    if (k !== key) { const c = Math.cos(th) * L, s = Math.sin(th) * L, gu = -SUN[0] / SUN[2], gv = -SUN[1] / SUN[2], du = c * gu - s * gv, dv = s * gu + c * gv; S.shadow.width = S.shadow.height = 0; S = castAt((p) => [p[0] + du * p[2], p[1] + dv * p[2], 0]); key = k; }   // (the old one's picture given back at once: a town holds hundreds)
+    return S; }; };
   const hash = (a, b) => { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const vn = (x, y) => {
     const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
@@ -41,7 +47,7 @@ const A3 = (() => {
   const TEX = { ready: false, t: {}, img: {} };
   const TEX_SPEC = { canvas: 256, grass: 256, dirt: 256, cobble: 110, wheat: 96, vegetables: 64, sunflowers: 72,
     roof_tile: 168, slate: 150, thatch: 120, plaster: 180, stone: 144, planks: 120,
-    roof_tile_old: 168, plaster_old: 180, thatch_old: 120, brick: 132, siding: 150 };
+    roof_tile_old: 168, plaster_old: 180, thatch_old: 120, brick: 132, siding: 150, rock: 150, spoil: 96 };
   const TREE_IMG = { broad: ["kv-tree-broadleaf-1-4", "kv-tree-broadleaf-2-4", "kv-tree-broadleaf-3-4", "kv-tree-broadleaf-4-4"], birch: ["kv-tree-birch-1-2", "kv-tree-birch-2-2"],
     spruce: ["kv-tree-spruce-1-3", "kv-tree-spruce-2-3", "kv-tree-spruce-3-3"], bush: ["kv-bush-1-3", "kv-bush-2-3", "kv-bush-3-3"] };
   const TREE_IMG_W = { broad: ["kv-tree-broadleaf-w-1-3", "kv-tree-broadleaf-w-2-3", "kv-tree-broadleaf-w-3-3"], birch: ["kv-tree-birch-w-1-2", "kv-tree-birch-w-2-2"],   // winter: bare, and the spruces in snow
@@ -233,9 +239,10 @@ const A3 = (() => {
     if (k === "flat") return m.c;
     if (k === "rock") {   // living rock: broad pale and dark beds, a grain, cracks; turf creeping up its foot and lying on its flatter shoulders
       const b = vn(s / 5 + seed, t / 3.4), g = vn(s * 1.3 + 3, t * 1.3 + seed), cr = vn(s / 1.7 + 11, t / 7 + seed);
-      let c = mul(m.c, (0.8 + 0.36 * b) * (0.9 + 0.2 * g));
-      if (b > 0.6) c = mix(c, [156, 146, 124], (b - 0.6) * 1.1);
-      if (Math.abs(cr - 0.5) < 0.016) c = mul(c, 0.74);
+      const tk = m.heap ? "spoil" : "rock";   // the painted rock face (and loose spoil for a heap), where it has loaded
+      let c = hasTex(tk) ? mul(texTint(tk, s * 3 + seed * 23, -t * 3, m.c), 0.86 + 0.22 * b) : mul(m.c, (0.8 + 0.36 * b) * (0.9 + 0.2 * g));
+      if (!hasTex(tk) && b > 0.6) c = mix(c, [156, 146, 124], (b - 0.6) * 1.1);
+      if (!hasTex(tk) && Math.abs(cr - 0.5) < 0.016) c = mul(c, 0.74);
       if (m.heap) return c;
       const tz = m.tz || 2.5, turf = SEAS === "autumn" ? [128, 116, 62] : SEAS === "winter" ? [150, 150, 132] : [100, 112, 58], gz = (PZ - tz - tz * 2.8 * vn(s / 4 + 7, t / 4 + seed)) * 2.5 / tz;
       if (gz < 0) c = mix(c, mul(turf, 0.85 + 0.3 * g), Math.min(0.9, -gz * 0.5));
@@ -564,8 +571,12 @@ const A3 = (() => {
     }
     g.putImageData(im, 0, 0);
     // the shadow: every face pressed onto the ground along the sunlight, softened
+    const an = model.anchor || [0, 0], OUT0 = OUT, spts = faces.filter((f) => !f.noshadow).map((f) => f.pts);
+    let cu = 0, cv = 0, nn = 0; for (const f of faces) for (const p of f.pts) if (p[2] < 0.5) { cu += p[0]; cv += p[1]; nn++; }
+    const b0 = proj([nn ? cu / nn : 0, nn ? cv / nn : 0, 0]);
+    const castAt = (ground) => { const OUT = OUT0;
     let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity;
-    const shp = faces.filter((f) => !f.noshadow).map((f) => f.pts.map((p) => { const q = proj(ground(p)); sx0 = Math.min(sx0, q[0]); sx1 = Math.max(sx1, q[0]); sy0 = Math.min(sy0, q[1]); sy1 = Math.max(sy1, q[1]); return q; }));
+    const shp = spts.map((pts) => pts.map((p) => { const q = proj(ground(p)); sx0 = Math.min(sx0, q[0]); sx1 = Math.max(sx1, q[0]); sy0 = Math.min(sy0, q[1]); sy1 = Math.max(sy1, q[1]); return q; }));
     sx0 = Math.floor(sx0) - 6; sy0 = Math.floor(sy0) - 6; sx1 = Math.ceil(sx1) + 6; sy1 = Math.ceil(sy1) + 6;
     const sc = document.createElement("canvas"); sc.width = (sx1 - sx0) * OUT; sc.height = (sy1 - sy0) * OUT;
     const sgx = sc.getContext("2d"); sgx.filter = `blur(${OUT * 1.05}px)`; sgx.fillStyle = "#18222c";   // a crisp, cool shadow: the blue sky lights what the sun does not
@@ -576,15 +587,15 @@ const A3 = (() => {
       q.forEach((p, i) => { const X = (p[0] - sx0) * OUT, Y = (p[1] - sy0) * OUT; if (i) sgx.lineTo(X, Y); else sgx.moveTo(X, Y); }); sgx.closePath(); }
     if (shp.length) sgx.fill("nonzero");
     if (shp.length) {   // darkest at the object's foot, opening up as it reaches away: the sky fills a long shadow, and its far edge goes softer
-      let cu = 0, cv = 0, nn = 0; for (const f of faces) for (const p of f.pts) if (p[2] < 0.5) { cu += p[0]; cv += p[1]; nn++; }
-      const b0 = proj([nn ? cu / nn : 0, nn ? cv / nn : 0, 0]), bx = (b0[0] - sx0) * OUT, by = (b0[1] - sy0) * OUT, far = Math.hypot(sc.width, sc.height);
+      const bx = (b0[0] - sx0) * OUT, by = (b0[1] - sy0) * OUT, far = Math.hypot(sc.width, sc.height);
       const fade = sgx.createRadialGradient(bx, by, 0, bx, by, far * 0.8);
       fade.addColorStop(0, "rgba(0,0,0,1)"); fade.addColorStop(0.3, "rgba(0,0,0,0.95)"); fade.addColorStop(1, "rgba(0,0,0,0.6)");
       sgx.filter = "none"; sgx.globalCompositeOperation = "destination-in"; sgx.fillStyle = fade; sgx.fillRect(0, 0, sc.width, sc.height); sgx.globalCompositeOperation = "source-over";
     }
-    const an = model.anchor || [0, 0];
+    return { shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 }; };
+    const S0 = castAt(ground);
     const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
-    return { c, chims, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 };
+    return { c, chims, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, ...S0, cast: sunCast(castAt, S0) };
   }
 
   // ---------------------------------------------------------------- the buildings
@@ -1594,7 +1605,7 @@ const A3 = (() => {
     }
     // shadows on the ground. A mirrored grove (drawn flipped) needs its own shadow, not a mirrored one: mirroring
     // the picture swaps u and v, so the shadow is cast again from the swapped positions and still falls away from the sun.
-    const shade = (swap) => {
+    const OUT0 = OUT, shade = (swap, groundSun = ground) => { const OUT = OUT0;
       const UV2 = (u, v) => swap ? [v, u] : [u, v];
       const ground = (p) => { const q = groundSun(p); return [p[0] + (q[0] - p[0]) * 0.72, p[1] + (q[1] - p[1]) * 0.72, 0]; };   // trees cast a little shorter, so crown and trunk stay joined
       let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity; const sh = [];
@@ -1628,6 +1639,7 @@ const A3 = (() => {
       return { shadow: sc, sox: sx0, soy: sy0, sw: sx1 - sx0, sh: sy1 - sy0 };
     };
     const S0 = shade(false), S1 = shade(true);
+    S0.cast = sunCast((gs) => shade(false, gs), S0); S1.cast = sunCast((gs) => shade(true, gs), S1);
     const crowns = trees.filter((t) => !t.pine && !t.bush).map((t) => { const q = proj([t.u, t.v, t.h * 0.62]), b = proj([t.u, t.v, 0]); return { x: q[0], y: q[1], r: t.h * 0.34, gy: b[1] }; });   // where leaves can fall from (broadleaf crowns, and the ground under each)
     return { c, ox: x0, oy: y0, w, h, ...S0, flipShadow: S1, crowns };
   }
