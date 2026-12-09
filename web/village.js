@@ -207,14 +207,33 @@ const settings = (() => {
 })();
 const saveSettings = () => { try { localStorage.setItem("kv-settings", JSON.stringify(settings)); } catch (e) { /* private browsing: kept for this visit */ } };
 const localDay = () => { const d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60e3) / 864e5); };   // days since 1970, by the local calendar
-function season() {
-  if (clock.forcedSeason) return clock.forcedSeason;
-  if (!SIM && settings.seasons === "lock" && SEASONS.includes(settings.seasonLock)) return settings.seasonLock;
-  if (!SIM && settings.seasons === "daily") return SEASONS[localDay() % 4];
-  if (!SIM && settings.seasons === "weekly") return SEASONS[Math.floor((localDay() + 3) / 7) % 4];   // weeks starting on Monday
-  const m = SIM ? Math.min(12, Math.floor(simDay() / 30.42) + 1) : new Date().getMonth() + 1;
-  return m === 12 || m <= 2 ? "winter" : m <= 5 ? "spring" : m <= 8 ? "summer" : "autumn";
+// the season on show, and the turn from one to the next: a change of season takes three days (the last day of the old
+// one's last month a quarter turned, the first of the new month half and half, the second three quarters; from the third
+// it is the new season whole). [from, to, day]: day 0 is a whole season (from === to), 1..3 the days of the turn.
+// ?season=winter>spring&tday=2 holds a day of a turn (tday 0 and 4: the old and the new season whole)
+let spanAt = -1e9, spanV = null;
+function seasonSpan() { const n = performance.now(); if (!spanV || n - spanAt > 400 || SIM) { spanV = seasonSpan0(); spanAt = n; } return spanV; }   // (asked many times a frame)
+function seasonSpan0() {
+  if (clock.forcedSeason) {
+    const p = clock.forcedSeason.split(">");
+    if (p.length === 2 && SEASONS.includes(p[0]) && SEASONS.includes(p[1]) && p[0] !== p[1]) { const d = params.has("tday") ? Math.max(0, Math.min(4, parseInt(params.get("tday")) || 0)) : 2; return d === 0 ? [p[0], p[0], 0] : d === 4 ? [p[1], p[1], 0] : [p[0], p[1], d]; }
+    return [p[0], p[0], 0];
+  }
+  if (!SIM && settings.seasons === "lock" && SEASONS.includes(settings.seasonLock)) return [settings.seasonLock, settings.seasonLock, 0];
+  if (!SIM && settings.seasons === "daily") { const s = SEASONS[localDay() % 4]; return [s, s, 0]; }
+  if (!SIM && settings.seasons === "weekly") {   // weeks starting on Monday: Sunday begins the turn, Monday and Tuesday finish it
+    const d = localDay() + 3, w = Math.floor(d / 7), dow = d % 7, cur = SEASONS[w % 4];
+    return dow === 6 ? [cur, SEASONS[(w + 1) % 4], 1] : dow <= 1 ? [SEASONS[(w + 3) % 4], cur, dow + 2] : [cur, cur, 0];
+  }
+  const of = (m) => m === 12 || m <= 2 ? "winter" : m <= 5 ? "spring" : m <= 8 ? "summer" : "autumn";
+  if (SIM) { const s = of(Math.min(12, Math.floor(simDay() / 30.42) + 1)); return [s, s, 0]; }
+  const now = new Date(), m = now.getMonth() + 1, dt = now.getDate(), cur = of(m);
+  const next = of(new Date(now.getFullYear(), now.getMonth(), dt + 1).getMonth() + 1), prev = of(m === 1 ? 12 : m - 1);
+  return next !== cur ? [cur, next, 1] : dt <= 2 && prev !== cur ? [prev, cur, dt + 1] : [cur, cur, 0];
 }
+function season() { const [a, b, d] = seasonSpan(); return d >= 2 ? b : a; }   // the season by name: through a turn, whichever has the upper hand (the new one from the second day)
+function seasonKey() { const [a, b, d] = seasonSpan(); return d ? `${a}>${b}:${d}` : a; }   // what every picture of the land is made and kept under: a season, or a day of a turn ("winter>spring:2")
+const seasonLabel = () => { const [a, b, d] = seasonSpan(), C = (s) => s[0].toUpperCase() + s.slice(1); return d ? (d === 1 ? `${C(a)}, turning to ${b}` : d === 2 ? `${C(a)} turning to ${b}` : `${C(b)}, the last of ${a}`) : C(a); };
 function hour() {
   if (clock.forcedHour >= 0) return clock.forcedHour;
   if (settings.time === "lock" && TIMES[settings.timeLock] != null) return TIMES[settings.timeLock];
@@ -231,8 +250,9 @@ const WEATHERS = ["clear", "wet", "storm"];
 function weatherKind() {
   const f = params.get("weather") || (settings.weather !== "auto" ? settings.weather : "");
   if (WEATHERS.includes(f)) return f;
-  const blk = Math.floor(Date.now() / (3 * 3600e3)), r = (hashStr("wx" + blk) % 1000) / 1000, ss = season();
-  const wet = ss === "winter" ? 0.4 : ss === "autumn" ? 0.38 : ss === "spring" ? 0.32 : 0.22, storm = ss === "summer" ? 0.1 : 0.12;
+  const blk = Math.floor(Date.now() / (3 * 3600e3)), r = (hashStr("wx" + blk) % 1000) / 1000, [sa, sb, sdy] = seasonSpan(), tk = sdy / 4;
+  const WET = { winter: 0.4, autumn: 0.38, spring: 0.32, summer: 0.22 }, STORM = { winter: 0.12, autumn: 0.12, spring: 0.12, summer: 0.1 };   // through a turn of the season the odds turn with it
+  const wet = WET[sa] + (WET[sb] - WET[sa]) * tk, storm = STORM[sa] + (STORM[sb] - STORM[sa]) * tk;
   return r < storm ? "storm" : r < storm + wet ? "wet" : "clear";
 }
 const wxName = () => { const k = weatherKind(), w = season() === "winter"; return k === "storm" ? (w ? "blizzard" : "thunderstorm") : k === "wet" ? (w ? "snow" : "rain") : w ? "light snow" : "clear"; };
@@ -243,7 +263,7 @@ function weatherTick(dt) {
   const goal = weather.kind === "storm" ? 1 : weather.kind === "wet" ? 0.5 : 0;
   weather.k = weather.k < 0 ? goal : weather.k + (goal - weather.k) * (1 - Math.exp(-dt / 8));
   // fresh snow: it piles up while it snows (fast in a blizzard) and settles back slowly after; ?snow=0..1 holds it
-  const sg = season() !== "winter" ? 0 : weather.kind === "storm" ? 1 : weather.kind === "wet" ? 0.6 : 0.12;
+  const sg = seasonKey() !== "winter" ? 0 : weather.kind === "storm" ? 1 : weather.kind === "wet" ? 0.6 : 0.12;
   if (params.has("snow")) weather.snow = +params.get("snow");
   else if (weather.snow < 0) weather.snow = sg * 0.4;   // on arrival: part way, so a fall is seen to build
   else weather.snow += sg > weather.snow ? Math.min(sg - weather.snow, dt / (weather.kind === "storm" ? 240 : 600)) : Math.max(sg - weather.snow, -dt / 1500);
@@ -442,13 +462,13 @@ function fillSettings() {
     const k = b.dataset.k, v = b.dataset.v;
     b.classList.toggle("on", k === "seasonLock" ? settings.seasons === "lock" && settings.seasonLock === v : k === "timeLock" ? settings.time === "lock" && settings.timeLock === v : settings[k] === v);
   }
-  const now = setEl.querySelector("#setnow"); if (now) now.textContent = `Now: ${season()}, ${wxName()}, ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}`;
+  const now = setEl.querySelector("#setnow"); if (now) now.textContent = `Now: ${seasonLabel().toLowerCase()}, ${wxName()}, ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}`;
 }
 function setSettings(ch) {
-  const was = season();
-  Object.assign(settings, ch); clock.forcedSeason = ""; clock.forcedHour = -1;   // a choice here replaces the address's ?season and ?hour
+  const was = seasonKey();
+  Object.assign(settings, ch); spanV = null; clock.forcedSeason = ""; clock.forcedHour = -1;   // a choice here replaces the address's ?season and ?hour
   saveSettings(); fillSettings(); refreshUI();
-  if (world && season() !== was) rebuild({ overlay: true });
+  if (world && seasonKey() !== was) rebuild({ overlay: true });
 }
 if (gearEl && setEl) {
   gearEl.addEventListener("click", (e) => { e.stopPropagation(); setEl.hidden = !setEl.hidden; if (!setEl.hidden) fillSettings(); });
@@ -892,7 +912,7 @@ class Ground {
     for (let i = 0; i < N; i++) if (zs[i] === 4 && ze[i] && za[i] !== za[i]) zu[i] = Math.max(zu[i], pe[i] < 0 ? 255 : pe[i] < 13 ? Math.round((1 - pe[i] / 13) * 255) : 0, Math.min(255, wm[i] * 1.5));
     this.fields.forEach((poly) => {
       const q = poly.map((p) => V(p.x / C, p.y / C)), xs = q.map((p) => p.x), ys = q.map((p) => p.y);
-      const kind = 1 + hashInt(Math.round(poly[0].x + (this.ox || 0)) * 73 + Math.round(poly[0].y + (this.oy || 0)) * 19) % 4;   // its crop, from where it lies (not its place in the list: a new field elsewhere changes no other)
+      const kind = 1 + hashInt(Math.round(poly[0].x + (this.ox || 0)) * 73 + Math.round(poly[0].y + (this.oy || 0)) * 19) % 32;   // (and three bits more, its own number: through a turn of the season the fields change one after another, not all on one day)   // its crop, from where it lies (not its place in the list: a new field elsewhere changes no other)
       const inside = (x, y) => { let sg = 0; for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length], c = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x); if (c !== 0) { if (sg === 0) sg = Math.sign(c); else if (Math.sign(c) !== sg) return false; } } return true; };
       for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(ch - 1, Math.ceil(Math.max(...ys))); y++)
         for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(cw - 1, Math.ceil(Math.max(...xs))); x++) if (inside(x + 0.5, y + 0.5)) fm[y * cw + x] = kind;
@@ -950,7 +970,7 @@ class Ground {
     const pre = { pb: this.paths.map(([pts]) => Ground.bboxOf(pts)), wb: this.water.map(([pts]) => Ground.bboxOf(pts)), wc: this.water.map(([pts]) => { const c = [0]; for (let k = 1; k < pts.length; k++) c.push(c[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y)); return c; }) };
     const parts = rects.map((r) => this.chunkParts(r, pre)), head = "gc:" + Ground.codeV + (A3.hasTex("grass") ? ":tex35" : "") + ":";
     const winter = seasonName === "winter", mk = (old, on) => { if (!on) return null; const c = old || document.createElement("canvas"); c.width = this.cw; c.height = this.ch; return c; };
-    this.canvas = mk(this.canvas, true); this.grassMask = mk(this.grassMask, !winter); this.cobMask = mk(this.cobMask, !winter); this.dirtMask = mk(this.dirtMask, !winter); this.cropMask = mk(this.cropMask, seasonName === "summer");
+    this.canvas = mk(this.canvas, true); this.grassMask = mk(this.grassMask, !winter); this.cobMask = mk(this.cobMask, !winter); this.dirtMask = mk(this.dirtMask, !winter); this.cropMask = mk(this.cropMask, seasonName.includes("summer"));
     this.flow = null; this.flowCanvas = null; this.flowAt = -1;
     return (this._ck = { season: seasonName, rects, parts, hashes: parts.map((p) => head + hash64(p.sig)), keys: parts.map((p) => head + hash64(p.sig) + ":" + seasonName), done: new Uint8Array(rects.length), flows: new Array(rects.length), painted: 0, restored: 0, complete: false });
   }
@@ -1030,7 +1050,7 @@ class Ground {
     this.flow = { idx, al, ac, dep, sp, rowPtr, winter: ck.season === "winter" }; this.flowCanvas = null; this.flowAt = -1; this.season = ck.season;
     ck.flows = []; ck.parts = null; ck.complete = true;
     window.kvStats = { chunks: ck.rects.length, painted: ck.painted, restored: ck.restored };
-    if (ck.painted && typeof indexedDB !== "undefined") { const keep = new Set(); for (const h of ck.hashes) for (const sn of ["spring", "summer", "autumn", "winter"]) keep.add(h + ":" + sn); ChunkStore.prune(keep, 600); }
+    if (ck.painted && typeof indexedDB !== "undefined") { const keep = new Set(); for (const h of ck.hashes) for (const sn of ["spring", "summer", "autumn", "winter", ck.season]) keep.add(h + ":" + sn); ChunkStore.prune(keep, 600); }
   }
   // the squares the store has, laid in; true if that was all of them
   async chunksRestore(seasonName) {
@@ -1082,7 +1102,7 @@ class Ground {
     this.cropMask = null; this.cobMask = null; this.dirtMask = null;
     if (seasonName !== "winter") for (const [k, f] of [["cob", "cobMask"], ["dirt", "dirtMask"]]) { if (!rec[k]) return false; try { const cb = await createImageBitmap(rec[k]); const mc = this[f] = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
     if (rec.crop) { try { const cb = await createImageBitmap(rec.crop); const mc = this.cropMask = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
-    else if (seasonName === "summer") return false;
+    else if (seasonName.includes("summer")) return false;
     this.flow = rec.flow; this.flowCanvas = null; this.flowAt = -1; this.season = seasonName;
     return true;
   }
@@ -1133,9 +1153,25 @@ class Ground {
   *steps(seasonName) {
     if (!this._m) this.masks();
     this.season = seasonName;
-    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te, zu } = this._m, P = PALETTES[seasonName], winter = seasonName === "winter";
-    const G = P.grass.map(hexRGB), D = P.dirt.map(hexRGB), F = P.field.map(hexRGB), SPK = P.speck.map(hexRGB);
-    const STN = winter ? [[138, 144, 156], [160, 166, 178], [186, 192, 204]] : [[108, 98, 84], [138, 126, 106], [168, 154, 128]];
+    const { cw, ch, seed, cell: C } = this, { pe, pe2, pr, pv, we, wr, wa, ws, wx, fm, ze, za, zs, rm, wm, te, zu } = this._m, winter = seasonName === "winter";
+    // a day of a turn of the season ("winter>spring:2", see seasonSpan) is painted as the season without snow of the two,
+    // its colours part way from the old to the new, and whatever snow lies that day laid over it in patches
+    const SI = A3.sinfo(seasonName), TURN = SI.day > 0, tK = SI.t, wK = TURN ? SI.wK : 0, nA = SI.land || SI.from, nB = SI.land || SI.to;
+    const L3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    const palOf = (n) => ({ grass: PALETTES[n].grass.map(hexRGB), dirt: PALETTES[n].dirt.map(hexRGB), field: PALETTES[n].field.map(hexRGB), speck: PALETTES[n].speck.map(hexRGB) });
+    const PA = palOf(nA), PB = TURN ? palOf(nB) : PA;
+    let pk = tK;
+    if (TURN && SI.from === "winter") {   // out of the snow: last year's grass, flattened and straw-pale, greening day by day; the fields bare earth, then the first shoots
+      PA.grass = [[86, 78, 46], [106, 96, 58], [126, 114, 70], [146, 132, 84], [164, 150, 98]]; PA.field = [[104, 84, 60], [118, 96, 68], [92, 74, 54]]; PA.dirt = PA.dirt.map((c) => [c[0] * 0.88, c[1] * 0.88, c[2] * 0.9]); pk = [0.12, 0.48, 0.82][SI.day - 1];
+    } else if (TURN && SI.to === "winter") {   // into winter: the grass dulls and greys under the frosts, the fields lie as stubble and plough
+      PB.grass = PA.grass.map((c) => { const l = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11; return L3([l + (c[0] - l) * 0.4, l + (c[1] - l) * 0.4, l + (c[2] - l) * 0.4], [150, 152, 146], 0.3); }); PB.field = [[120, 100, 74], [134, 112, 82], [104, 86, 64]];
+    }
+    const LP = (a, b) => TURN ? a.map((c, i) => L3(c, b[i], pk)) : a;
+    const WX = (w, n) => !TURN ? (winter ? w : n) : typeof n[0] === "number" ? L3(n, w, wK * 0.6) : n.map((c, i) => L3(c, w[i], wK * 0.6));   // what differs in winter (water, sand, stone), part way there through a turn
+    const SNOWK = TURN ? SI.snow : 0, FROST = TURN ? SI.frost : 0, ICEK = winter ? 1 : TURN ? SI.ice : 0, GW = PALETTES.winter.grass.map(hexRGB);
+    const SNOWT = 0.5 + (0.5 - SNOWK) * 0.62;   // how well the snow must be kept (shade, height, shelter) to lie today
+    const G = LP(PA.grass, PB.grass), D = LP(PA.dirt, PB.dirt), F = LP(PA.field, PB.field), SPK = pk < 0.5 ? PA.speck : PB.speck;
+    const STN = WX([[138, 144, 156], [160, 166, 178], [186, 192, 204]], [[108, 98, 84], [138, 126, 106], [168, 154, 128]]);
     const sd = Math.round(seed * 7919) | 0;
     const h = (x, y) => { let n = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + sd) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
     const vn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
@@ -1170,15 +1206,16 @@ class Ground {
     const ctx = cv.getContext("2d"), im = ctx.createImageData(cw, ch), px = im.data, mim = new ImageData(cw, ch), mpx = mim.data, cim = new ImageData(cw, ch), cpx = cim.data, bim = new ImageData(cw, ch), bpx = bim.data, dim = new ImageData(cw, ch), dpx = dim.data;
     const SHALLOW = [76, 112, 132], DEEP = [38, 70, 100], GLINT = [196, 212, 204], STREAK = [64, 94, 122];   // clear blue water, dark in the deeps
     const ICE = [[176, 194, 212], [198, 212, 226], [222, 230, 238]];
-    const sea = this.seaW || this.sea, SEA = winter ? [[104, 128, 142], [76, 100, 116], [52, 72, 88]] : [[74, 122, 134], [46, 94, 114], [26, 62, 88]];
-    const CREST = winter ? [176, 190, 202] : [150, 186, 192];   // the lit side of a wavelet
-    const SAND = winter ? [[196, 200, 204], [170, 176, 182]] : [[184, 168, 128], [150, 136, 104]], FOAM = winter ? [228, 234, 240] : [206, 212, 204];
-    const MUD = winter ? [112, 120, 134] : [74, 62, 46], REED = winter ? [[150, 140, 112], [176, 164, 132]] : [[70, 88, 44], [104, 116, 58]];
-    const flowers = !winter && seasonName !== "autumn";
+    const sea = this.seaW || this.sea, SEA = WX([[104, 128, 142], [76, 100, 116], [52, 72, 88]], [[74, 122, 134], [46, 94, 114], [26, 62, 88]]);
+    const CREST = WX([176, 190, 202], [150, 186, 192]);   // the lit side of a wavelet
+    const SAND = WX([[196, 200, 204], [170, 176, 182]], [[184, 168, 128], [150, 136, 104]]), FOAM = WX([228, 234, 240], [206, 212, 204]);
+    const MUD = WX([112, 120, 134], [74, 62, 46]), REED = WX([[150, 140, 112], [176, 164, 132]], [[70, 88, 44], [104, 116, 58]]);
+    const flowers = !winter && (!TURN ? seasonName !== "autumn" : SI.from === "winter" ? SI.day === 3 : SI.to === "winter" ? false : SI.to === "autumn" ? SI.day === 1 : true);
     const wl = [], wal = [], wac = [], wdp = [], wsp = [];
-    const DRY = seasonName === "autumn" ? [150, 128, 84] : seasonName === "spring" ? [138, 140, 88] : [164, 150, 104], YEL = seasonName === "spring" ? [120, 134, 64] : [132, 128, 70];
+    const DRYOF = (n) => n === "autumn" ? [150, 128, 84] : n === "spring" ? [138, 140, 88] : [164, 150, 104], YELOF = (n) => n === "spring" ? [120, 134, 64] : [132, 128, 70], SANDYOF = (n) => n === "autumn" ? [168, 146, 108] : [186, 166, 124];
+    const DRY = L3(DRYOF(nA), DRYOF(nB), tK), YEL = L3(YELOF(nA), YELOF(nB), tK);
     // painted textures (assets/gen), when they loaded: the meadow, earth, cobbles and crops take their detail from them
-    const SANDY = seasonName === "autumn" ? [168, 146, 108] : [186, 166, 124];
+    const SANDY = L3(SANDYOF(nA), SANDYOF(nB), tK);
     const TXG = !winter && A3.hasTex("grass"), TXD = A3.hasTex("dirt"), TXC = A3.hasTex("cobble"), TXF = !winter && A3.hasTex("wheat");
     const GM = TXG ? A3.texMean("grass") : null;
     const grassAt = (X, Y, tint) => {   // two samples of the lawn, drifting from one to the other, so the tile never shows
@@ -1262,7 +1299,7 @@ class Ground {
         if (winter) {   // the snowfield runs unbroken to the foot of the walls (no pale drift ringing the house): the house's own shade grounds it
         } else if (ed > 0) { dirK = Math.max(dirK, Math.min(0.9, ed * 1.4)); const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? lerp(dirtAt(X, Y, e0), SANDY, 0.15) : e0, Math.min(0.9, ed * 1.4)); }
       }
-      let fK = fm[i], fEdge = false, fShade = 1;
+      let fK = fm[i], fEdge = false, fShade = 1, fSum = false;
       if (fK) {   // a field's outline is never ruled: an uncut, weedy margin of uneven width is left to the grass, the headland inside it
         const fd = (sx, sy) => { for (let k = 2; k <= 20; k += 2) { const o = Math.max(1, Math.round(k / C)); if (!fm[i + sx * o + sy * o * cw]) return k; } return 22; };
         const dU = Math.min(fd(-1, 0), fd(0, -1)), dA = Math.min(dU, fd(1, 0), fd(0, 1));
@@ -1271,7 +1308,7 @@ class Ground {
         else { fEdge = dA < rg + 2.5 + 1.5 * vn(X / 7, Y / 6); fShade = dU < rg + 7 ? 0.74 : dU < rg + 11 ? 0.88 : 1; }
       }
       if (fK) {
-        const crop = F[(fm[i] - 1) % 3], fr = ((X * 0.5 + Y) / 3.4) % 2, furrow = fr < 0.7;
+        const crop = F[(fm[i] - 1) % 4 % 3], fr = ((X * 0.5 + Y) / 3.4) % 2, furrow = fr < 0.7;
         if (winter) {   // snow over the ploughland: deep in drifts banked against the headland and the hedges, thin over the open field, where the furrow crests and the stubble show through
           const dep = vn(X / 38 + 3, Y / 27) * 0.55 + vn(X / 10, Y / 8) * 0.3 + (fShade < 0.8 ? 0.4 : fShade < 1 ? 0.2 : 0) + (fEdge ? 0.3 : 0);
           const q = (X * 0.5 + Y) / 3.4, ridge = Math.sin(Math.PI * (q - Math.floor(q)));
@@ -1280,7 +1317,10 @@ class Ground {
           col = lerp(snowC, stub, Math.min(0.7, bare));
         }
         else {   // four crops that read from afar: golden wheat, vegetable beds, sunflowers, pale barley
-          const kind = (fm[i] - 1) % 4, tu = Y + X / 2, tv = Y - X / 2, summer = seasonName === "summer";
+          const kind = (fm[i] - 1) % 4, tu = Y + X / 2, tv = Y - X / 2;
+          // through a turn of the season the fields change one after another (each has its day, by its crop and its number); in and out of winter they all lie the same, greening or going to stubble
+          const fsn = !TURN ? seasonName : SI.land ? SI.land : ((((fm[i] - 1) >> 2) * 5 + kind * 3) % 8 + 0.5) / 8 < tK ? SI.to : SI.from, summer = fsn === "summer", FS = TURN && !SI.land ? (fsn === SI.from ? PA.field : PB.field) : F;
+          fSum = summer;
           const edge = fEdge;
           const tl = TXF ? (() => { const t = A3.texAt("wheat", tv * 1.2, tu * 1.2), m = A3.texMean("wheat"); return (t[0] + t[1] + t[2]) / (m[0] + m[1] + m[2]); })() : 0.9 + 0.2 * h(x * 3, y * 5);
           const patch = vn(X / 34, Y / 26), rowQ = tu / (kind === 1 ? 7 : 6.5), fq = rowQ - Math.floor(rowQ);
@@ -1309,7 +1349,7 @@ class Ground {
               const comb = vn(tv / 16 + tu / 40, tu / 3.4) * 0.7 + vn(tv / 6, tu / 1.6) * 0.3;   // the wind combing it: pale where the ears are turned to the light, darker in the lee
               col = mulc(col, comb > 0.6 ? 1 + (comb - 0.6) * 0.5 : comb < 0.38 ? 0.86 + comb * 0.36 : 1);
             }
-            if (!summer) col = lerp(col, F[kind % 3], seasonName === "spring" ? 0.7 : 0.45);
+            if (!summer) col = lerp(col, FS[kind % 3], fsn === "spring" ? (TURN && SI.land ? 0.94 - 0.24 * pk : 0.7) : TURN && SI.land ? 0.45 + 0.4 * tK : 0.45);
             if (kind !== 1) {   // drilled rows that read from afar: a lit crest, a shaded flank, dark earth in the furrow
               const soft = summer && kind !== 2;   // in summer the wheat and barley take their rows from the painted crop texture laid over them
               col = mulc(col, soft ? (kind === 3 ? 0.8 + 0.26 * Math.sin(Math.PI * fq) : 0.9 + 0.12 * Math.sin(Math.PI * fq)) : 0.6 + 0.5 * Math.pow(Math.sin(Math.PI * fq), 0.6) + (fq < 0.45 ? 0.06 : -0.06));
@@ -1551,9 +1591,9 @@ class Ground {
           const al = ws[i], ac = wx[i];
           const depth = Math.min(1, -we0 / Math.max(3, rr * 0.75));
           const iceW = Math.min(rr * 0.42, 3.5 + 2.5 * vn(X / 34 + 3, Y / 26 + 1) + 1.2 * vn(X / 9 + 5, Y / 7));   // shelf ice out from each bank, its edge wandering smoothly along the river
-          if (winter && -we0 < iceW) {   // ice from the banks, open water in the channel
+          if (ICEK > 0 && -we0 < iceW * ICEK) {   // ice from the banks, open water in the channel
             col = ramp(ICE, 0.35 + vn(X / 20, Y / 20) * 0.45 + vn(X / 7, Y / 6) * 0.12);
-            const eg = iceW + we0;   // how far in from the ice's edge
+            const eg = iceW * ICEK + we0;   // how far in from the ice's edge
             if (eg < 1.1) col = lerp(col, [214, 226, 234], 0.6);   // a pale rim where it thins over the water
             else if (eg < 2.2) col = mulc(col, 0.92);
           } else {
@@ -1632,24 +1672,44 @@ class Ground {
           }
         }
       }
-      if (!(we0 < 0) && !(f > 0)) col = mulc(col, shadeAt(X, Y));
+      let snK = 0;
+      if ((SNOWK > 0 || FROST > 0) && !(we0 < 0) && !(f > 0)) {
+        // the snow of a turning season: it lies where it is kept, in the shade of the slopes, on the high ground and in the lee, and
+        // goes first from the sunny banks, the roads and the trodden yards; so it melts back (or builds up) in ragged patches
+        const lx = Math.min(lw - 2, Math.max(1, Math.round((X - OX) / LS))), ly = Math.min(lh - 2, Math.max(1, Math.round((Y - OY) / LS))), sl = shadeAt(X, Y);
+        let keep = vn(X / 170 + 11, Y / 120 + 3) * 0.36 + vn(X / 48 + 5, Y / 34) * 0.34 + vn(X / 13, Y / 10 + 7) * 0.22 + vn(X / 5, Y / 4) * 0.08 + (1 - sl) * 0.9 + (H[ly * lw + lx] - 75) / 75 * 0.14;
+        if (pe[i] < 3 + pr[i] * 0.5) keep -= 0.3 * (1 - Math.max(0, pe[i]) / (3 + pr[i] * 0.5)) + 0.08;   // a road is trodden clear
+        if (wm[i]) keep -= 0.22 * wm[i] / 255;                                                              // and the ground round the houses
+        if (ze[i] && ze[i] < 1) keep -= 0.14;
+        if (we0 < 6) keep -= 0.2 * (1 - we0 / 6);                                                           // the wet bank
+        if (fK) { const q = (X * 0.5 + Y) / 3.4; keep += 0.07 * (0.5 - Math.sin(Math.PI * (q - Math.floor(q)))); }   // it stays in the furrows
+        if (FROST > 0) { const fr = FROST * smooth(0.3, 0.62, keep + (r - 0.5) * 0.3) * (0.55 + 0.45 * vn(X / 2.2, Y / 1.8)); col = lerp(col, [214, 224, 232], Math.min(0.6, fr)); }   // hoar frost: a white bloom on the grass, heaviest in the hollows
+        if (SNOWK > 0) {
+          snK = smooth(SNOWT - 0.05, SNOWT + 0.07, keep);
+          if (snK > 0) {
+            const sc = mulc(ramp(GW, 0.5 + 0.45 * vn(X / 90, Y / 64) + (vn(X / 26, Y / 20) - 0.5) * 0.25), 0.965 + 0.07 * (vn(X / 7, Y / 5) * 0.6 + vn(X / 2.6, Y / 2.2) * 0.4));
+            col = lerp(lerp(col, [168, 174, 180], 0.5 * Math.min(1, snK * 3)), sc, snK * snK);   // thin, wet and grey at its edge, then the full white
+          } else if (SI.from === "winter" && keep > SNOWT - 0.14) col = mulc(col, 0.9 + 0.1 * (SNOWT - 0.05 - keep) / 0.09);   // the ground dark and wet where it has just gone
+        }
+      }
+      if (!(we0 < 0) && !(f > 0)) col = mulc(col, snK > 0 ? 1 + (shadeAt(X, Y) - 1) * (1 - 0.4 * snK) : shadeAt(X, Y));
       col = sat(col, winter ? 0.9 : 0.92);   // a little muted, like a hazy day
       px[i * 4] = col[0]; px[i * 4 + 1] = col[1]; px[i * 4 + 2] = col[2]; px[i * 4 + 3] = 255;
       if (!winter) {   // how much of this is open meadow, for the fine grass laid over it at screen resolution (see grassDetail)
         const m = fK || rm[i] || (ze[i] && ze[i] < 1.2 && !(townK < 1)) || f > -40 ? 0 : Math.min(1, Math.max(0, (pe[i] - 1) / 7)) * Math.min(1, Math.max(0, (we[i] - 15) / 6)) * Math.max(0, 1 - wm[i] / 120) * (1 - townK * (townK < 1 ? 1 : 0));
         const mg = !winter && zs[i] === 2 && ze[i] && ze[i] < 0.46 && !fK ? Math.min(0.85, (0.46 - ze[i]) / 0.08) : 0;   // a green's lawn takes the crisp grass too
-        mpx[i * 4 + 3] = Math.max(m, mg) * 255;
-        const fk = fK ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
-        if ((fk === 0 || fk === 3) && !fEdge) cpx[i * 4 + 3] = 255;
+        mpx[i * 4 + 3] = Math.max(m, mg) * 255 * (1 - snK);
+        const fk = fK && fSum ? (fm[i] - 1) % 4 : -1;   // wheat and barley take the drilled rows (see DETAIL)
+        if ((fk === 0 || fk === 3) && !fEdge && snK < 0.5) cpx[i * 4 + 3] = 255;
         if (cobK > 0 && !fK && !(we0 < 0)) bpx[i * 4 + 3] = cobK * 255;
-        if (dirK > 0 && !cobK && !fK && !(we0 < 0)) dpx[i * 4 + 3] = dirK * 255;
+        if (dirK > 0 && !cobK && !fK && !(we0 < 0)) dpx[i * 4 + 3] = dirK * 255 * (1 - snK);
       }
     } }
     ctx.putImageData(im, 0, 0);
     if (!winter) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(mim, 0, 0); } else this.grassMask = null;
     if (!winter) { const mc = this.cobMask || (this.cobMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(bim, 0, 0); } else this.cobMask = null;
     if (!winter) { const mc = this.dirtMask || (this.dirtMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(dim, 0, 0); } else this.dirtMask = null;
-    if (!winter && seasonName === "summer") { const mc = this.cropMask || (this.cropMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(cim, 0, 0); } else this.cropMask = null;
+    if (!winter && seasonName.includes("summer")) { const mc = this.cropMask || (this.cropMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(cim, 0, 0); } else this.cropMask = null;
     // open water, kept row by row for the moving layer drawn each frame
     const rowPtr = new Int32Array(ch + 1); { let k = 0; for (let y = 0; y <= ch; y++) { while (k < wl.length && wl[k] < y * cw) k++; rowPtr[y] = k; } }
     this.flow = { idx: Int32Array.from(wl), al: Float32Array.from(wal), ac: Float32Array.from(wac), dep: Float32Array.from(wdp), sp: Float32Array.from(wsp), rowPtr, winter };
@@ -2363,7 +2423,7 @@ const WOOD = ["#33220f", "#4d351c", "#664728", "#7d5a34", "#94703f"];
 
 // ---- windmills: whitewashed tower, turning sails
 function drawMill(g, o, ssn, t) {
-  const body = A3.mill(ssn); if (!body) return;
+  const body = A3.mill(seasonKey()); if (!body) return;
   g.drawImage(body.c, o.x + body.ox, o.y + body.oy, body.w, body.h);
   const hub = body.hub || [0, -46], hx = o.x + hub[0], hy = o.y + hub[1], a0 = t * 0.9 + o.phase;   // the sails turn on the windshaft's end, at the front of the cap
   g.save(); g.translate(hx, hy);
@@ -2387,8 +2447,8 @@ function drawWatermill(g, o, ssn, t) {
   const F = A3.WM_FR, FPS = 14, fc = t * FPS + o.phase * 10, f0 = Math.floor(fc) % F, fl = o.flow || -1;
   const fr = fl > 0 ? (F - f0) % F : f0;
   // (a frame not drawn yet keeps the last one up, so the mill never blinks out while its frames are made)
-  const sp = A3.watermill(o.axis, o.side, fr, ssn) || (o._sp && o._sp.ssn === ssn ? o._sp.sp : A3.watermill(o.axis, o.side, 0, ssn)); if (!sp) return;
-  o._sp = { sp, ssn };
+  const sk = seasonKey(), sp = A3.watermill(o.axis, o.side, fr, sk) || (o._sp && o._sp.ssn === sk ? o._sp.sp : A3.watermill(o.axis, o.side, 0, sk)); if (!sp) return;
+  o._sp = { sp, ssn: sk };
   g.drawImage(sp.c, o.x + sp.ox, o.y + sp.oy, sp.w, sp.h);
   const WA = 1, WZ = 5.2, R = 12.5, n1 = 1.2, n2 = 5.6, rot = fl * Math.floor(fc) / F * (Math.PI / 6);
   const foam = ssn === "winter" ? "#e4ecf2" : "#dcebf0", drip = ssn === "winter" ? "#cfe0ea" : "#b9d6e2";
@@ -2539,10 +2599,10 @@ function mountainCanvas(o, ssn) {
   // drawn at half size and scaled up: the detail is soft anyway, and a kingdom has a great many peaks
   const RS = 0.5, CW = Math.ceil(W * RS), CH = Math.ceil(Hc * RS);
   const c = document.createElement("canvas"); c.width = CW; c.height = CH; const g = c.getContext("2d"), im = g.createImageData(CW, CH), px = im.data;
-  const winter = ssn === "winter", snowLine = winter ? 0.3 : ssn === "autumn" ? 0.6 : 0.68;
+  const SI = A3.sinfo(ssn), winter = SI.dom === "winter", SLN = { winter: 0.3, autumn: 0.6, spring: 0.68, summer: 0.68 }, snowLine = SLN[SI.from] + (SLN[SI.to] - SLN[SI.from]) * SI.t;   // through a turn of the season the snowline climbs or comes down day by day
   const DARK = [70, 68, 66], LIGHT = [170, 160, 142];
-  const FOOT = winter ? [[170, 182, 196], [196, 206, 218]] : ssn === "autumn" ? [[78, 70, 40], [100, 88, 48]] : [[56, 70, 38], [74, 88, 46]];
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const FOOTOF = (n) => n === "winter" ? [[170, 182, 196], [196, 206, 218]] : n === "autumn" ? [[78, 70, 40], [100, 88, 48]] : [[56, 70, 38], [74, 88, 46]], FOOT = FOOTOF(SI.from).map((c, i) => lerp(c, FOOTOF(SI.to)[i], SI.day ? (SI.from === "winter" ? 1 - SI.snow : SI.to === "winter" ? SI.snow : SI.t) : 0));
   // spurs and gullies run down from the crest, fanning out over the flanks: a ridged noise stretched down the slope
   const spur = (x, yy, dd) => { const u = (x + dd * Math.max(-1.2, Math.min(1.2, SL[Math.max(0, Math.min(W, x | 0))])) * 0.9) / 30, v = yy / 48; const r1 = 1 - Math.abs(2 * fvn(u + sd, v) - 1), r2 = 1 - Math.abs(2 * fvn(u * 2.1 + sd + 9, v * 1.7) - 1); return r1 * 0.8 + r2 * 0.2; };
   const TOP = new Float32Array(CW), FL = new Float32Array(CW), RR = new Float32Array(CW);
@@ -2751,8 +2811,8 @@ class Terrain {
   }
   texture(c, B, season) {
     const W = c.width, Hh = c.height, g = c.getContext("2d"), im = g.createImageData(W, Hh), d = im.data, S = T_SCALE, x0 = this.bx0, y0 = this.by0, sd = (this.seed % 997) * 1.7;
-    const { ZB, LB, NB, SB, ZQ } = B, winter = season === "winter", snowZ = season === "summer" ? 175 : season === "autumn" ? 140 : 150;
-    const low = season === "autumn" ? [124, 104, 62] : season === "spring" ? [96, 112, 62] : [92, 102, 58];
+    const { ZB, LB, NB, SB, ZQ } = B, SI = A3.sinfo(season), winter = season === "winter", SZ = { summer: 175, autumn: 140, spring: 150, winter: 34 }, snowZ = SZ[SI.from] + (SZ[SI.to] - SZ[SI.from]) * SI.t;   // (a day of a turn: the snowline part way between the two seasons')
+    const LOW = { autumn: [124, 104, 62], spring: [96, 112, 62], summer: [92, 102, 58], winter: [136, 132, 108] }, low = LOW[SI.from].map((v, i) => v + (LOW[SI.to][i] - v) * SI.t);
     const TG = A3.hasTex("grass") && !winter, GM = TG ? A3.texMean("grass") : null;
     const ox = (this.I0 * this.CS - this.gx0), oy = (this.J0 * this.CS - this.gy0);   // to the fixed land's own coordinates, so the same mountain is painted the same on any map
     for (let py = 0; py < Hh; py++) for (let px = 0; px < W; px++) {
@@ -6276,7 +6336,7 @@ function canvasesLost() {
 const sceneCache = new Map(), inflight = new Map();   // built scenes, most recent last; scenes being built
 // build one scene in slices; progress(p, text) if someone is watching
 async function buildScene(m, k, progress) {
-  const ss = season(), sg = worldSignature(m, k);
+  const ss = seasonKey(), sg = worldSignature(m, k);
   const mark = (x) => { (window.loadTimes = window.loadTimes || {})[x] = Math.round(performance.now()); };   // for checking load speed
   mark("start");
   let W;
@@ -6318,11 +6378,11 @@ async function buildScene(m, k, progress) {
 // a scene, from the cache if it is still current, else built (once, however many ask for it)
 function sceneFor(m, k, progress) {
   const key = sceneKey(m, k), W = sceneCache.get(key);
-  if (W && W.sig === worldSignature(m, k) && W.season === season()) { sceneCache.delete(key); sceneCache.set(key, W); return Promise.resolve(W); }
+  if (W && W.sig === worldSignature(m, k) && W.season === seasonKey()) { sceneCache.delete(key); sceneCache.set(key, W); return Promise.resolve(W); }
   if (inflight.has(key)) return inflight.get(key);
   const pr = buildScene(m, k, progress).then((W2) => {
     inflight.delete(key);
-    if (W2) { W2.season = season(); sceneCache.set(key, W2); for (const old of [...sceneCache.keys()]) { if (sceneCache.size <= 4) break; if (sceneCache.get(old) !== world) sceneCache.delete(old); } }
+    if (W2) { W2.season = seasonKey(); sceneCache.set(key, W2); for (const old of [...sceneCache.keys()]) { if (sceneCache.size <= 4) break; if (sceneCache.get(old) !== world) sceneCache.delete(old); } }
     return W2;
   });
   inflight.set(key, pr);
@@ -6345,7 +6405,7 @@ function swapTo(W, m, k, how = {}) {
   mode = m;
   world = W; sig = W.sig;
   if (W.season && W.season !== lastSeason) {   // a new season on show: the pictures of the old one go
-    lastSeason = W.season; A3.purge(W.season);
+    lastSeason = W.season; A3.purge(W.season, season());
     if (from && from !== W && from.season !== W.season) freeWorld(from);
     for (const k of [...mountCache.keys()]) if (!k.endsWith("," + W.season)) mountCache.delete(k);
     for (const [k2, W2] of [...sceneCache]) if (W2 !== W && W2.season !== W.season) sceneCache.delete(k2);
@@ -6421,7 +6481,7 @@ async function finishGround(W) {
   const g = W.fullGround; if (!g || W.painting) return;
   W.painting = true;
   for (;;) {
-    const ss = W.ground.season || season();
+    const ss = W.ground.season || seasonKey();
     if (!(await g.renderAsync(ss, () => world === W))) { W.painting = false; return; }   // paused while the scene is off screen; picked up again when it returns
     if (W.ground.season !== g.season) continue;   // the season changed meanwhile: paint again
     W.ground = g; W.fullGround = null; W.painting = false; g.save(); return;
@@ -6491,7 +6551,7 @@ async function paintPatch(W, cx, cy) {
   const gw = Math.min(W.w, r.x + r.w + BLEED) - gx, gh = Math.min(W.h, r.y + r.h + BLEED) - gy, key = cx + "," + cy;
   const P = { key, ...r, gx, gy, g: W.ground.patch(gx, gy, gw, gh, 1), ready: false, used: performance.now() };
   W.patches.set(key, P); W.patching = P;
-  const ss = season(), alive = () => world === W && W.patches.get(key) === P;
+  const ss = seasonKey(), alive = () => world === W && W.patches.get(key) === P;
   if (!(await P.g.restore(ss))) {
     if (params.has("still")) P.g.render(ss);
     else {
@@ -6505,11 +6565,11 @@ async function paintPatch(W, cx, cy) {
   P.ready = true; if (W.patching === P) W.patching = null;
   if (W.tiles) W.tiles.forget(P);   // the cached tiles there were painted from the coarse ground
 }
-function patchesOn(W, view) { const out = []; if (W.patches) for (const P of W.patches.values()) if (P.ready && P.g.season === season() && meets(P, view)) out.push(P); return out; }
+function patchesOn(W, view) { const out = []; if (W.patches) for (const P of W.patches.values()) if (P.ready && P.g.season === seasonKey() && meets(P, view)) out.push(P); return out; }
 function patchTick() {
   const W = world; if (!W || W.kind !== "overview" || !W.ground.canvas || W.fullGround) return;
   if (!W.patches) W.patches = new Map();
-  for (const [k, P] of W.patches) if (P.ready && P.g.season !== season()) W.patches.delete(k);   // painted for another season
+  for (const [k, P] of W.patches) if (P.ready && P.g.season !== seasonKey()) W.patches.delete(k);   // painted for another season
   if (cam.target < 0.9 || W.patching) return;
   const vs = viewSize(), view = { x: cam.x - vs.x / 2 / cam.zoom, y: cam.y - vs.y / 2 / cam.zoom, w: vs.x / cam.zoom, h: vs.y / cam.zoom };
   const on = chunksOver(W, view), now = performance.now();
@@ -6543,7 +6603,7 @@ function trackFocus() {
 function refreshUI() {
   const live = data.villages.reduce((s, v) => s + (v.live | 0), 0);
   if (SIM) { const d = simDay(), M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]; ui.clock.textContent = `Simulation  ·  ${M[Math.min(11, Math.floor(d / 30.42))]}, day ${Math.min(365, Math.floor(d) + 1)} of 365  ·  ${data.villages.length} projects`; }
-  else ui.clock.textContent = `${season()[0].toUpperCase() + season().slice(1)}  ·  ${wxName()}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
+  else ui.clock.textContent = `${seasonLabel()}  ·  ${wxName()}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
   if (!villageKey) {
     ui.t1.textContent = /^Kingdom \d+$/.test(curKingdom().name) ? "The Kingdom of Claude" : curKingdom().name;
     const np = (PLACED && PLACED.map && PLACED.map.unplaced) || 0;
@@ -6817,7 +6877,7 @@ function frame(now) {
       let z = cam.zoom + (cam.target - cam.zoom) * (1 - Math.exp(-dt * 12)); if (Math.abs(z - cam.target) < 0.01) z = cam.target;
       cam.zoom = z; cam.x = cam.awx - (cam.ax - vs.x / 2) / z; cam.y = cam.awy - (cam.ay - vs.y / 2) / z; clampCam();
     }
-    if (world.ground.season !== season()) { world.ground.render(season()); world.ground.save(); for (const t of world.terrain || []) t.render(season()); }
+    if (world.ground.season !== seasonKey()) { world.ground.render(seasonKey()); world.ground.save(); for (const t of world.terrain || []) t.render(seasonKey()); }
     draw(dt, dpr, vs);
     if (fade) {   // the last scene fading out over the new one
       const a = 1 - (performance.now() - fade.t) / 420;
@@ -6925,8 +6985,8 @@ class Tiles {
   }
   // draw the tiles covering the view (world units); paints missing ones within a time budget, coarser ones stand in
   draw(ctx, view, s, ss) {
-    const day = Math.round(daylight() * 8) / 8, key = ss + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day + "|" + overcast() + "|" + sunTurn().key;   // repainted as the season, the ground, the light or the sun changes
-    if (key !== this.key || !this.grid) { this.map.clear(); if (!this.grid || !this.key.startsWith(ss + "|")) this.index(ss); this.key = key; this.day = day; this.hour = SUN_NOON + sunTurn().key / 16 * 7; }
+    const day = Math.round(daylight() * 8) / 8, key = seasonKey() + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day + "|" + overcast() + "|" + sunTurn().key;   // repainted as the season, the ground, the light or the sun changes
+    if (key !== this.key || !this.grid) { this.map.clear(); if (!this.grid || !this.key.startsWith(seasonKey() + "|")) this.index(ss); this.key = key; this.day = day; this.hour = SUN_NOON + sunTurn().key / 16 * 7; }
     const L = Math.pow(2, Math.min(0, Math.ceil(Math.log2(Math.max(1 / 16, s))))), t0 = performance.now();
     const tilesAt = (lv) => { const Tw = TILE_PX / lv, out = []; for (let ty = Math.floor(view.y / Tw); ty <= Math.floor((view.y + view.h) / Tw); ty++) for (let tx = Math.floor(view.x / Tw); tx <= Math.floor((view.x + view.w) / Tw); tx++) out.push([lv, tx, ty]); return out; };
     const want = tilesAt(L), missing = [];
@@ -6955,6 +7015,7 @@ class Tiles {
 
 // the sprite for an object in a season (built on first use, then cached)
 function spriteFor(o, ss) {
+  ss = seasonKey();   // (through a turn of the season: that day's own pictures)
   return o.type === "forest" ? (o.lone ? A3.tree(o.n % 12, ss) : A3.grove(o.n % 10, ss))
     : o.type === "bush" ? A3.bush(o.n % 12, ss)
     : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss, wearOf(o.town)) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0, o.cons ? 0 : wearOf(o.town)))
@@ -7100,7 +7161,7 @@ function draw(dt, dpr, vs) {
     } else if (o.type === "watermill") {
       A3.detail(sharp ? "hi" : "lo"); drawWatermill(ctx, o, ss, tnow);
     } else if (o.type === "mountain") {
-      const mc = mountainCanvas(o, ss); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
+      const mc = mountainCanvas(o, seasonKey()); ctx.drawImage(mc.c, o.x - mc.ax, o.y - mc.ay, mc.w, mc.h);
     } else if (o.type === "beast") {
       drawBeast(ctx, o.b, ss, tnow);
     } else if (o.type === "lottree") { drawLotTree(ctx, o.t, ss, tnow);
@@ -7865,7 +7926,7 @@ function drawLotTree(g, t, ss, tnow) {
     g.fillStyle = "#d9b98a"; g.beginPath(); g.ellipse(t.x, t.y - 2.6, 2.2, 1.0, 0, 0, Math.PI * 2); g.fill();
   }
   if (t.st === "tree" || t.st === "falling" || t.st === "grow") {
-    const sp = A3.tree(t.n % 12, ss); if (!sp) return;
+    const sp = A3.tree(t.n % 12, seasonKey()); if (!sp) return;
     const k = t.st === "grow" ? t.g : 1, bx = t.st === "grow" ? t.x + 6 : t.x;
     g.save(); g.translate(bx + (t.hit > 0 ? Math.sin(tnow * 60) * 0.6 : 0), t.y);
     if (t.st === "falling") { const f = Math.min(1, t.ft / 2.4); g.rotate(t.dir * f * f * Math.PI / 2 * 0.97); }
@@ -7875,7 +7936,7 @@ function drawLotTree(g, t, ss, tnow) {
   }
   if (t.st === "down") {
     if (!t.limbed) {   // the whole tree on the ground, as it fell
-      const sp = A3.tree(t.n % 12, ss);
+      const sp = A3.tree(t.n % 12, seasonKey());
       if (sp) { g.save(); g.translate(t.x, t.y); g.rotate(t.dir * Math.PI / 2 * 0.97); g.drawImage(sp.c, sp.ox, sp.oy, sp.w, sp.h); g.restore(); return; }
       g.fillStyle = "#6e4d30"; g.strokeStyle = "rgba(30,18,8,0.6)"; g.lineWidth = 0.4;
       g.beginPath(); g.moveTo(t.x, t.y - 4); g.lineTo(t.x + t.dir * L, t.y - 2.6); g.lineTo(t.x + t.dir * L, t.y - 0.4); g.lineTo(t.x, t.y); g.closePath(); g.fill(); g.stroke();
@@ -7940,7 +8001,8 @@ function drawJobFx(g, J) {
 const LEAF_COL = ["#e8762a", "#f0b23a", "#d4482a", "#f6cf4e", "#b86a2a", "#ee8a30"];
 let leaves = null;
 function drawLeaves(g, dt, view, ss) {
-  if (!world || ss !== "autumn" || window.kvPlain || (world.kind === "overview" && cam.zoom < 0.5)) { leaves = null; return; }
+  const [la, lb, ld] = seasonSpan(), fall = !ld ? (la === "autumn" ? 1 : 0) : lb === "autumn" ? [0.15, 0.4, 0.75][ld - 1] : la === "autumn" ? [1.3, 0.6, 0.15][ld - 1] : 0;   // how fast the leaves come down: a few as they turn, most as autumn ends, the last in the first snow
+  if (!world || !(fall > 0) || window.kvPlain || (world.kind === "overview" && cam.zoom < 0.5)) { leaves = null; return; }
   if (!leaves || leaves.w !== world) leaves = { w: world, l: [], src: [], scan: 0, acc: 0, gacc: 0 };
   const L = leaves, t = performance.now() / 1000, sf = Math.max(0, Math.min(1, (weather.k - 0.5) * 2)), R = Math.random;
   if ((L.scan -= dt) <= 0) {   // the broadleaf crowns in (and just round) the view, found again every second
@@ -7954,7 +8016,7 @@ function drawLeaves(g, dt, view, ss) {
   }
   const wind = 3 + 95 * sf, cap = 300 + 1500 * sf;
   if (L.src.length) {
-    L.acc += dt * Math.min(90, 4 + L.src.length * 0.12) * (1 + 9 * sf);   // leaves coming loose
+    L.acc += dt * Math.min(90, 4 + L.src.length * 0.12) * (1 + 9 * sf) * fall;   // leaves coming loose
     while (L.acc >= 1 && L.l.length < cap) {
       L.acc -= 1; const c = L.src[Math.floor(R() * L.src.length)], a = R() * 6.3, d = R() * c.r * 0.8;
       const x = c.x + Math.cos(a) * d, y0 = c.y + Math.sin(a) * d * 0.6, gy = c.gy + 2 + R() * 10;
@@ -8043,7 +8105,7 @@ async function poll() {
   if (SIM) {
     data = paced(simData(simDay()));
     if (building) return;
-    if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
+    if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== seasonKey()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     return;
   }
   try {
@@ -8051,7 +8113,7 @@ async function poll() {
     if (r.ok) {
       rawData = await r.json(); data = paced(applyKingdom(rawData)); noteFinished();
       if (building) return;
-      if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== season()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
+      if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== seasonKey()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     }
   } catch (e) { /* server restarting: keep the last data */ }
 }

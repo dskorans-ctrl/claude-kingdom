@@ -282,6 +282,23 @@ const A3 = (() => {
     if (e < 0.6 || ex < 0.6) c = mul(base, 0.62);
     return c;
   }
+  // ---- a season, or a day of the turn from one to the next ("winter>spring:2": the second of its three days, see seasonSpan
+  // in village.js). from, to, day (0: a whole season), t (how far turned), dom (the one with the upper hand), and how much
+  // snow lies that day: on the ground, on the roofs, on the spruces; the ice on the rivers, the hoar frost
+  const SINFO = new Map();
+  function sinfo(key) {
+    let v = SINFO.get(key); if (v) return v;
+    const m = /^([a-z]+)>([a-z]+):([123])$/.exec(key || "");
+    if (!m) { const w = key === "winter" ? 1 : 0; v = { key, from: key, to: key, day: 0, t: 0, dom: key, land: null, wK: w, snow: w, roof: w, tsnow: w, ice: w, frost: 0 }; }
+    else {
+      const from = m[1], to = m[2], day = +m[3], k = day - 1, out = from === "winter", into = to === "winter", pick = (a, b) => out ? a[k] : into ? b[k] : 0;
+      v = { key, from, to, day, t: day / 4, dom: day >= 2 ? to : from, land: out ? to : into ? from : null, wK: out ? 1 - day / 4 : into ? day / 4 : 0,
+        snow: pick([0.7, 0.4, 0.12], [0.06, 0.42, 0.8]), roof: pick([0.72, 0.42, 0.14], [0.08, 0.45, 0.8]), tsnow: pick([0.6, 0.28, 0.06], [0.06, 0.4, 0.75]),
+        ice: pick([0.65, 0.3, 0], [0, 0.3, 0.65]), frost: pick([0, 0, 0], [0.55, 0.45, 0.3]) };
+    }
+    SINFO.set(key, v); return v;
+  }
+  const domOf = (key) => sinfo(key).dom;
   let PZ = 0, SEAS = "summer";   // set by the rasterizer: the height of the point being coloured, and the season
   let LIT = 0;   // set by decal when the point is a window's glass that is lit at night
   // windows, doors, a clock: drawn on the face before its material
@@ -498,7 +515,7 @@ const A3 = (() => {
   // ---------------------------------------------------------------- rasterizer
   const SKYFILL = new Set(["stake", "logs", "planks", "siding"]);
   function render(model, season, opts = {}) {
-    const faces = model.f, S = OUT * SS, winter = season === "winter"; SEAS = season;
+    const faces = model.f, S = OUT * SS, SI = sinfo(season), RS = SI.roof, winter = RS > 0; SEAS = SI.dom;   // RS: how much of the roofs' snow lies (all of it in winter, some through a turn of the season)
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const f of faces) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
     x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1; x1 = Math.ceil(x1) + 1; y1 = Math.ceil(y1) + 1;
@@ -526,18 +543,19 @@ const A3 = (() => {
         let snowy = false;
         if (winter && f.mat.k === "rock") {   // on rock the snow lies on the shoulders and leaves the steep faces bare
           const up = f.sm ? nrm([P[0] - f.sm.a[0], P[1] - f.sm.a[1], P[2] - f.sm.a[2]])[2] : 1;
-          if (0.5 * up + 0.5 * f.n[2] + 0.3 * (vn(P[0] / 5 + model.seed, P[1] / 5) - 0.5) > 0.8) { col = mul(C.snow, 0.9 + 0.1 * vn(P[0] / 3, P[1] / 3)); snowy = true; }
+          if (0.5 * up + 0.5 * f.n[2] + 0.3 * (vn(P[0] / 5 + model.seed, P[1] / 5) - 0.5) > 0.8 + (1 - RS) * 0.22) { col = mul(C.snow, 0.9 + 0.1 * vn(P[0] / 3, P[1] / 3)); snowy = true; }
         } else if (winter && f.roof && !f.nosnow) {   // snow lies whole on a roof: it thins to a ragged lip at the eave, and a few patches have slid or melted off (more on the sunny pitch), different on every roof
-          const sd = model.seed * 0.37, melt = vn(s / 9 + sd, t / 7 + sd * 0.6) + 0.22 * vn(s / 2.6 + sd, t / 2.6), lip = 0.5 + 1.3 * vn(s / 2.2 + sd, 9.1), bare = hash(model.seed, 41), cut = (bare < 0.4 ? 0.06 : 0.17 + 0.13 * bare) + 0.1 * ndl0;
+          const sd = model.seed * 0.37, melt = vn(s / 9 + sd, t / 7 + sd * 0.6) + 0.22 * vn(s / 2.6 + sd, t / 2.6), lip = 0.5 + 1.3 * vn(s / 2.2 + sd, 9.1), bare = hash(model.seed, 41), cut0 = (bare < 0.4 ? 0.06 : 0.17 + 0.13 * bare) + 0.1 * ndl0, cut = RS >= 1 ? cut0 : Math.max(cut0, 0.6 + (0.5 - RS) * 0.62 + 0.3 * (ndl0 - 0.3) + 0.1 * (bare - 0.5));   // (part gone: the sunny pitch first, and each roof a little ahead of or behind its neighbour)
+          if (SI.frost > 0) col = mix(col, [218, 226, 234], SI.frost * 0.5 * (0.5 + 0.5 * vn(s / 1.7 + sd, t / 1.3)) * (ndl0 > 0.3 ? 0.6 : 1));   // hoar frost on the roof, before the snow comes
           if (t > lip && melt > cut) {
             const e = Math.min(1, (t - lip) / 0.9, (melt - cut) / 0.07);                         // the rim of the snow: thin, wet and grey, then the full depth
             col = mix(mix(col, [150, 156, 166], 0.55), mul(C.snow, 0.9 + 0.1 * vn(s / 3 + sd, t / 3)), 0.25 + 0.75 * e); snowy = true;
           }
         }
         let drift = false;
-        if (winter && f.wall && f.zb < 0.5 && f.mat.k !== "flat" && !f.nosnow && f.sw > 5) {   // (not on people, nor up a post)   // a drift against the foot of the wall, deepest in the corners
+        if (RS > 0.6 && f.wall && f.zb < 0.5 && f.mat.k !== "flat" && !f.nosnow && f.sw > 5) {   // (not on people, nor up a post)   // a drift against the foot of the wall, deepest in the corners
           // low and uneven, banked up on the side the sun does not reach and in the corners; its top edge is broken, snow stuck to the wall, not a white plinth
-          const ec = Math.min(s, f.sw - s), lee = ndl0 > 0.05 ? 0.45 : 1, dh = (0.5 + 3.4 * vn(s / 6 + model.seed, 3.7) * vn(s / 17 + 5, model.seed * 0.3 + 1.2) * 1.6 + Math.max(0, 3.5 - ec) * 0.7) * lee;
+          const ec = Math.min(s, f.sw - s), lee = ndl0 > 0.05 ? 0.45 : 1, dh = (0.5 + 3.4 * vn(s / 6 + model.seed, 3.7) * vn(s / 17 + 5, model.seed * 0.3 + 1.2) * 1.6 + Math.max(0, 3.5 - ec) * 0.7) * lee * (RS >= 1 ? 1 : (RS - 0.6) * 2);
           const dz = dh - P[2] + 0.7 * (vn(s * 1.1 + 3, P[2] * 1.4) - 0.5);
           if (dz > 0) { drift = dz > 0.5; col = mix(col, mul(C.snow, 0.9 + 0.08 * vn(s * 1.5, P[2] * 2)), drift ? 1 : 0.35 + 1.1 * dz); }
         }
@@ -1447,11 +1465,25 @@ const A3 = (() => {
   };
   const PINE = { summer: [46, 78, 44], spring: [52, 80, 52], autumn: [46, 70, 48], winter: [40, 62, 50] };
   const LS = nrm([-0.78, -0.42, 0.55]);   // the sun, in screen terms (left, a little up, toward us)
+  // clumps: a tile whose alpha is on over about d of it, in soft-edged blots (leaves in bud, or the last ones hanging on)
+  const SPECK = new Map();
+  function speckle(d) {
+    const q = Math.round(d * 20) / 20; let c = SPECK.get(q); if (c) return c;
+    const N = 160, thr = 0.5 + (0.5 - q) * 0.62; c = document.createElement("canvas"); c.width = c.height = N;
+    const g = c.getContext("2d"), im = g.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const v = vn(x / 6.5 + 31, y / 5.5 + 7) * 0.55 + vn(x / 2.4, y / 2.2 + 13) * 0.45;
+      im.data[(y * N + x) * 4 + 3] = 255 * Math.max(0, Math.min(1, (v - thr + 0.03) / 0.06));
+    }
+    g.putImageData(im, 0, 0); SPECK.set(q, c); return c;
+  }
   function grove(n, season, bush, lone) {   // lone: one or two trees standing by a house
+    // (season: a season, or a day of a turn from one to the next; then SI says how far, and `season` is the one with the upper hand)
+    const key = season, SI = sinfo(key), TURN = SI.day > 0, dual = TURN && !!SI.land, kd = SI.day - 1; season = SI.dom;
     const rng = (k) => hash(n * 101 + k + (bush ? 5000 : 0) + (lone ? 9000 : 0), 77), trees = [], count = bush ? 1 + Math.floor(rng(1) * 3) : lone ? 1 + Math.floor(rng(1) * 1.6) : 5 + Math.floor(rng(1) * 4);
     for (let i = 0; i < count; i++) {
       const a = rng(10 + i) * Math.PI * 2, d = i === 0 ? 0 : bush ? 3 + rng(20 + i) * 5 : lone ? 10 + rng(20 + i) * 8 : 12 + rng(20 + i) * 36;
-      const pine = !bush && rng(30 + i) < (season === "winter" ? 0.45 : 0.38);
+      const pine = !bush && rng(30 + i) < (key === "winter" ? 0.45 : 0.38);
       trees.push({ u: Math.cos(a) * d, v: Math.sin(a) * d, h: bush ? 9 + rng(40 + i) * 7 : 28 + rng(40 + i) * 38, pine, k: i, bush });
     }
     trees.sort((a, b) => (a.u + a.v) - (b.u + b.v));
@@ -1478,31 +1510,90 @@ const A3 = (() => {
       }
     }
     // painted trees: each one a generated sprite standing on its root, nearest drawn last
-    const IM = season === "winter" ? TEX.imgW : TEX.img;
-    const useImg = TEX.ready && IM && IM.broad && IM.broad.length > 0 && IM.spruce.length > 0 && IM.bush.length > 0;
+    const IM = key === "winter" ? TEX.imgW : TEX.img, IMW = dual ? TEX.imgW : null, full = (I) => I && I.broad && I.broad.length > 0 && I.spruce.length > 0 && I.bush.length > 0;
+    const useImg = TEX.ready && full(IM) && (!dual || full(IMW));
     const placed = [];
     if (useImg) for (const t of trees) {
-      const base = proj([t.u, t.v, 0]), set = t.pine ? IM.spruce : t.bush ? IM.bush : (rng(120 + t.k) < 0.28 && IM.birch.length ? IM.birch : IM.broad);
+      const base = proj([t.u, t.v, 0]);
       const sq = t.pine ? 1 : t.bush ? 0.78 + 0.55 * rng(160 + t.k) : 0.88 + 0.26 * rng(160 + t.k);   // squat and spreading or tall and narrow: the same painting stretched, so no two shrubs share a shape
-      const im = set[Math.floor(rng(130 + t.k) * set.length)], H = (t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3) * (t.bush ? 1.12 - 0.3 * (sq - 0.78) : 1), Wd = H * im.width / im.height * sq;
-      placed.push({ im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H, pine: t.pine, bush: t.bush, vb: rng(140 + t.k), vh: rng(150 + t.k) });
-      x0 = Math.min(x0, base[0] - Wd / 2); x1 = Math.max(x1, base[0] + Wd / 2); y0 = Math.min(y0, base[1] - H); y1 = Math.max(y1, base[1] + 2);
+      const pick = (I) => {
+        const set = t.pine ? I.spruce : t.bush ? I.bush : (rng(120 + t.k) < 0.28 && I.birch.length ? I.birch : I.broad);
+        const im = set[Math.floor(rng(130 + t.k) * set.length)], H = (t.pine ? t.h * 1.25 : t.bush ? t.h * 1.6 : t.h * 1.3) * (t.bush ? 1.12 - 0.3 * (sq - 0.78) : 1), Wd = H * im.width / im.height * sq;
+        x0 = Math.min(x0, base[0] - Wd / 2); x1 = Math.max(x1, base[0] + Wd / 2); y0 = Math.min(y0, base[1] - H); y1 = Math.max(y1, base[1] + 2);
+        return { im, x: base[0] - Wd / 2, y: base[1] - H * 0.98, w: Wd, h: H };
+      };
+      placed.push({ ...pick(IM), bare: dual ? pick(IMW) : null, pine: t.pine, bush: t.bush, k: t.k, vb: rng(140 + t.k), vh: rng(150 + t.k), vt: rng(170 + t.k), bloom: !t.pine && !t.bush && rng(5 + t.k) < 0.3 });
     }
     x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2; x1 = Math.ceil(x1) + 2; y1 = Math.ceil(y1) + 2;
-    if (useImg && season !== "winter") { x0 -= 7; x1 += 7; y1 += 3; }   // room for the undergrowth round the feet
+    if (useImg && key !== "winter") { x0 -= 7; x1 += 7; y1 += 3; }   // room for the undergrowth round the feet
     let c, w, h;
     if (useImg) {
       w = x1 - x0; h = y1 - y0; c = document.createElement("canvas"); c.width = w * OUT; c.height = h * OUT;
       const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+      // ---- the turn of the season on a tree. Into and out of winter each tree is its bare winter painting with its leaves laid
+      // over it in clumps: a few buds, then more, then nearly the whole crown (or the other way about, browning as they go);
+      // a spruce takes its snow, or loses it, by degrees. Between the other seasons the leaves change colour, each tree at its own pace
+      const out = dual && SI.from === "winter", into = dual && SI.to === "winter";
+      const FP = (sn, p, vb, vh) => sn === "winter" ? [0, 0.9, (p.pine ? 0.97 : 1) + vb * 0.6] : sn === "autumn" ? [-32 + vh, 1.25, 0.98 + vb] : sn === "spring" ? [6 + vh, 0.95, 0.92 + vb] : [8 + vh, p.bush ? 0.86 : 0.8, (p.bush ? 0.92 : 0.84) + vb];
+      const FS = (a) => `hue-rotate(${a[0].toFixed(1)}deg) saturate(${a[1].toFixed(3)}) brightness(${a[2].toFixed(3)})`, c01 = (v) => Math.max(0, Math.min(1, v));
+      const scratch = TURN || season === "spring" || season === "autumn" ? document.createElement("canvas") : null, sg = scratch && scratch.getContext("2d");
+      const stamp = (r, paint) => {   // one layer of one tree, made apart (so it can be cut to clumps, or painted only where the tree is) and then set in its place
+        const W = Math.max(1, Math.ceil(r.w * OUT)), H = Math.max(1, Math.ceil(r.h * OUT)); scratch.width = W; scratch.height = H; sg.imageSmoothingQuality = "high";
+        paint(sg, W, H); sg.filter = "none"; sg.globalAlpha = 1; sg.globalCompositeOperation = "source-over";
+        g.drawImage(scratch, (r.x - x0) * OUT, (r.y - y0) * OUT);
+      };
+      const clumps = (cx, d, p) => {   // keep only clumps of what is drawn: d of it, each tree's own
+        cx.filter = "none"; cx.globalCompositeOperation = "destination-in"; const pat = cx.createPattern(speckle(d), "repeat");
+        pat.setTransform(new DOMMatrix().scaleSelf(OUT * 0.42).translateSelf(-p.vb * 90, -p.vh * 70)); cx.fillStyle = pat; cx.fillRect(0, 0, cx.canvas.width, cx.canvas.height); cx.globalCompositeOperation = "source-over";
+      };
+      const flowers = (cx, W, H, p, amt) => {   // blossom over the crown: white, or pink
+        const FL = rng(180 + p.k) < 0.5 ? [248, 240, 238] : [244, 196, 212]; cx.filter = "none"; cx.globalCompositeOperation = "source-atop";
+        for (let q = 0, nq = Math.round(150 * amt); q < nq; q++) {
+          cx.fillStyle = `rgba(${FL[0]},${FL[1]},${FL[2]},${0.6 + 0.35 * rng(900 + q + p.k * 7)})`;
+          cx.beginPath(); cx.arc(rng(1100 + q * 3 + p.k) * W, rng(1300 + q * 5 + p.k) * H * 0.7, (0.5 + 0.55 * rng(1500 + q)) * OUT, 0, Math.PI * 2); cx.fill();
+        }
+        cx.globalCompositeOperation = "source-over";
+      };
+      const bloomK = !TURN ? (season === "spring" ? 1 : 0) : out ? [0, 0, 0.45][kd] : SI.from === "spring" ? [0.6, 0.3, 0.1][kd] : 0;
+      const fallK = !TURN ? (season === "autumn" ? 0.8 : 0) : SI.to === "autumn" ? [0.12, 0.4, 0.65][kd] : into ? [1, 0.7, 0.3][kd] : 0;
+      if (fallK > 0) placed.forEach((p, pi) => {   // fallen leaves lying under the broadleaf trees
+        if (p.pine || p.bush) return;
+        const bx = p.x + p.w / 2 - x0, by = p.y + p.h * 0.98 - y0, LC = LEAF.autumn;
+        for (let q = 0, nq = Math.round(46 * fallK); q < nq; q++) {
+          const a = rng(2000 + pi * 53 + q) * 6.283, d = Math.sqrt(rng(2100 + pi * 53 + q)), lc = LC[Math.floor(rng(2200 + pi * 53 + q) * LC.length)];
+          g.fillStyle = `rgba(${lc[0]},${lc[1]},${lc[2]},0.85)`; g.beginPath(); g.ellipse((bx + Math.cos(a) * d * (p.w * 0.42 + 3)) * OUT, (by - 0.6 + Math.sin(a) * d * 3.4) * OUT, 0.75 * OUT, 0.42 * OUT, a, 0, 6.3); g.fill();
+        }
+      });
       // each plant its own shade: a bush may be a pale hazel or a dark box, a broadleaf yellower or bluer, so no two read as one stamp
       for (const p of placed) {
         // a spruce's painting is dark by nature: lifted a little, each its own shade, so the conifers read as trees and not holes
         const vb = p.pine ? 0.13 + (p.vb - 0.5) * 0.1 : (p.vb - 0.5) * (p.bush ? 0.2 : 0.12), vh = p.pine ? (p.vh - 0.5) * 8 : (p.vh - 0.5) * (p.bush ? 26 : 16);
-        g.filter = season === "winter" ? `saturate(0.9) brightness(${(p.pine ? 0.97 : 1) + vb * 0.6})` : season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
-        g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT);
+        const plain = season === "winter" ? `saturate(0.9) brightness(${(p.pine ? 0.97 : 1) + vb * 0.6})` : season === "autumn" ? `hue-rotate(${-32 + vh}deg) saturate(1.25) brightness(${0.98 + vb})` : season === "spring" ? `saturate(0.95) brightness(${0.92 + vb}) hue-rotate(${6 + vh}deg)` : `saturate(${p.bush ? 0.86 : 0.8}) brightness(${(p.bush ? 0.92 : 0.84) + vb}) hue-rotate(${8 + vh}deg)`;
+        const bloom = p.bloom && bloomK > 0;
+        if (!TURN) {
+          if (bloom) stamp(p, (cx, W, H) => { cx.filter = plain; cx.drawImage(p.im, 0, 0, W, H); flowers(cx, W, H, p, bloomK); });
+          else { g.filter = plain; g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT); g.filter = "none"; }
+        } else if (!dual) {   // spring to summer, summer to autumn: the same crown, its colour turning (some trees early, some late)
+          const tt = ((u) => u * u * (3 - 2 * u))(c01(SI.t + (p.vt - 0.5) * (SI.to === "autumn" ? 0.5 : 0.25))), A = FP(SI.from, p, vb, vh), B = FP(SI.to, p, vb, vh), F = FS(A.map((v, i) => v + (B[i] - v) * tt));
+          if (bloom) stamp(p, (cx, W, H) => { cx.filter = F; cx.drawImage(p.im, 0, 0, W, H); flowers(cx, W, H, p, bloomK); });
+          else { g.filter = F; g.drawImage(p.im, (p.x - x0) * OUT, (p.y - y0) * OUT, p.w * OUT, p.h * OUT); g.filter = "none"; }
+        } else {
+          const b = p.bare, WF = FS(FP("winter", p, vb, vh)), LF0 = FP(SI.land, p, vb, vh);
+          if (p.pine) {   // the spruce in leaf all year: the snow on its boughs comes and goes
+            const sn = c01(SI.tsnow + (p.vt - 0.5) * 0.24);
+            stamp(p, (cx, W, H) => { cx.filter = FS(LF0); cx.drawImage(p.im, 0, 0, W, H); cx.globalCompositeOperation = "source-atop"; cx.globalAlpha = sn; cx.filter = WF; cx.drawImage(b.im, 0, 0, W, H); });
+            continue;
+          }
+          // how much of the crown is in leaf, and the leaves' colour: young and yellow-green in the first days of spring, brown and dull as the last of them hang on into the snow
+          const d = c01((out ? [0.13, 0.4, 0.76] : [0.55, 0.26, 0.08])[kd] + (p.vt - 0.5) * 0.2);
+          const LF = out ? [LF0[0] - 16 * (1 - SI.t), LF0[1] * (1 + 0.25 * (1 - SI.t)), LF0[2] * (1 + 0.22 * (1 - SI.t))] : [LF0[0] - 4 * SI.t, LF0[1] * (1 - 0.5 * SI.t), LF0[2] * (1 - 0.22 * SI.t)];
+          if (p.bush && SI.tsnow < 0.25) stamp(p, (cx, W, H) => { cx.filter = "saturate(0.3) brightness(0.42)"; cx.drawImage(p.im, 0, 0, W, H); clumps(cx, 0.78, { vb: p.vh, vh: p.vb }); });   // (a bush without its cap of snow: its own twigs, dark)
+          else { g.filter = WF; g.drawImage(b.im, (b.x - x0) * OUT, (b.y - y0) * OUT, b.w * OUT, b.h * OUT); g.filter = "none"; }
+          if (d > 0.02) stamp(p, (cx, W, H) => { cx.filter = FS(LF); cx.drawImage(p.im, 0, 0, W, H); clumps(cx, d, p); if (bloom) flowers(cx, W, H, p, bloomK); });
+        }
       }
       g.filter = "none";
-      if (bush && (season === "summer" || season === "spring") && rng(300) < 0.3) {   // a flowering shrub: elder, dog rose, broom or lilac, in bloom over its outer leaves
+      if (bush && (season === "summer" || season === "spring") && (!dual || SI.day === 3) && rng(300) < 0.3) {   // a flowering shrub: elder, dog rose, broom or lilac, in bloom over its outer leaves
         const FL = [[238, 236, 222], [236, 172, 196], [240, 208, 88], [196, 156, 222]][Math.floor(rng(301) * 4)];
         g.globalCompositeOperation = "source-atop";
         for (let k = 0; k < 70; k++) {
@@ -1512,8 +1603,8 @@ const A3 = (() => {
         }
         g.globalCompositeOperation = "source-over";
       }
-      if (season !== "winter") {   // undergrowth at every foot: fern fronds and tufts of rank grass, so nothing stands on bare lawn
-        const G1 = season === "autumn" ? [[104, 84, 42], [150, 120, 60], [176, 140, 70]] : [[50, 70, 34], [76, 96, 46], [104, 114, 60]];
+      if (dual ? SI.tsnow < 0.5 : season !== "winter") {   // undergrowth at every foot: fern fronds and tufts of rank grass, so nothing stands on bare lawn
+        const G1 = dual && !(out && SI.day === 3) ? [[92, 80, 52], [122, 108, 72], [146, 132, 92]] : season === "autumn" ? [[104, 84, 42], [150, 120, 60], [176, 140, 70]] : [[50, 70, 34], [76, 96, 46], [104, 114, 60]];   // (dead and dull where the snow has lain, or is coming)
         g.lineCap = "round";
         placed.forEach((p, pi) => {
           const bx = p.x + p.w / 2 - x0, by = p.y + p.h * 0.98 - y0, nT = p.bush ? 2 + Math.floor(rng(800 + pi) * 2) : 3 + Math.floor(rng(800 + pi) * 3);
@@ -2331,7 +2422,8 @@ const A3 = (() => {
     frameStart: (ms) => { deadline = performance.now() + ms; nowLeft = 2; },
     // let go of every picture made for another season: kept, they pile up with each change of season until the browser
     // has no room left for new ones, and the map comes up as bare ground and lamps
-    purge: (keep) => { const other = ["spring", "summer", "autumn", "winter"].filter((s) => s !== keep); for (const k of [...cache.keys()]) if (!k.includes(keep) && other.some((s) => k.includes(s))) { free(cache.get(k)); cache.delete(k); } },
+    purge: (keep, keep2) => { const re = /(?:spring|summer|autumn|winter)(?:>[a-z]+:\d)?/; for (const k of [...cache.keys()]) { const m = re.exec(k); if (m && m[0] !== keep && m[0] !== keep2) { free(cache.get(k)); cache.delete(k); } } },   // (keep: the season, or the day of a turn; keep2: the people's, who dress for the season by name)
+    sinfo,
     // every picture drawn again from scratch (the browser threw its canvases away when it ran short of graphics memory)
     clear: () => cache.clear(),
     pending: () => performance.now() > deadline,
@@ -2351,7 +2443,7 @@ const A3 = (() => {
     loadTextures, texAt: (k, x, y) => texAt(k, x, y), texTint: (k, x, y, b) => texTint(k, x, y, b), hasTex: (k) => hasTex(k), texMean: (k) => TEX.t[k] && TEX.t[k].mean,
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
-    yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, season), season)),
+    yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, domOf(season)), season)),
     prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, (kind === "stall" ? (f) => fine(2, f) : (f) => f)(() => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); })),
     bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${(+o.dx || 0).toFixed(3)},${(+o.dy || 0).toFixed(3)},${o.ww || 0},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
     gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
