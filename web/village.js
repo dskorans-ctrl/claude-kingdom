@@ -796,8 +796,9 @@ class Ground {
   inQuay(X, Y) {
     if (!this.quays) return -1;
     const qb = this._qb || (this._qb = this.quays.map((q) => ({ q, c: q.concat([q[0]]), x0: Math.min(...q.map((p) => p.x)), x1: Math.max(...q.map((p) => p.x)), y0: Math.min(...q.map((p) => p.y)), y1: Math.max(...q.map((p) => p.y)) })));
-    for (const b of qb) if (X > b.x0 && X < b.x1 && Y > b.y0 && Y < b.y1 && pointInPoly(V(X, Y), b.q)) return polyDist(V(X, Y), b.c);
-    return -1;
+    let d = -1;   // (where quays overlap, how far in from the edge of them all: no seam where one runs under another)
+    for (const b of qb) if (X > b.x0 && X < b.x1 && Y > b.y0 && Y < b.y1 && pointInPoly(V(X, Y), b.q)) d = Math.max(d, polyDist(V(X, Y), b.c));
+    return d;
   }   // a park inside a town: grass, wherever the paving would be
   addWater(pts, width) { this.water.push([pts, width]); }
   addRock(c, rx, ry) { this.rock.push([c, rx, ry]); }   // bare scree around mountains
@@ -1551,6 +1552,10 @@ class Ground {
       if (f > -70 && this.quays) {   // a quay: dry land, its stone edge dark where it meets the water
         const qd = this.inQuay(X, Y);
         if (qd >= 0) { const f0 = f; f = -200; if (f0 > -8 && qd < 5) col = lerp(winter ? [120, 122, 126] : [92, 86, 76], [58, 54, 50], 1 - qd / 5); }
+        else if (f > 0) {   // the quay's wall, seen where it faces us: dressed stone down to the water, dark and weedy at the waterline (rimmed with ice in winter)
+          const k = this.inQuay(X, Y - 2.5) >= 0 ? 0 : this.inQuay(X, Y - 5) >= 0 ? 1 : this.inQuay(X, Y - 7.5) >= 0 ? 2 : -1;
+          if (k >= 0) { f = -200; cobK = 0; dirK = 0; const cs = 0.9 + 0.2 * vn(X / 3.1, Y / 1.3); col = k === 0 ? mulc([136, 128, 114], cs) : k === 1 ? mulc([108, 102, 92], cs) : winter ? mulc([196, 210, 220], 0.92 + 0.1 * vn(X / 2, 3.3)) : mulc([62, 70, 60], cs); }
+        }
       }
       // a river's mouth: its water fans out from where it meets the shore, wider the further out, and is lost in the sea
       let plume = 0;
@@ -4877,7 +4882,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
     if (mk.id === "keep") { const up = cur ? placeKeep(world, st, v, cur, A3.meta(cur.id, cur.stage), roadPts, waters) : !!st.keepAt; sites.keep = !!up; continue; }
     let best = null;
     if (mk.id === "dock") {
-      if (!world.sea) continue;
+      if (!world.sea || st.harbour) continue;
       // along the shore near the town: where the land just meets the water, the pier pointing straight out
       const n = world.sea.n, tg = V(-n.y, n.x);
       for (let t = -1800; t <= 1800; t += 30) {
@@ -5477,6 +5482,188 @@ function landWaters(L) {
   const westCut = (pts) => { const [a, da] = near(pts, HAND.west[0]), [b, db] = near(pts, HAND.west[HAND.west.length - 1]); return da < 250 && db < 250 && b > a ? pts.slice(0, a).concat(cr(HAND.west, 90, 31), pts.slice(b + 1)) : pts; };
   return (HANDW = { L, rivers, tribs, westCut });
 }
+// ------------------------------------------------------------ a port city's harbour
+// A port (the coastal plan) keeps its harbour inside the town: its walls come down to the shore on either side and
+// stop there, a sea tower where each meets the water, and no wall runs along the water itself. The harbour between
+// them grows with the town's work, in four stages (HARBOUR_AT), only ever adding: timber docks and a fishermen's
+// jetty on the old shore; a stone quay built out into the water, with a crane, warehouses and piers; more quays,
+// their basins between them, warehouse rows, treadwheel cranes and the customs house; and last a mole run out from
+// the western sea tower, the great lighthouse on its head. More ships lie at its berths the more sessions the town
+// has seen. Everything is laid out once, from what never changes (the grown wall line, the shore, the rivers), and
+// each thing's water or quay is kept for it from the first: nothing standing ever moves.
+const SHORE_BACK = 70;   // how far back from the water a port's walls stop
+const HARBOUR_AT = DOCK_AT, HARBOUR_NAMES = ["timber docks and a fishing jetty", "a stone quay with a crane and warehouses", "harbour basins with long quays and a customs house", "a harbour mole with a great lighthouse"];
+// a port's walls at the shore: every length within a few yards of the water goes (walls: this town's, as just built),
+// and each loose end is carried straight down the beach to the water's edge, a tower at its foot
+function portWalls(world, st, walls, gone) {
+  const F = (p) => seaF(world.sea, p), n = world.sea.n;
+  const at = (list, p) => list.some((o) => (Math.abs(o.pa.x - p.x) < 3 && Math.abs(o.pa.y - p.y) < 3) || (Math.abs(o.pb.x - p.x) < 3 && Math.abs(o.pb.y - p.y) < 3));
+  for (let pass = 0; pass < 2; pass++) for (let i = walls.length - 1; i >= 0; i--) {   // no odd length left standing on its own on the beach
+    const o = walls[i]; if (F(o.pa) < -110 && F(o.pb) < -110) continue;
+    if (!walls.some((k) => k !== o && (at([k], o.pa) || at([k], o.pb)))) { walls.splice(i, 1); gone.push(o); }
+  }
+  const out = [], ends = [];
+  for (const o of walls) for (const e of [o.pa, o.pb]) if (at(gone, e) && !walls.some((k) => k !== o && at([k], e)) && F(e) >= -SHORE_BACK - 70) ends.push([e, o]);
+  // (and where the last length left standing was a gate's: on from the gate tower)
+  for (const o of gone) for (const e of [o.pa, o.pb]) if (F(e) < -SHORE_BACK + 8 && F(e) >= -SHORE_BACK - 70 && !at(walls, e) && !gone.some((k) => k !== o && at([k], e)) && !ends.some(([q]) => dist(q, e) < 60)) ends.push([e, o]);
+  for (const [e, o] of ends) {
+    const len = Math.max(0, 3 - F(e)), m = Math.max(1, Math.ceil(len / 22)), pt = (t) => V(Math.round(e.x + n.x * len * t), Math.round(e.y + n.y * len * t));
+    for (let j = 0; j < m; j++) { const q0 = j ? pt(j / m) : e, q1 = pt((j + 1) / m); out.push({ type: "wall", kind: o.kind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: st.key, arm: true }); }
+    const end = pt(1); out.push({ type: "tower", kind: o.kind === "fort" ? "stone" : o.kind, tall: o.kind !== "wood", x: end.x, y: end.y + 1, sea: true });
+    world.glows.push({ x: end.x, y: end.y - 10, s: 0.7 });
+  }
+  return out;
+}
+function portHarbour(world, st, v, waters, K) {
+  const sea = world.sea, sites = st.sites || (st.sites = {}); if (!sea || !st.grown) return;
+  const F = (p) => seaF(sea, p), n = sea.n, ea = V(n.y, -n.x), O = st.center, ring = st.grown, rc = ring.concat([ring[0]]);
+  const U1 = V(1, 0.5), V1 = V(-1, 0.5), add = (p, d, s) => V(p.x + d.x * s, p.y + d.y * s), R = (p) => V(Math.round(p.x), Math.round(p.y));
+  const aOf = (p) => (p.x - O.x) * ea.x + (p.y - O.y) * ea.y;
+  // the waterfront: as much of the shore as the town's own wall line reaches
+  let a0 = Infinity, a1 = -Infinity;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i], q = rc[i + 1], m = Math.max(1, Math.ceil(dist(p, q) / 10)); for (let k = 0; k < m; k++) { const r = V(p.x + (q.x - p.x) * k / m, p.y + (q.y - p.y) * k / m); if (F(r) > -SHORE_BACK) { a0 = Math.min(a0, aOf(r)); a1 = Math.max(a1, aOf(r)); } } }
+  const W = a1 - a0; if (!(W >= 300)) { sites.harbour = false; return; }
+  const shore = (a, d = 0) => { let p = V(O.x + ea.x * a, O.y + ea.y * a); for (let k = 0; k < 4; k++) { const f = F(p) - d; p = V(p.x - n.x * f, p.y - n.y * f); } return p; };   // where the water is d deep (or the land -d back) abreast of a
+  const inRing = (p, pad) => pointInPoly(p, ring) || polyDist(p, rc) < pad;
+  const river = (p) => waters.some((wt) => polyDist(p, wt.pts) < wt.w / 2 + 40);
+  const quays = [], items = [], taken = [], hs = HARBOUR_AT.filter((x) => (+v.tokens || 0) >= x).length;
+  const inQuays = (p, pad = 0) => quays.some((q) => pointInPoly(p, q.poly) || (pad > 0 && polyDist(p, q.c) < pad));
+  const quay = (poly, stage) => { poly = poly.map(R); const q = { poly, c: poly.concat([poly[0]]), stage }; quays.push(q); return q; };
+  // (a thing's ground, as a box on the building grid: from its anchor p, u0..u1 along the quay and v0..v1 out from it)
+  const boxOf = (p, face, u0, u1, v0, v1) => { const c = UVOF(p); return face === "u" ? { u0: c.u + v0, u1: c.u + v1, v0: c.v + u0, v1: c.v + u1 } : { u0: c.u + u0, u1: c.u + u1, v0: c.v + v0, v1: c.v + v1 }; };
+  const ptsOf = (b) => { const o = []; for (const fu of [0, 0.25, 0.5, 0.75, 1]) for (const fv of [0, 0.25, 0.5, 0.75, 1]) o.push(ISO(b.u0 + (b.u1 - b.u0) * fu, b.v0 + (b.v1 - b.v0) * fv)); return o; };
+  const clear = (b, pad = 3) => !taken.some((t) => t.u0 < b.u1 + pad && t.u1 > b.u0 - pad && t.v0 < b.v1 + pad && t.v1 > b.v0 - pad);
+  const wet = (p) => F(p) > 7 && !inRing(p, 8) && !inQuays(p, 5) && !river(p);
+  const at = (p, face, u, v) => { const c = UVOF(p); return face === "u" ? ISO(c.u + v, c.v + u) : ISO(c.u + u, c.v + v); };
+  const prop = (kind, seed, p, face, stage, o = {}) => items.push({ stage, o: { type: "prop", kind, seed, rot: face === "u" ? "v" : "", px: Math.round(p.x), py: Math.round(p.y), x: Math.round(o.cx ?? p.x), y: Math.round(o.cy ?? p.y), harbour: true, town: st.key }, berth: o.berth });
+
+  // ---- the mole (the last thing built, the first given its water): out from the western sea tower, and a shorter arm from the eastern one
+  let light = null;
+  { let Lm = Math.max(170, Math.min(380, W * 0.4)); const r0 = shore(a0 + 8, -8), K0 = Math.max(50, Math.min(90, W * 0.1));   // (first away down the shore, then round across the harbour's mouth)
+    const pt = (u, v2) => add(add(r0, U1, u), V1, v2);
+    const shape = (L) => [[0, 0], [16, 0], [16, K0], [L - 10, K0], [L - 10, K0 - 12], [L + 26, K0 - 12], [L + 26, K0 + 28], [L - 10, K0 + 28], [L - 10, K0 + 16], [0, K0 + 16]].map(([u, v2]) => pt(u, v2));
+    const ok = (L) => { const h = pt(L + 8, K0 + 8); if (F(h) < 40 || river(h)) return false; for (let s = 20; s <= L + 26; s += 12) { const q = pt(s, K0 + 8); if (F(q) < 12 || inRing(q, 30) || river(q)) return false; } return !river(pt(8, K0 / 2)); };
+    while (Lm >= 130 && !ok(Lm)) Lm -= 20;
+    if (Lm >= 130) { quay(shape(Lm), 4); light = R(pt(Lm + 8, K0 + 8)); }
+    let Le = Math.max(90, Math.min(220, W * 0.24)); const r1 = shore(a1 - 8, -8);
+    const okE = (L) => { const h = add(r1, V1, L); if (F(h) < 30 || river(h) || (light && dist(h, light) < 150)) return false; for (let s = 30; s <= L; s += 12) { const q = add(add(r1, V1, s), U1, -8); if (F(q) < 10 || inRing(q, 30) || inQuays(q, 40) || river(q)) return false; } return true; };
+    while (Le >= 70 && !okE(Le)) Le -= 20;
+    if (Le >= 70) quay([[0, 0], [0, Le], [-16, Le], [-16, 0]].map(([u, v2]) => add(add(r1, U1, u), V1, v2)), 4);
+  }
+  // ---- the stone quays: each a broad point of made ground run out from the shore, square to the town's grid, so
+  // ships lie along both its faces and a basin opens between it and the next
+  const teeth = [], G = st.ground || { feet: [], streets: [] };
+  // (made ground that no part of the town will ever stand on: clear of every plot, terrace, park and street of the grown town)
+  const fresh = (p) => F(p) > 14 && !G.feet.some((f) => Math.abs(p.x - f[0]) < f[2] + 14 && p.y > f[1] - 12 && p.y < f[1] + f[3] + 12) && !nearRoad(G.streets, p, 26, 16);
+  const toothAt = (aA, L) => {
+    let P = null;
+    for (let d = L * 0.5; d <= L * 0.5 + 260; d += 16) { const q = shore(aA, d); if (!inRing(q, 64)) { P = q; break; } }
+    if (!P || river(P)) return null;
+    const run = (dir) => { let s = 0; for (; s < L * 1.8; s += 4) if (F(add(P, dir, -s)) <= -20) break; return s; };
+    const lw = run(U1), le = run(V1), Wc = add(P, U1, -lw), Ec = add(P, V1, -le);
+    if (aOf(Wc) < a0 + 30 || aOf(Ec) > a1 - 30) return null;
+    const poly = [Wc, P, Ec]; for (let a = aOf(Ec); a > aOf(Wc); a -= 18) poly.push(shore(a, -20));
+    poly.push(shore(aOf(Wc), -20));
+    let sc = 0;
+    for (const [len, dir, out] of [[lw, U1, V1], [le, V1, U1]]) for (let s = 0; s <= len; s += 12) { const q = add(P, dir, -s); if (F(q) > 0 && (quays.some((m) => m.stage === 4 && (pointInPoly(q, m.poly) || polyDist(q, m.c) < 60)) || river(q))) return null; if (s > 20 && fresh(add(q, out, -24)) && F(add(q, out, 40)) > 7 && !inRing(add(q, out, 40), 8) && !inQuays(add(q, out, 40), 30)) sc += Math.min(1, (lw + le - s) / 40); }
+    return { P: R(P), lw, le, poly, sc, aA, L };
+  };
+  const tooth = (lo, hi, L, stage, far) => {
+    let best = null;
+    for (let k = 0; k < 3 && !best; k++, L *= 0.85) for (let aA = lo; aA <= hi; aA += 16) { if (far && teeth.some((T) => Math.abs(T.aA - aA) < (T.L + L) * 0.8)) continue; const T = toothAt(aA, L); if (T && T.sc >= 4 && (!best || T.sc > best.sc)) best = T; }
+    if (!best) return null;
+    best.q = quay(best.poly, stage); best.stage = stage; teeth.push(best); return best;
+  };
+  const L0 = Math.max(96, Math.min(170, W * 0.2));
+  const T1 = tooth(a0 + 90, a1 - 60, L0, 2, false); if (T1 && W >= 520) tooth(a0 + 90, a1 - 60, L0 * 0.94, 3, true); if (T1 && W >= 900) tooth(a0 + 90, a1 - 60, L0 * 0.9, 3, true);
+  // ---- berths, in the order the ships come to them
+  let berths = 0;
+  const ship = (p, face, len, w, stage, kinds) => {   // beside the pier at p: on whichever side has the water
+    for (const [kind, seed, L, B] of kinds) for (const sd of [1, -1]) {
+      const u = sd * (w / 2 + 5 + B / 2), vm = Math.max(len * 0.56, L / 2 + 12), b = boxOf(p, face, u - B / 2 - 2, u + B / 2 + 2, vm - L / 2 - 3, vm + L / 2 + 3);
+      if (!clear(b, 0) || !ptsOf(b).every(wet)) continue;
+      taken.push(b); const c = at(p, face, u, vm); prop(kind, seed, c, face, stage, { berth: berths++ }); return true;
+    }
+    return false;
+  };
+  const pier = (p, face, seed, stage, kinds, need = 0.4) => {
+    const len = [62, 88, 118][seed], w = [9, 11, 13][seed], b = boxOf(p, face, -w / 2 - 2, w / 2 + 2, len * need, len + 4);
+    if (!clear(b, 4) || !ptsOf(b).every(wet)) return false;
+    taken.push(boxOf(p, face, -w / 2 - 2, w / 2 + 2, -4, len + 4));
+    const mid = at(p, face, 0, len / 2); prop("hpier", seed, p, face, stage, { cx: mid.x, cy: mid.y });
+    if (kinds) ship(p, face, len, w, stage, kinds);
+    return true;
+  };
+  // ---- the old harbour: timber docks and the fishermen's jetty off the natural shore, west of the quays
+  const front = (a) => { let d = 0; for (let k = 4; k <= 300; k += 4) if (pointInPoly(shore(a, k), ring)) d = k; return R(shore(a, d - 3)); };   // the water's edge abreast of a: the shore, or the town's own quay where that is built out over it
+  const walk = (max, stageOf, seedOf, kindsOf, withJetty) => {
+    let nP = 0, jetty = !withJetty;
+    for (let a = a0 + 56; a <= a1 - 40 && nP < max; a += 14) {
+      const p = front(a); if (inQuays(p, 34) || river(p)) continue;
+      for (const face of (Math.round(a / 14) % 2 ? ["v", "u"] : ["u", "v"])) {
+        if (!jetty) {   // the jetty first, at the western end, its drying racks on the beach
+          const b = boxOf(p, face, -5, 17, 24, 56);
+          if (!inRing(p, 20) && clear(b, 4) && ptsOf(b).every(wet) && ![[-13, -16], [-7, -4], [0, -4]].some(([u, v2]) => F(at(p, face, u, v2)) > -1)) { taken.push(boxOf(p, face, -16, 17, -18, 56)); const mid = at(p, face, 0, 22); prop("hjetty", nP, p, face, 1, { cx: mid.x, cy: mid.y }); jetty = true; a += 28; break; }
+        }
+        if (pier(p, face, seedOf(nP), stageOf(nP), kindsOf(nP), 0.5)) {
+          if (withJetty && nP % 2 === 0) { const b = boxOf(p, face, -18, -7, 20, 46); if (clear(b, 1) && ptsOf(b).every(wet)) { taken.push(b); prop("hrow", nP + 1, at(p, face, -12.5, 33), face, stageOf(nP)); } }
+          nP++; a += withJetty ? 40 : 60; break;
+        }
+      }
+    }
+  };
+  const quayWork = () => {
+  // ---- what stands on each quay: piers off both faces with ships alongside, a crane at the edge, goods landed by it,
+  // warehouses in a row behind, and at the point of the first quay the customs house
+  const onQuay = (T, p) => pointInPoly(p, T.q.poly) && polyDist(p, T.q.c) > 4 && fresh(p);
+  const house = (T, id, variant, cu, cv, face, stage) => {
+    const m = A3.meta(id, 0, variant), hu = (face === "u" ? m.V : m.U) / 2, hv = (face === "u" ? m.U : m.V) / 2, b = { u0: cu - hu - 3, u1: cu + hu + 3, v0: cv - hv - 3, v1: cv + hv + 3 };
+    if (!clear(b, 2) || !ptsOf(b).every((q) => onQuay(T, q))) return false;
+    taken.push(b); const c = ISO(cu, cv);
+    items.push({ stage, o: { type: "building", id, stage: 0, x: Math.round(c.x), y: Math.round(c.y + ftY(m)), m, variant, face, idx: -1, lm: true, harbour: true, town: st.key } });
+    return true;
+  };
+  teeth.forEach((T, ti) => {
+    const pu = UVOF(T.P), big = T.stage >= 3;
+    if (ti === 0) house(T, "customs", 0, pu.u - 16 - 23, pu.v - 16 - 16, "v", 3);
+    for (const [face, len, dir] of [["v", T.lw, U1], ["u", T.le, V1]]) {
+      const E = (s) => add(T.P, dir, -s); let np = 0, last = -1e9, crane = false;
+      for (let s = 30; s <= len - 20 && np < 2; s += 10) {
+        const stage = np ? Math.max(3, T.stage) : T.stage;
+        if (s - last < 70 || !pier(R(E(s)), face, big || np ? 2 : 1, stage, big || np ? [["hcog", 1 + (ti + np) % 2, 90, 22], ["hcog", 0, 74, 17], ["hsmack", ti, 38, 12.5]] : [["hcog", face === "u" ? 3 : 0, 74, 17], ["hsmack", ti, 38, 12.5]])) continue;
+        last = s; np++;
+        for (const ds of [-24, 24, -34, 34]) {   // the crane beside the pier's foot (the second face's, and a second quay's, come with the basins)
+          const c = R(E(s + ds)), b = boxOf(c, face, -16, 16, -10, 2); if (crane || s + ds < 14 || !clear(b, 1) || !ptsOf(b).every((q) => onQuay(T, q) || F(q) > 7 && !inRing(q, 8)) || !onQuay(T, at(c, face, 0, -6)) || !wet(at(c, face, 0, 18))) continue;
+          taken.push(b); prop("hcrane", ti + (face === "u" ? 1 : 0), c, face, face === "u" ? Math.max(3, stage) : stage); crane = true;
+        }
+        const g = at(R(E(s - 14 * (np % 2 ? 1 : -1))), face, 0, -7), gb = boxOf(g, face, -9, 9, -9, 3); if (clear(gb, 0) && onQuay(T, g)) { taken.push(gb); prop("hcargo", ti * 3 + np, g, face, stage); }
+      }
+      for (let s = 16; s <= len - 8; s += 34) { const q = at(R(E(s)), face, 0, -3); if (onQuay(T, q) && clear(boxOf(q, face, -2, 2, -2, 2), 0)) prop("hbollard", 0, q, face, T.stage); }
+      let nw = 0;   // the warehouse row, set back from the edge
+      for (let s = 30; s <= len && nw < 3; s += 6) {
+        const c = UVOF(E(s)), vr = (ti + nw + (face === "u" ? 1 : 0)) % 3;
+        if (house(T, "warehouse", vr, face === "u" ? c.u - 30 : c.u, face === "u" ? c.v : c.v - 30, face, nw === 0 && face === "v" ? T.stage : nw === 0 ? Math.max(T.stage, 2) : Math.max(3, T.stage) + (nw > 1 ? 1 : 0))) { nw++; s += 42; }
+      }
+    }
+  });
+  };
+  // the order things are given their water in: the first timber docks and the jetty, then the quays' own piers, then the later docks
+  walk(2, () => 1, () => 0, (k) => k % 2 ? [["hsmack", k, 38, 12.5], ["hrow", k, 22, 8.4]] : [["hrow", k, 22, 8.4]], true);
+  quayWork();
+  walk(4, (k) => k < 1 ? 2 : 3, (k) => 1 + k % 2, (k) => k % 2 ? [["hcog", 1 + k % 2, 90, 22], ["hcog", 0, 74, 17], ["hsmack", k + 2, 38, 12.5]] : [["hcog", 3 * (k % 4 === 2), 74, 17], ["hsmack", k + 2, 38, 12.5]], false);
+  // ---- kept for good, and what stands today
+  { const all = quays.flatMap((q) => q.poly).filter((p) => F(p) > -10).concat(items.map((it) => V(it.o.x, it.o.y))), xs = all.map((p) => p.x), ys = all.map((p) => p.y);
+    if (K && all.length) K.sblock.add({ x: Math.min(...xs) - 30, y: Math.min(...ys) - 20, w: Math.max(...xs) - Math.min(...xs) + 60, h: Math.max(...ys) - Math.min(...ys) + 80 }); }
+  sites.harbour = true; st.harbour = { stage: hs, quays, light, span: [a0, a1] };
+  for (const q of quays) if (q.stage <= hs) world.ground.addQuay(q.poly);
+  const ships = hs + Math.floor(Math.min(28, v.sessions | 0) / 4);   // (more ships at its berths the more sessions it has seen)
+  for (const it of items) {
+    if (it.stage > hs || (it.berth != null && it.berth >= ships && it.o.kind !== "hrow")) continue;
+    world.objects.push(it.o);
+    if (it.o.type === "building") { const o = it.o, m = o.m; world.blockers.push({ x: o.x - m.ax, y: o.y - m.ay, w: m.w, h: m.ay }); world.glows.push({ x: o.x - m.ax + m.w * 0.5, y: o.y - m.ay + m.h * 0.68, s: 0.5, of: o }); if (o.id === "customs") world.glows.push({ x: o.x - m.ax + m.w * 0.3, y: o.y - m.ay + m.h * 0.7, s: 0.55, of: o }); }
+  }
+  if (hs >= 4 && light) { world.objects.push({ type: "prop", kind: "hlight", seed: 0, rot: "", px: light.x, py: light.y, x: light.x, y: light.y, harbour: true, town: st.key }); world.glows.push({ x: light.x, y: light.y - 79, s: 1.6 }); }
+}
 // The line a mountain town's slopes come down to behind it: the top of everything it will ever stand on, as seen from
 // the foot of the map (items: [x, y, half width]), falling away to either side of each thing so that the slopes come
 // round the town's shoulders but never stand in front of a house; beyond the town's sides it runs on level
@@ -5560,6 +5747,7 @@ function buildOverview(list, prov = 0) {
     const n0 = world.objects.length, st = emitTown(world, towns[i], c.x, c.y, v.key);
     st.name = v.name; st.v = v; st.radius = radii[i]; world.settlements.push(st);
     // a town on the shore builds nothing out in the sea: its walls stop at the water's edge (open to the harbour) and no house stands in it
+    // (a port city keeps its harbour within its walls: see portWalls and portHarbour)
     const wetAt = (q, m) => seaF(L.sea, V(at[i].x + q.x - c.x, at[i].y + q.y - c.y)) > -m;
     let quay = null;
     if (seaF(L.sea, at[i]) > -(radii[i] + 400)) {
@@ -5572,8 +5760,11 @@ function buildOverview(list, prov = 0) {
         if (Q.some((q) => fAt(q) > 10)) { quay = Q; world.ground.addQuay(Q); }
       }
       const dry = (o) => quay && pointInPoly(V(o.x, o.y), quay);
-      const fresh = world.objects.splice(n0).filter((o) => !((o.type === "wall" && (wetAt(o.pa, 6) || wetAt(o.pb, 6))) || ((o.type === "tower" || o.type === "gatehouse") && wetAt(o, 10)) || ((o.type === "prop" || o.type === "forest") && wetAt(o, 16) && !dry(o))));
+      // (a port's walls stop short of the beach and come down to the water as two arms, see portWalls: none runs along the water)
+      const port = (place.get(v.key) || {}).kind === "port", wm = port ? SHORE_BACK : 6, gone = []; st.port = port;
+      const fresh = world.objects.splice(n0).filter((o) => !((o.type === "wall" && (wetAt(o.pa, wm) || wetAt(o.pb, wm)) && gone.push(o)) || ((o.type === "tower" || o.type === "gatehouse") && wetAt(o, port ? SHORE_BACK - 6 : 10)) || ((o.type === "prop" || o.type === "forest") && wetAt(o, 16) && !dry(o))));
       world.objects.push(...fresh);
+      if (port && gone.length) { const walls = fresh.filter((o) => o.type === "wall"), g0 = gone.length, arms = portWalls(world, st, walls, gone), lost = new Set(gone.slice(g0)); world.objects = world.objects.filter((o) => !lost.has(o)); world.objects.push(...arms); }
       dropBuildings(world, new Set(fresh.filter((o) => o.type === "building" && wetAt(o, 16) && !dry(o))));
     }
     for (const f of towns[i].grownFeet) { const lb = V(f.x + c.x + f.w / 2, f.y + c.y + f.h); if (wetAt(lb, 16) && !(quay && pointInPoly(lb, quay))) continue; const fb = { x: f.x + c.x, y: f.y + c.y, w: f.w, h: f.h }; world.blockers.push(fb); world.sfeet.push(fb); }   // (every plot the grown town will build on: kept clear from the first)
@@ -6063,6 +6254,7 @@ function buildOverview(list, prov = 0) {
     if (!st.keepAt && !st.nestled && st.ground && st.v && !st.v.outskirts && landmarksOf(grownOf(st.v)).some((m) => m.id === "keep")) st.keepAt = keepSite(world, st, st.v, sroad, waters, true);
     if (st.keepAt) { const xs = st.keepAt.poly.map((q) => q.x), ys = st.keepAt.poly.map((q) => q.y); K.sblock.add({ x: Math.min(...xs) - 6, y: Math.min(...ys) - 40, w: Math.max(...xs) - Math.min(...xs) + 12, h: Math.max(...ys) - Math.min(...ys) + 46 }); }
   }
+  for (const i of order) if (S[i].port) portHarbour(world, S[i], list[i], waters, K);   // (a port's harbour lies inside the town: it builds no dock outside)
   for (const i of order) addLandmarks(world, S[i], list[i], roadPts, waters, loc);
   S.forEach((st, i) => { addGardens(world, st, rngOf(hashStr(list[i].key) ^ 0x9a7d), roadPts, waters); planWorks(world, st); });
   world.roads = roads.filter((r) => r.length > 3); world.courses = scourses;
@@ -6154,7 +6346,7 @@ function planWorks(world, st) {
   const houses = mine.filter((o) => o.type === "building" && !o.lm && o.idx >= 0).sort((a, b) => b.idx - a.idx);
   const walls = mine.filter((o) => o.type === "wall");
   const k = Math.floor(walls.length * 0.37), run = walls.slice(k, k + 3);   // a few lengths of wall together
-  const picks = [houses[0], ...mine.filter((o) => o.lm)].filter(Boolean).map((o) => [o]);
+  const picks = [houses[0], ...mine.filter((o) => o.lm && !o.harbour)].filter(Boolean).map((o) => [o]);
   if (run.length) picks.push(run);
   st.site0 = st.graph.site;
   st.works = picks.map((objs) => ({ objs, o: objs[0], node: st.graph.nearest(V(objs[0].x, objs[0].y + 8)) }));
@@ -6891,7 +7083,7 @@ function wrapRow(k, text, w = 34) {
 const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [STY_AT, "a pigsty"], [FOLD_AT, "a sheepfold"], [DAIRY_AT, "a dairy"], [MILL_AT, "a watermill (by a river)"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
   [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
   [BOULEVARD_AT, "tree-lined boulevards"], ...PARK_AT.map((t, i) => [t, ["a park", "a second park", "a third park", "a fourth park"][i]]),
-  ...CIVICS.map((c) => [c[1], c[2]]), [FOUNTAINS_AT, "fountains in the parks"], [DOCK_AT[3], "a great lighthouse (by the sea)"],
+  ...CIVICS.map((c) => [c[1], c[2]]), [FOUNTAINS_AT, "fountains in the parks"], [DOCK_AT[3], "a great lighthouse (by the sea)"], ...HARBOUR_AT.map((t, i) => [t, HARBOUR_NAMES[i] + " (a port city)"]),
   [WALL_AT, "a timber town wall (with ten houses)"], [OUTER_AT, "an outer timber wall"], [OUTER_STONE_AT, "the outer wall in stone"], [FORT_AT, "a fortress wall"], ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
 // Everything a town has at these totals, by name. st: the town as it stands on the map, whose .sites say what its
 // ground has room for (a dock only on the coast, a mine only under the hills, a watermill only on a river, a keep only
@@ -6915,6 +7107,7 @@ function townHas(v, st) {
   const parks = Math.min(o.parks, S.parks ?? 4);
   list("park", ["a park", "a second park", "a third park", "a fourth park"], parks);
   if (S.dock) list("dock", ["a jetty", "a harbour", "a port with its lighthouse", "a great lighthouse on a harbour mole"], stage(DOCK_AT));
+  if (S.harbour) list("harbour", HARBOUR_NAMES, stage(HARBOUR_AT));
   if (S.mine) list("mine", ["a mine", "a pithead over the mine", "a smelting works at the mine"], stage(MINE_AT));
   for (const [id, , nm] of CIVICS) if (o.civics.includes(id) && (S.civics || []).includes(id)) has.set(id, nm);
   if (o.fountains && parks > 0) has.set("fountains", "fountains in the parks");
@@ -7265,7 +7458,7 @@ class Tiles {
     g.globalAlpha = 0.16 + 0.08 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.64, rh = o.m.w * 0.25; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
     g.globalAlpha = 0.3 + 0.12 * day;
-    for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; g.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
+    for (const o of list) if (o.type === "prop" && !o.yard && !o.harbour && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; g.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
     g.globalAlpha = 0.36 + 0.14 * day;
     for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; g.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
     greenShade(g, list, day, (o) => spriteFor(o, ss), 0.85);
@@ -7439,7 +7632,7 @@ function draw(dt, dpr, vs) {
   ctx.globalAlpha = 0.22 + 0.12 * day;   // a wide, faint pool round each house: where houses stand close, the pools overlap and the alley between them goes dark
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.64, rh = o.m.w * 0.25; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.16 - rh, rw * 2, rh * 2); }
   ctx.globalAlpha = 0.42 + 0.18 * day;   // every loose prop sits in its own small patch of contact shade
-  for (const o of list) if (o.type === "prop" && !o.yard && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
+  for (const o of list) if (o.type === "prop" && !o.yard && !o.harbour && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
   for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   greenShade(ctx, list, day, spriteOf);

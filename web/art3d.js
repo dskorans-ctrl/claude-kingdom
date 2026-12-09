@@ -1120,6 +1120,112 @@ const A3 = (() => {
     return m;
   }
 
+  // ---------------------------------------------------------------- a port city's harbour, piece by piece
+  // (see portHarbour in village.js). Each piece is a sprite of its own, built as the docks are: the quay behind (-v),
+  // the water ahead (+v), its anchor on the quay's edge. In winter ice closes round the piles and the hulls.
+  let HSEAS = "summer";
+  const HARBOUR = new Set(["hpier", "hjetty", "hrow", "hsmack", "hcog", "hcrane", "hlight", "hcargo", "hbollard"]);
+  function iceSheet(m, u, v, ru, rv, seed) {   // a ragged sheet of ice lying on the water, snow blown over the middle of it
+    if (HSEAS !== "winter") return;
+    const N = 14, ring = (k, z) => Array.from({ length: N }, (_, i) => { const a = i / N * Math.PI * 2, r = k * (0.8 + 0.34 * hash(seed + i * 7, 5)); return [u + Math.cos(a) * ru * r, v + Math.sin(a) * rv * r, z]; });
+    m.face(ring(1, 0.12), { k: "flat", c: [168, 192, 206] }, [u, v, -20], { nosnow: true, noshadow: true });
+    m.face(ring(0.86, 0.2), { k: "flat", c: [214, 226, 234] }, [u, v, -20], { nosnow: true, noshadow: true });
+    m.face(ring(0.5, 0.28), { k: "flat", c: [228, 236, 242] }, [u, v, -20], { nosnow: true, noshadow: true });
+  }
+  const hBarrel = (m, a, b, r, z = 0) => { m.prism(a, b, r, r * 1.1, z, z + 5.2, 8, { k: "planks", c: [124, 90, 58] }); m.prism(a, b, r * 1.13, r * 1.13, z + 1.2, z + 1.6, 8, { k: "flat", c: [60, 52, 46] }); m.prism(a, b, r * 1.13, r * 1.13, z + 3.7, z + 4.1, 8, { k: "flat", c: [60, 52, 46] }); };
+  function hPier(m, u, len, w, z = 6, v0 = -5) {   // a timber pier out over the water on piles, mooring posts along it
+    m.box(u - w / 2, u + w / 2, v0, len, z - 2, z, TIMBER, { top: { k: "planks", c: [146, 116, 82] } });
+    for (let v = 6; v < len; v += 14) for (const s of [-1, 1]) m.box(u + s * (w / 2 - 1) - 1, u + s * (w / 2 - 1) + 1, v - 1, v + 1, 0, z + 2, DTIMBER, { top: null });
+    for (const s of [-1, 1]) m.box(u + s * (w / 2 - 1) - 1, u + s * (w / 2 - 1) + 1, len - 2, len, 0, z + 2, DTIMBER, { top: null });
+  }
+  function harbourPiece(kind, seed) {
+    const m = new Model(1400 + kind.length * 31 + seed * 7 + (HSEAS === "winter" ? 1 : 0)), rope = { k: "flat", c: [64, 54, 44] };
+    if (kind === "hpier") {              // a timber dock: seed 0 short, 1 middling, 2 long and broad
+      const len = [62, 88, 118][seed % 3], w = [9, 11, 13][seed % 3];
+      iceSheet(m, 0, len * 0.5, w * 0.5 + 9, len * 0.5 + 8, seed);
+      hPier(m, 0, len, w);
+      if (seed % 3) { hBarrel(m, -w / 2 + 3, len - 9, 2.1, 6); hBarrel(m, w / 2 - 3.4, len - 14, 2, 6); m.box(-w / 2 + 1.5, -w / 2 + 6.5, len - 24, len - 19, 6, 9.6, { k: "planks", c: [146, 112, 74] }, {}); }
+      else { m.box(w / 2 - 5, w / 2 - 1, len - 12, len - 8, 6, 8.8, { k: "planks", c: [146, 112, 74] }, {}); limb(m, [-w / 2 + 1, len - 6, 6.4], [-w / 2 + 3.5, len - 20, 6.4], 1.3, { k: "cloth", c: [150, 132, 100] }); }
+    } else if (kind === "hjetty") {      // the fishermen's jetty: low and narrow, nets hung to dry at its foot, pots and floats, a skiff tied up
+      const len = 50;
+      iceSheet(m, 3, len * 0.5, 15, len * 0.5 + 7, seed + 3);
+      hPier(m, 0, len, 6.5, 4.2);
+      for (const u of [-13, -7]) for (const v of [-16, -4]) m.sbox(u - 0.4, u + 0.4, v - 0.4, v + 0.4, 0, 9, DTIMBER, null);   // the drying rack, on the shore beside it
+      for (const u of [-13, -7]) limb(m, [u, -16, 8.6], [u, -4, 8.6], 0.6, DTIMBER);
+      for (const [a, b] of [[-13, -7]]) { m.face([[a, -15.5, 8.5], [b, -15.5, 8.5], [b, -10, 3.4], [a, -10, 3.4]], { k: "cloth", c: [112, 104, 84] }, [0, -60, 6], { ...FIG }); m.face([[a, -4.5, 8.5], [b, -4.5, 8.5], [b, -10, 3.4], [a, -10, 3.4]], { k: "cloth", c: [128, 118, 94] }, [0, 60, 6], { ...FIG }); }
+      for (const [a, b] of [[1.6, 30], [-1.4, 36], [1.2, 41]]) { m.prism(a, b, 1.5, 1.2, 4.2, 6.4, 7, { k: "flat", c: [134, 108, 72] }); m.prism(a, b, 1.25, 1.25, 6.4, 6.6, 7, { k: "flat", c: [84, 66, 46] }); }   // wicker pots
+      m.prism(-1.6, 12, 1.1, 1.1, 4.2, 5.6, 7, { k: "flat", c: [176, 70, 52] });   // a float
+      const S = hullShape(m, 9, 30, 20, 7.6, 3.2, [112, 82, 54]);
+      for (const t of [0.3, 0.58]) m.sbox(9 - S.hw(t) + 0.6, 9 + S.hw(t) - 0.6, S.v0 + 20 * t, S.v0 + 20 * t + 1.2, S.dz, S.dz + 0.8, { k: "planks", c: [150, 120, 84] });
+      limb(m, [4, 24, 5.6], [9 - S.hw(0.2), 24, S.gz(0.2)], 0.2, rope);
+    } else if (kind === "hrow") {        // a rowing boat lying to a post: thwarts across her, the oars shipped
+      iceSheet(m, 0, 0, 8.5, 15, seed + 5);
+      const S = hullShape(m, 0, 0, 22, 8.4, 3.6, seed % 2 ? [100, 86, 66] : [112, 82, 54]);
+      for (const t of [0.3, 0.55]) m.sbox(-S.hw(t) + 0.6, S.hw(t) - 0.6, S.v0 + 22 * t, S.v0 + 22 * t + 1.3, S.dz, S.dz + 0.9, { k: "planks", c: [150, 120, 84] });
+      limb(m, [-1, -8, S.dz + 1.2], [1.5, 7, S.dz + 1.5], 0.4, { k: "planks", c: [140, 112, 78] });
+    } else if (kind === "hsmack") {      // a fishing smack: a stout little boat, one mast, the sail rolled along its yard, the catch in baskets, a net heaped aft
+      const L = 38, S = hullShape(m, 0, 0, L, 12.5, 5.6, seed % 2 ? [84, 70, 58] : [100, 74, 50]), dz = S.dz;
+      iceSheet(m, 0, 0, 12, L * 0.5 + 6, seed + 9);
+      m.box(-3.2, 3.2, S.v0 + 2, S.v0 + 8.5, dz, dz + 3.4, { k: "planks", c: [112, 86, 60] }, { top: { k: "planks", c: [150, 122, 88] } });
+      for (const [a, b] of [[-2, 6], [2.2, 9]]) { m.prism(a, b, 1.6, 1.9, dz, dz + 2.2, 7, { k: "flat", c: [150, 124, 84] }); m.prism(a, b, 1.5, 1.5, dz + 2.2, dz + 2.5, 7, { k: "flat", c: [176, 184, 190] }); }
+      blob(m, [0.5, -6, dz + 1.2], 3.2, 3.4, 1.5, { k: "cloth", c: [116, 106, 84] }, 6, 3);
+      const zt = 5.6 + 30, zy = 5.6 + 24;
+      m.prism(0, 1, 0.8, 0.5, dz, zt, 6, DTIMBER); limb(m, [-10, 2, zy], [10, 2, zy], 0.7, DTIMBER);
+      limb(m, [-9.2, 2.2, zy - 1.3], [9.2, 2.2, zy - 1.3], 2.2, { k: "cloth", c: seed % 2 ? [176, 104, 72] : [214, 202, 176] });
+      limb(m, [0, 1, zt - 1], [0, S.v0 + L - 0.6, S.gz(1) + 0.3], 0.2, rope); limb(m, [0, 1, zt - 1], [0, S.v0 + 1, S.gz(0) + 0.3], 0.2, rope);
+      m.box(0.4, 5, 0.85, 1.15, zt - 3.4, zt - 0.8, { k: "flat", c: seed % 2 ? [60, 92, 136] : [158, 40, 38] }, { top: null });
+    } else if (kind === "hcog") {        // a merchant cog at her berth: seed 0 a small one, her sail furled; 1 a great one, furled; 2 a great one with her sail loosed to dry; 3 a small one, sail set
+      const big = seed % 4 === 1 || seed % 4 === 2, L = big ? 90 : 74;
+      iceSheet(m, 0, 0, (big ? 22 : 17) * 0.5 + 7, L * 0.5 + 8, seed + 11);
+      ship(m, 0, 0, L, big, seed % 4 >= 2);
+    } else if (kind === "hcrane") {      // a treadwheel crane on the quay's edge: the wheelhouse under its own little roof, the jib out over the water, a bale on the hook
+      m.box(-5, 5, -9, 1, 0, 17, { k: "planks", c: [104, 80, 56], plinth: 2, pc: C.dstone }, { top: null, dec: { v: [door(3.6, 0, 2.8, 6.4, [66, 50, 36])], u: [win(3.4, 8, 3, 3.4)] } });
+      m.pyramid(-5, 5, -9, 1, 17, 8.5, { k: seed % 2 ? "slate" : "shingle", c: seed % 2 ? [96, 96, 104] : [96, 78, 62] }, 1.4);
+      limb(m, [0, -3, 18], [0, 20, 31], 2.3, DTIMBER, 1.5); limb(m, [0, -5, 23.5], [0, 8, 24], 0.8, DTIMBER);
+      limb(m, [0, 19.6, 30.7], [0, 19.6, 10.5], 0.22, rope); m.box(-1.9, 1.9, 17.7, 21.5, 7, 10.5, { k: "cloth", c: [186, 166, 122] }, {});
+      hBarrel(m, 9.5, -5.5, 2.3); hBarrel(m, 13.8, -4, 2.1); hBarrel(m, 11.4, -0.8, 2);
+      m.box(-15, -9.5, -7, -2.5, 0, 4, { k: "planks", c: [146, 112, 74] }, {}); m.box(-14, -10.5, -6.4, -3, 4, 7, { k: "planks", c: [134, 102, 68] }, {});
+    } else if (kind === "hcargo") {      // goods landed on the quay: barrels, bales and crates waiting for the carters
+      const n = 3 + seed % 3;
+      for (let i = 0; i < n; i++) { const a = -8 + (i % 3) * 6 + hash(seed, i) * 2, b = -8 + Math.floor(i / 3) * 6 + hash(seed, i + 9) * 2; if ((i + seed) % 3 === 0) m.box(a - 2.4, a + 2.4, b - 2.4, b + 2.4, 0, 4, { k: "planks", c: mul([146, 112, 74], 0.9 + 0.2 * hash(seed, i + 3)) }, {}); else if ((i + seed) % 3 === 1) hBarrel(m, a, b, 2.2); else m.box(a - 2.2, a + 2.2, b - 1.7, b + 1.7, 0, 3.2, { k: "cloth", c: mul([186, 166, 122], 0.9 + 0.16 * hash(seed, i + 5)) }, {}); }
+    } else if (kind === "hbollard") {    // a stone mooring bollard on the quay's edge, a hawser round it
+      m.prism(0, 0, 1.7, 1.4, 0, 3.4, 8, { k: "stone", c: [120, 114, 104] }); m.prism(0, 0, 1.9, 1.9, 3.4, 4.3, 8, { k: "stone", c: [136, 128, 116] }); m.prism(0, 0, 1.85, 1.85, 1.4, 2, 8, rope);
+    } else if (kind === "hlight") {      // the great lighthouse on the mole's head: banded red, a gallery round the lantern, lit at night
+      const wst = { k: "stone", c: [214, 208, 194] }, mole = { k: "stone", c: [146, 138, 124] };
+      m.prism(0, 0, 14, 13, 0, 5, 10, mole); m.prism(0, 0, 11, 10, 5, 13, 10, mole, { decSide: 2, dec: [{ k: "door", s: 2.2, t: 0, w: 3.4, h: 6.6, arch: true }] });
+      m.prism(0, 0, 8.6, 6.6, 13, 73, 12, wst, { decSide: 2, dec: [{ k: "slit", s: 1.6, t: 12, w: 1.4, h: 4.6 }, { k: "slit", s: 1.5, t: 40, w: 1.3, h: 4.4 }] });
+      for (const z of [29, 51]) m.prism(0, 0, 8.6 - (z - 13) / 30 + 0.12, 8.6 - (z + 8 - 13) / 30 + 0.12, z, z + 8, 12, { k: "flat", c: [172, 72, 58] });
+      m.prism(0, 0, 9.2, 9.2, 73, 74.6, 12, mole);
+      for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2 + 0.3; m.sbox(Math.cos(a) * 8.9 - 0.25, Math.cos(a) * 8.9 + 0.25, Math.sin(a) * 8.9 - 0.25, Math.sin(a) * 8.9 + 0.25, 74.6, 77.6, { k: "flat", c: [58, 52, 48] }, null); }
+      m.prism(0, 0, 4.8, 4.8, 74.6, 83, 8, { k: "flat", c: [240, 212, 128] }, { sm: null });
+      m.cone(0, 0, 6.2, 83, 7, 8, { k: "tile", c: [150, 70, 52] }); m.finial(0, 0, 90, 2, 5);
+    }
+    m.anchor = [0, 0];
+    return m;
+  }
+  // the harbour's own buildings, on the quays: warehouses (three sorts) and the customs house
+  function harbourHouse(id, variant) {
+    const m = new Model(1500 + id.length * 17 + variant); let U, V;
+    if (id === "warehouse") {            // a merchant's warehouse: stone below, a loft above with its hoist beam and loading door in the gable toward the water
+      U = 40; V = 28; const k = variant % 3, H = k === 1 ? 24 : 21, rise = k === 1 ? 15 : 13;
+      const wall = k === 0 ? { k: "plaster", c: [206, 196, 172], plinth: 4, pc: C.dstone } : k === 1 ? { k: "stone", c: [150, 142, 126] } : { k: "timber", c: C.ochre, tc: C.dtimber, floors: [11], post: 7, brace: true, plinth: 4, pc: C.dstone };
+      const roof = k === 1 ? { k: "slate", c: [96, 96, 104] } : { k: "tile", c: k ? [150, 78, 56] : [162, 84, 60] };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, wall, { top: null, dec: { v: [adoor(U / 2 - 5, 0, 10, 13), win(5, 13, 4, 5), win(U - 9, 13, 4, 5)], u: [adoor(V / 2 - 4, 0, 8, 11), win(V / 2 - 2, H - 6.5, 4, 5)] } });
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", roof, 2, wall, [{ k: "door", s: V / 2 - 2.4, t: H + 1.5, w: 4.8, h: 7, c: [84, 62, 44] }]);
+      limb(m, [U / 2, 0, H + rise - 2.2], [U / 2 + 6.5, 0, H + rise - 2.2], 1.1, DTIMBER);   // the hoist beam, a bale hanging from it
+      limb(m, [U / 2 + 5.6, 0, H + rise - 2.6], [U / 2 + 5.6, 0, 9.5], 0.2, { k: "flat", c: [64, 54, 44] }); m.box(U / 2 + 3.9, U / 2 + 7.3, -1.7, 1.7, 6, 9.5, { k: "cloth", c: [186, 166, 122] }, {});
+    } else {                             // the customs house: dressed stone, an arcade toward the quay where goods are weighed, a hipped slate roof, the king's flag
+      U = 46; V = 32; const H = 27, st = { k: "stone", c: [168, 160, 142], plinth: 3, pc: C.dstone };
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, st, { top: null, dec: { v: [adoor(4, 0, 8, 12), adoor(14.5, 0, 8, 12), adoor(25, 0, 8, 12), adoor(35.5, 0, 8, 12), awin(6, 16, 4.4, 7), awin(16, 16, 4.4, 7), awin(26, 16, 4.4, 7), awin(36, 16, 4.4, 7)], u: [adoor(V / 2 - 4, 0, 8, 12), awin(5, 16, 4.4, 7), awin(V - 9.5, 16, 4.4, 7)] } });
+      m.box(-U / 2 - 0.8, U / 2 + 0.8, -V / 2 - 0.8, V / 2 + 0.8, H - 1.6, H, { k: "stone", c: C.dstone }, { top: null, zb: -9, eave: false });
+      m.hip(-U / 2, U / 2, -V / 2, V / 2, H, 13, { k: "slate", c: [92, 92, 100] }, 2);
+      m.box(-4, 4, -4, 4, H + 9, H + 19, st, { top: null, dec: { v: [awin(2, H + 11, 4, 5.5)], u: [awin(2, H + 11, 4, 5.5)] } }); m.pyramid(-4, 4, -4, 4, H + 19, 9, { k: "slate", c: [92, 92, 100] }, 1.2);
+      m.sbox(-0.35, 0.35, -0.35, 0.35, H + 27, H + 39, { k: "flat", c: [78, 60, 44] }); m.box(0.35, 8, -0.3, 0.3, H + 33.4, H + 38.4, { k: "cloth", c: [158, 40, 38] }, { top: null });
+    }
+    m.anchor = [0, (U + V) / 4]; m.U = U; m.V = V;
+    return m;
+  }
+
   // a craggy outcrop: a low-poly mound of rock, a dome roughened by noise, steeper on its +v face where it is dug into
   function crag(m, cu, cv, R, H, seed, mat, dmat) {
     const N = 12, h = (i, j) => {
@@ -1267,7 +1373,7 @@ const A3 = (() => {
     return m;
   }
   const CIVIC_IDS = new Set(["guildhall", "markethall", "college", "playhouse", "mint"]);
-  const modelOf = (id, stage, variant) => CIVIC_IDS.has(id) ? civic(id, variant) : id === "church" ? church(stage, variant) : id === "keep" ? castle(stage, variant) : id === "dock" ? dockModel(stage, variant) : id === "mine" ? mineModel(stage, variant) : house(id, variant);
+  const modelOf = (id, stage, variant) => CIVIC_IDS.has(id) ? civic(id, variant) : id === "warehouse" || id === "customs" ? harbourHouse(id, variant) : id === "church" ? church(stage, variant) : id === "keep" ? castle(stage, variant) : id === "dock" ? dockModel(stage, variant) : id === "mine" ? mineModel(stage, variant) : house(id, variant);
 
   // ---------------------------------------------------------------- a merchant's cart on the road: a horse and a two-wheeled cart
   // built heading +u; turned to any of the four ways along the grid (0 +u, 1 +v, 2 -u, 3 -v)
@@ -2082,9 +2188,10 @@ const A3 = (() => {
     m.anchor = [0, (w + d) / 4];
     return m;
   }
-  const PROP_FULL = new Set(["stall", "well", "reeds", "laundry", "fence", "cart", "fountain", "cross", "statue"]);   // props already drawn at full size
+  const PROP_FULL = new Set(["stall", "well", "reeds", "laundry", "fence", "cart", "fountain", "cross", "statue", "hpier", "hjetty", "hrow", "hsmack", "hcog", "hcrane", "hlight", "hcargo", "hbollard"]);   // props already drawn at full size
   const PROP_BIG = { fountain: 1.55, cross: 1.6, statue: 1.75, well: 1.4, maypole: 1.25, signpost: 2 };   // the centrepieces of the squares, drawn to hold the eye
   function propModel(kind, seed) {
+    if (HARBOUR.has(kind)) return harbourPiece(kind, seed);
     const m = new Model(950 + seed), r = (k) => hash(seed * 13 + k, 9);
     if (kind === "woodpile") {           // split logs stacked under a little lean-to
       for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {   // lengths of split log laid two deep, their pale cut ends toward us
@@ -2546,7 +2653,7 @@ const A3 = (() => {
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, domOf(season)), season)),
-    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, (kind === "stall" ? (f) => fine(2, f) : (f) => f)(() => { let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); })),
+    prop: (kind, seed, rot, season) => get(`p${kind}|${seed}|${rot}|${season}`, (kind === "stall" ? (f) => fine(2, f) : (f) => f)(() => { HSEAS = domOf(season); let m = propModel(kind, seed); if (PROP_BIG[kind]) m = m.scaled(PROP_BIG[kind]); else if (!PROP_FULL.has(kind)) m = m.scaled(1.2 + 0.06 * (seed % 3)); if (rot === "v") m = m.mirror(); else if (rot && rot[0] === "a") m = m.rotated(+rot.slice(1)); return render(m, season); })),
     bridge: (o, season) => get(`br${o.x},${o.y},${o.len},${o.hw},${(+o.dx || 0).toFixed(3)},${(+o.dy || 0).toFixed(3)},${o.ww || 0},${o.stone},${o.draw ? o.gateEnd : 0},${season}`, () => render(bridgeModel(o), season)),
     gatehouse: (o, season) => get(`gh${o.dir.x.toFixed(3)},${o.dir.y.toFixed(3)},${o.gap},${o.kind},${season}`, () => render(gatehouseModel(o.dir, o.gap, o.kind), season)),
     // the height of the deck at a ground-plane distance along the bridge from its middle (for villagers crossing)
