@@ -1283,7 +1283,7 @@ class Ground {
       }
       // rivers (they widen into a mouth as they reach the sea)
       let f = sea ? seaF(sea, V(X, Y)) : -1e9;
-      if (f > -40 && this.quays) {   // a quay: dry land, its stone edge dark where it meets the water
+      if (f > -70 && this.quays) {   // a quay: dry land, its stone edge dark where it meets the water
         const qd = this.inQuay(X, Y);
         if (qd >= 0) { const f0 = f; f = -200; if (f0 > -8 && qd < 5) col = lerp(winter ? [120, 122, 126] : [92, 86, 76], [58, 54, 50], 1 - qd / 5); }
       }
@@ -1373,6 +1373,7 @@ class Ground {
             col = lerp(col, f > -12 ? SAND[1] : SAND[0], t * (0.75 + 0.25 * vn(X / 6, Y / 6)));
             if (riv > 0) col = lerp(col, SEA[0], riv * Math.min(1, (f + 60) / 60) * 0.45);
           } else {
+            cobK = 0; dirK = 0;   // (no setts or grit drawn over open water)
             const deep = Math.min(1, f / 520);
             let sc = lerp(lerp(SEA[0], SEA[1], Math.min(1, f / 90)), SEA[2], deep);
             // the swell: broad soft patches of light and shade, so open water is never one flat colour
@@ -3728,7 +3729,7 @@ function townLayout(v, seed, river) {
   const style = townStyle(v, river);
   const G = grownOf(v), gp = planBuildings(G), go = townOpts(G, gp);
   const kindOf = (b) => b.kind === "house" || b.kind === "workshop" ? b.kind : b.id;
-  const dens = Math.max(o.density || 0, o.walls ? (o.stone ? 0.55 : 0.4) : 0);
+  const dens = Math.max(o.density || 0, o.walls ? (o.stone ? 0.55 : 0.4) * Math.min(1, (+v.tokens || 0) / 3e8) : 0);   // (a walled town crowds in as it earns it, not the day its palisade goes up)
   const reveal = ({ lots, terraces, lanes, outer }) => {
     const byKind = new Map();
     for (const l of lots) { const k = kindOf(l.b); if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(l); }
@@ -4044,8 +4045,11 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
         const dir = V(Math.cos(a / 36 * Math.PI * 2), Math.sin(a / 36 * Math.PI * 2));
         for (let d = 120; d < 1500; d += 30) {
           const g = GP(c), p = SP(V(g.x + dir.x * d, g.y + dir.y * d));
-          if (insideTown(st, p, R + 40)) continue;
-          const ring = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => SP(V(GP(p).x + Math.cos(k * Math.PI / 4) * R, GP(p).y + Math.sin(k * Math.PI / 4) * R)));
+          // tested where it will really stand (the sprite's anchor is U/2 below p, its footprint ftY above that), clear of
+          // the town as it will be grown (its outer ring and all), so no later wall runs through it
+          const fc = V(p.x, p.y + U / 2 - ftY(mt)), rch = st.reach || st.poly;
+          if (insideTown(st, p, R + 40) || insideTown(st, fc, R + 40) || pointInPoly(fc, rch) || polyDist(fc, rch.concat([rch[0]])) < R + 40) continue;
+          const ring = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => SP(V(GP(fc).x + Math.cos(k * Math.PI / 4) * R, GP(fc).y + Math.sin(k * Math.PI / 4) * R)));
           if (!free(p) || !ring.every((q) => free(q))) continue;
           if (!clearBox(p.x - R * 1.05, p.y - R / 2 - 30, p.x + R * 1.05, p.y + R / 2 + 6)) continue;
           // close to the town, and on the side of the mountains (a mine) or away from the busy south (a keep)
@@ -5292,7 +5296,8 @@ function screenToWorld(sx, sy) { const vs = viewSize(); return V((sx - vs.x / 2)
 function worldSignature(m = mode, k = villageKey) {
   const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (SIM ? season() : "");
   const town = (v) => { const plan = planBuildings(v);   // the centre's terraces grow with the tokens (and with them, in the end, the outer wall)
-    return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(townOpts(v, plan).density * 40); };
+    const tk = +v.tokens || 0, o = townOpts(v, plan), wall = [OUTER_AT, OUTER_STONE_AT, FORT_AT].filter((t) => tk >= t).length;   // (the wall stages, parks and boulevards come with tokens too)
+    return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(o.density * 40) + ":" + wall + (o.parks || 0) + (o.boulevard ? "b" : ""); };
   if (m === "overview") return settlementList().map((v) => `${v.key}:${v.name}:${town(v)}`).join(";");
   const v = findVillage(k); return v ? town(v) : "";
 }

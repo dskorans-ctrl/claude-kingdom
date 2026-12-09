@@ -83,7 +83,7 @@ const A3 = (() => {
   const tintOf = (seed, base, to = [128, 104, 84], lo = 0) => { const a = hash(seed, 91), b = hash(seed, 93); return mul(mix(base, to, lo + b * 0.35), 0.84 + 0.26 * a); };
   // weather on top of every material: damp blotches and rain streaks, mud splashed up the foot and moss in it,
   // patched and lichened roofs. Old buildings (half of them) carry twice as much.
-  const WEATHERED = new Set(["plaster", "timber", "brick", "siding", "stone", "planks", "logs"]);
+  const WEATHERED = new Set(["plaster", "timber", "brick", "siding", "stone", "planks", "logs", "stake"]);
   function matColor(m, s, t, f, seed) {
     let c = matColor0(m, s, t, f, seed);
     const k = m.k, old = Math.min(2.2, (hash(seed, 77) < 0.5 ? 1 : 0.45) * (m.fresh ? 0.4 + 0.6 * WEAR : 1) * (1 + 1.3 * WEAR));
@@ -103,8 +103,11 @@ const A3 = (() => {
         if (iv > 0.56 && fz < 4 + 16 * WEAR * vn(s / 2 + 5, seed)) c = mix(c, vn(s * 1.7, t * 1.7) > 0.5 ? [58, 82, 40] : [84, 108, 52], Math.min(0.85, (iv - 0.56) * 5));
       }
     } else if (f.roof && (k === "tile" || k === "slate" || k === "shingle" || k === "thatch")) {
-      const pi = Math.floor(s / 6.5), pj = Math.floor(t / 5.5), ph = hash(pi * 31 + pj, seed + 3);
-      if (ph < 0.05 * old * 2) c = k === "thatch" ? mix(c, [196, 172, 112], 0.45) : mul(c, ph < 0.04 * old ? 0.78 : 1.16);   // a patch mended with newer stuff
+      const pj = Math.floor(t / 4.2), pi = Math.floor(s / 5 + (pj % 2) * 0.5), ph = hash(pi * 31 + pj, seed + 3);
+      if (ph < 0.06 * old * 2) {   // a patch mended with newer stuff: a few tiles' worth, its edge following the courses, fading in rather than a hard square
+        const eu = Math.abs((s / 5 + (pj % 2) * 0.5) % 1 - 0.5) * 2, ev = Math.abs((t / 4.2) % 1 - 0.5) * 2, a = Math.min(1, (1 - Math.max(eu, ev) + 0.25 * (vn(s * 1.3, t * 1.3 + seed) - 0.5)) * 3.5);
+        if (a > 0) c = k === "thatch" ? mix(c, [196, 172, 112], 0.45 * a) : mul(c, 1 + (ph < 0.05 * old ? -0.16 : 0.13) * a);
+      }
       if (k !== "thatch" && hash(Math.floor(s * 2.2), Math.floor(t * 2.2) + seed) > 0.992 - 0.01 * old) c = mix(c, [188, 182, 140], 0.6);   // lichen
       const sag = vn(s / 18 + seed, t / 30);
       if (sag > 0.66) c = mul(c, 1 - (sag - 0.66) * 0.55 * old);                              // a sag where the old roof has settled
@@ -125,7 +128,10 @@ const A3 = (() => {
       if (WEAR > 0.2) {
         const mo = vn(s / 5 + seed * 0.9, t / 4 + 1);   // moss spreading in cushions over the roof
         if (mo > 0.68 - 0.16 * WEAR) c = mossOn(c, vn(s * 2, t * 2) > 0.5 ? [92, 106, 58] : [118, 124, 70], Math.min(0.5, (mo - 0.68 + 0.16 * WEAR) * 3) * WEAR);
-        if (k !== "thatch" && hash(Math.floor(s / 4.4) * 13 + Math.floor(t / 3.8), seed + 7) > 0.985 - 0.035 * WEAR) c = mul(c, 0.5);   // a slipped tile, the dark batten showing
+        if (k !== "thatch") {   // a slipped tile, the dark batten showing: one tile's width, a short dark slot under the course above, not a black square
+          const tj = Math.floor(t / 2.9), su = s / 2.5 + (tj % 2) * 0.5, tv = t / 2.9 - tj;
+          if (tv > 0.3 && hash(Math.floor(su) * 13 + tj, seed + 7) > 0.991 - 0.02 * WEAR) c = mul(c, 0.52 + 0.3 * (1 - tv) + (Math.abs(su % 1 - 0.5) > 0.38 ? 0.2 : 0));
+        }
       }
     }
     return c;
@@ -184,8 +190,14 @@ const A3 = (() => {
     if (k === "thatch") {
       const base = m.c || C.thatch, st = vn(s * 1.6, t / 5) * 0.55 + vn(s * 5, t / 2) * 0.25, layer = (t % 5.5) < 0.8 ? 0.78 : 1;
       let c = hasTex("thatch") ? mul(texTint(aged(seed, "thatch"), s * 3 + seed * 7, -t * 3, tintOf(seed, base)), 0.9 + 0.1 * layer) : mul(base, (0.74 + 0.42 * st) * layer);
+      if (hasTex("thatch")) c = mul(mix(c, tintOf(seed, base), 0.34), 0.9 + 0.2 * vn(s * 4.5 + seed, t / 3.5));   // the courses softened, and the straw combed down the slope: a coat of thatch, not rows of boards
       c = mix(c, [118, 104, 80], Math.max(0, vn(s / 10, t / 8) - 0.45) * 0.9);                  // grey weathered patches
       if (m.moss) c = mix(c, [96, 108, 64], Math.min(0.55, Math.max(0, vn(s / 9, t / 9) - 0.55) * 1.6));
+      if (m.ridge) {   // the ridge wrap: paler new straw, hazel liggers pinned along it and crossed between
+        const x = ((s + t * 1.1) % 3.2 + 3.2) % 3.2, y = ((s - t * 1.1) % 3.2 + 3.2) % 3.2;
+        if (Math.abs(t - 0.7) < 0.24 || Math.abs(t - (f.t1 || 4) + 0.9) < 0.22 || ((x < 0.26 || y < 0.26) && t > 0.7 && t < (f.t1 || 4) - 0.9)) c = mix(c, [84, 62, 42], 0.62);
+        return c;
+      }
       if (t < 2.4) c = mul(c, 0.7);                                                         // the cut edge at the eave
       return c;
     }
@@ -204,8 +216,7 @@ const A3 = (() => {
         if (ex < 0.5) c = mul(c, 0.72);
       }
       if (k === "tile" && hash(seed, 77) < 0.5) { const bh = vn(s / 3.2 + seed, t / 2.6) * 0.75 + vn(s, t) * 0.25; if (bh > 0.78 && t > 3) c = bh > 0.81 ? mul([60, 44, 34], 0.8 + 0.4 * hash(Math.floor(s / 1.3), Math.floor(t / 1.3))) : mul(c, 0.6); }
-      const tt = f.t1 != null ? f.t1 - t : 99;
-      if (tt < 1.6) c = mul(mix(base, [120, 110, 100], 0.3), 0.92);                           // ridge cap
+      if (t < 0.8) c = mul(c, 0.66);                                                          // the lowest course's edge, in its own shadow over the eave
       const streak = vn(s / 2.2, t / 26);                                                   // rain streaks and soot down the slope
       if (streak > 0.68) c = mul(c, 1 - (streak - 0.68) * 0.9);
       const mz = vn(s / 7, t / 7) * 0.7 + vn(s / 2, t / 2) * 0.3, mt = m.moss ? 0.5 : k === "slate" ? 0.72 : 0.64;
@@ -214,9 +225,29 @@ const A3 = (() => {
       return c;
     }
     if (k === "fascia") return mul(C.dtimber, 0.9 + 0.2 * vn(s, t));
+    if (k === "stake") { const e = Math.max(0, Math.min(1, s / Math.max(0.5, f.sw))); return mul(m.c, (0.6 + 0.52 * Math.sin(Math.PI * e)) * (0.86 + 0.22 * vn(s * 4 + seed, t / 6)) * (vn(s * 9, t / 2.5 + seed) > 0.78 ? 0.78 : 1)); }   // a round trunk, darker to its edges, the bark furrowed
+    if (k === "soil") { const c = hasTex("dirt") ? texTint("dirt", s * 2.2 + seed * 9, t * 2.2, m.c) : m.c; return mul(c, 0.8 + 0.3 * vn(s / 2.2 + seed, t / 1.6) + 0.1 * hash(Math.floor(s * 2), Math.floor(t * 2))); }   // dug earth: clods and damp patches
+    if (k === "ridge") { const e = ((s % m.n) + m.n) % m.n; return mul(m.c, e < 0.34 ? 0.6 : 0.9 + 0.22 * hash(Math.floor(s / m.n), seed)); }   // ridge tiles butted end to end, each its own shade
+    if (k === "thatchcut") { const b = tintOf(seed, m.c); return mul(mix(b, [96, 80, 56], 0.45), 0.78 + 0.3 * vn(s * 2.6, t * 1.2) + 0.12 * hash(Math.floor(s * 3), seed)); }   // the cut ends of the straw, darker and close-packed
     if (k === "awning") return mul(Math.floor(s / 1.6) % 2 ? m.c : m.c2, 0.9 + 0.1 * vn(s / 2, t) - (t < 0.8 ? 0.12 : 0));
     if (k === "flat") return m.c;
+    if (k === "rock") {   // living rock: broad pale and dark beds, a grain, cracks; turf creeping up its foot and lying on its flatter shoulders
+      const b = vn(s / 5 + seed, t / 3.4), g = vn(s * 1.3 + 3, t * 1.3 + seed), cr = vn(s / 1.7 + 11, t / 7 + seed);
+      let c = mul(m.c, (0.8 + 0.36 * b) * (0.9 + 0.2 * g));
+      if (b > 0.6) c = mix(c, [156, 146, 124], (b - 0.6) * 1.1);
+      if (Math.abs(cr - 0.5) < 0.016) c = mul(c, 0.74);
+      if (m.heap) return c;
+      const tz = m.tz || 2.5, turf = SEAS === "autumn" ? [128, 116, 62] : SEAS === "winter" ? [150, 150, 132] : [100, 112, 58], gz = (PZ - tz - tz * 2.8 * vn(s / 4 + 7, t / 4 + seed)) * 2.5 / tz;
+      if (gz < 0) c = mix(c, mul(turf, 0.85 + 0.3 * g), Math.min(0.9, -gz * 0.5));
+      else if (f.n[2] > 0.8 && vn(s / 3 + 5, t / 3 + seed) > 0.52) c = mix(c, mul(turf, 0.8 + 0.3 * g), 0.6);
+      return c;
+    }
     if (k === "water") {   // still water in a basin, rippled and catching the sky; or a thin fall of it, streaked white
+      if (SEAS === "winter") {   // frozen: the falls hang as icicles, the basin is a sheet of grey-white ice, cracked, with snow blown over part of it
+        if (m.fall) return mix([206, 222, 232], [244, 248, 250], vn(s * 2.5, t / 2));
+        const ic = mix([176, 192, 200], [226, 232, 236], vn(s / 2.2 + seed, t / 2.2)), ck = vn(s / 1.1 + 5, t / 3.5 + seed);
+        return Math.abs(ck - 0.5) < 0.02 ? mul(ic, 0.82) : vn(s / 3 + 9, t / 3 + seed) > 0.6 ? [236, 240, 246] : ic;
+      }
       if (m.fall) return mul(mix(m.c, [236, 244, 246], vn(s * 2, t / 1.2) * 0.6), 0.9 + 0.2 * vn(s * 3, t));
       const rp = vn(s / 1.3 + seed, t / 1.3), c = mul(m.c, 0.82 + 0.34 * rp);
       return hash(Math.floor(s * 2), Math.floor(t * 2) + seed) > 0.97 ? mix(c, [236, 244, 248], 0.7) : c;
@@ -244,6 +275,7 @@ const A3 = (() => {
     if (e < 0.6 || ex < 0.6) c = mul(base, 0.62);
     return c;
   }
+  let PZ = 0, SEAS = "summer";   // set by the rasterizer: the height of the point being coloured, and the season
   let LIT = 0;   // set by decal when the point is a window's glass that is lit at night
   // windows, doors, a clock: drawn on the face before its material
   function decal(f, s, t) {
@@ -252,6 +284,11 @@ const A3 = (() => {
       if (d.sh && y >= 0 && y <= d.h && ((x < 0 && x > -d.w * 0.48) || (x > d.w && x < d.w * 1.48))) {   // painted shutters folded back beside the window
         const ex = x < 0 ? -x : x - d.w, c = mul(d.sh, 0.86 + 0.22 * vn(s * 3, t / 2));
         return ex < 0.35 || y < 0.35 || y > d.h - 0.35 || Math.abs(y - d.h / 2) < 0.3 ? mul(c, 0.7) : c;
+      }
+      if ((d.k === "win" || d.k === "door") && !d.arch && d.w < 12 && f.mat) {   // a sill under a window and a lintel over it (and over a door): timber in a framed or boarded wall, dressed stone in masonry
+        const mk = f.mat.k, wood = mk === "timber" || mk === "planks" || mk === "logs" || mk === "siding", ms = mk === "stone" || mk === "brick";
+        if (d.k === "win" && y < 0 && y > -0.75 && x > -0.55 && x < d.w + 0.55) return wood ? mul([112, 86, 60], 0.9 + 0.2 * vn(s * 2, 1)) : mul([186, 178, 160], y > -0.22 ? 0.72 : 0.95 + 0.1 * vn(s * 2, 3));
+        if (y > d.h && y < d.h + (ms ? 1.15 : 0.8) && x > -0.6 && x < d.w + 0.6) return wood || mk === "plaster" ? mul(C.dtimber, 0.9 + 0.25 * vn(s * 1.5, 2)) : mul([170, 162, 146], (x + 0.6) % 1.9 < 0.28 ? 0.7 : 0.92 + 0.12 * hash(Math.floor((x + 0.6) / 1.9), 5));
       }
       if (x < 0 || x > d.w || y < 0 || y > d.h + (d.arch ? d.w / 2 : 0)) continue;
       let inside = y <= d.h;
@@ -274,22 +311,27 @@ const A3 = (() => {
         if (x < 0.55 || x > d.w - 0.55 || y < 0.6 || y > d.h - 0.6) return mul([164, 156, 140], 0.9 + 0.15 * hash(Math.floor(y * 2), 6));
         return [28, 26, 26];
       }
-      const fw = 0.85, edge = x < fw || x > d.w - fw || y < fw || (!d.arch && y > d.h - fw);
+      const fw = d.k === "win" ? 0.62 : 0.85, edge = x < fw || x > d.w - fw || y < fw || (!d.arch && y > d.h - fw);
       if (d.k === "door") {
         if (edge) return C.dtimber;
         const b = Math.floor((x - fw) / 2.4), e2 = (x - fw) - b * 2.4;
         const c = mul(d.c || C.door, 0.85 + 0.25 * hash(b, 3) + 0.06 * vn(x, y / 5));
-        if (Math.abs(y - d.h * 0.62) < 0.6 || Math.abs(y - d.h * 0.22) < 0.6) return mul(c, 0.7);
+        if (Math.abs(y - d.h * 0.62) < 0.6 || Math.abs(y - d.h * 0.22) < 0.6) return (x - fw) < d.w * 0.62 ? [52, 46, 42] : mul(c, 0.7);   // strap hinges of black iron, reaching across from the hanging side
+        if (Math.hypot(x - d.w + fw + 1.1, y - d.h * 0.45) < 0.5) return [40, 36, 34];   // the ring of the latch
+        if (y < 0.7) return mul(c, 0.55);   // the foot of the door, dark with wet and kicks
         return e2 < 0.45 ? mul(c, 0.68) : c;
       }
       if (d.k === "win") {
-        const fr = f.mat && (f.mat.k === "plaster" || f.mat.k === "stone" || f.mat.k === "brick" || f.mat.k === "siding") ? [214, 208, 192] : C.frame;
-        if (edge) return fr;
-        if (Math.abs(x - d.w / 2) < 0.4 || Math.abs(y - d.h * 0.55) < 0.4) return fr;
+        const fr = f.mat && (f.mat.k === "plaster" || f.mat.k === "stone" || f.mat.k === "brick" || f.mat.k === "siding") ? [214, 208, 192] : [104, 80, 56];   // (a framed house's casements: oak, paler than the dark posts round them)
+        if (edge) return x < fw * 0.45 || y > d.h - fw * 0.45 ? mul(fr, 0.74) : fr;   // the frame, its outer arris in shade
+        if (Math.abs(x - d.w / 2) < 0.32 || (d.h > 4.6 && Math.abs(y - d.h * 0.55) < 0.32)) return fr;
         LIT = hash(Math.floor(d.s * 7 + d.t * 3), Math.floor(d.w * 5 + f.n[0] * 11 + f.n[1] * 17)) < 0.7 ? 1 : 0;   // the glass: most panes lit after dark (see lit)
-        if (y > d.h - 1.6) return mul(C.glass, 0.6);                                           // the recess under the head
-        const g = mix(C.glass, [92, 104, 116], Math.max(0, 0.6 - (x / d.w) - (1 - y / d.h) * 0.4));
-        return g;
+        if (y > d.h - 1.3 || x < fw + 0.35) return mul(C.glass, 0.62);   // the reveal: the frame's own shadow across the head and down one side
+        // old glass in small leaded panes: dark indoors behind it, a sheen of sky low and to one side, and here and there a pane that catches the light
+        const pu = (x + y * 0.9) / 1.15, pv = (x - y * 0.9) / 1.15, lead = Math.min(pu - Math.floor(pu), pv - Math.floor(pv)) < 0.16;
+        let g = mix(C.glass, [104, 120, 134], Math.max(0, Math.min(0.75, 0.15 + 0.6 * (x / d.w) - 0.5 * (y / d.h))));
+        if (hash(Math.floor(pu) * 7 + Math.floor(d.s * 3), Math.floor(pv) + Math.floor(d.t * 5)) > 0.8) g = mix(g, [150, 166, 176], 0.5);
+        return lead ? mul(g, 0.62) : g;
       }
       if (d.k === "sill") return mul(C.stone, 1.1);
     }
@@ -331,22 +373,41 @@ const A3 = (() => {
     }
     // a pitched roof over [u0,u1]x[v0,v1] from wall height z1, ridge along axis "u" or "v"
     gable(u0, u1, v0, v1, z1, rise, axis, mat, oh, gmat, gdec) {
-      const F = { k: "fascia" }, th = 1.4;
+      const thatch = mat.k === "thatch", F = thatch ? { k: "thatchcut", c: mat.c || C.thatch } : { k: "fascia" }, th = thatch ? 2.5 : 1.4;   // thatch is laid thick: its cut edge shows at the eaves and up the verge
+      const fo = thatch ? { nosnow: true, eave: false, zb: -9 } : { nosnow: true };
       if (axis === "v") {   // mirror the u version
         const sw = (p) => [p[1], p[0], p[2]], tmp = new Model(this.seed);
         tmp.gable(v0, v1, u0, u1, z1, rise, "u", mat, oh, gmat, gdec);
-        for (const f of tmp.f) this.face(f.pts.map(sw), f.mat, [(u0 + u1) / 2, (v0 + v1) / 2, z1 - 5], { dec: f.dec, zb: f.zb, top: f.top });
+        for (const f of tmp.f) { const c = f.pts.reduce((a, p) => [a[0] + p[1] / f.pts.length, a[1] + p[0] / f.pts.length, a[2] + p[2] / f.pts.length], [0, 0, 0]);
+          this.face(f.pts.map(sw), f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, eave: f.eave, nosnow: f.nosnow }); }
         return;
       }
       const vm = (v0 + v1) / 2, k = rise / ((v1 - v0) / 2), ze = z1 - oh * k, zr = z1 + rise, c = [(u0 + u1) / 2, vm, z1 - 5];
       const a = u0 - oh, b = u1 + oh;
       this.face([[a, v1 + oh, ze], [b, v1 + oh, ze], [b, vm, zr], [a, vm, zr]], mat, c);
       this.face([[a, v0 - oh, ze], [a, vm, zr], [b, vm, zr], [b, v0 - oh, ze]], mat, c);
-      this.face([[a, v1 + oh, ze], [b, v1 + oh, ze], [b, v1 + oh, ze - th], [a, v1 + oh, ze - th]], F, c, { nosnow: true });
-      this.face([[b, v1 + oh, ze], [b, vm, zr], [b, vm, zr - th], [b, v1 + oh, ze - th]], F, c, { nosnow: true });
-      this.face([[b, v0 - oh, ze], [b, vm, zr], [b, vm, zr - th], [b, v0 - oh, ze - th]], F, c, { nosnow: true });
+      this.face([[a, v1 + oh, ze], [b, v1 + oh, ze], [b, v1 + oh, ze - th], [a, v1 + oh, ze - th]], F, c, fo);
+      this.face([[b, v1 + oh, ze], [b, vm, zr], [b, vm, zr - th], [b, v1 + oh, ze - th]], F, c, fo);
+      this.face([[b, v0 - oh, ze], [b, vm, zr], [b, vm, zr - th], [b, v0 - oh, ze - th]], F, c, fo);
+      this.ridge(a, b, vm, zr, k, mat);
       this.face([[u1, v0, z1], [u1, v1, z1], [u1, vm, zr]], gmat, c, { zb: z1, top: zr, dec: gdec });
       this.face([[u0, v0, z1], [u0, v1, z1], [u0, vm, zr]], gmat, c, { zb: z1, top: zr });
+    }
+    // the crest of a roof along u from a to b at v = vm: a run of ridge tiles on tile and slate, a board on shingle,
+    // and on thatch a thicker wrap of straw laid over the top and pinned down with hazel rods
+    ridge(a, b, vm, zr, k, mat) {
+      const c = [(a + b) / 2, vm, zr - 4];
+      if (mat.k === "thatch") {
+        const w = 3.4, up = 0.55, R = { k: "thatch", c: mix(mat.c || C.thatch, [206, 180, 122], 0.45), ridge: 1 }, E = { k: "thatchcut", c: mat.c || C.thatch };
+        for (const sd of [1, -1]) {
+          this.face([[a - 0.3, vm + sd * w, zr - w * k + up], [b + 0.3, vm + sd * w, zr - w * k + up], [b + 0.3, vm, zr + up], [a - 0.3, vm, zr + up]], R, c);
+          this.face([[a - 0.3, vm + sd * w, zr - w * k + up], [b + 0.3, vm + sd * w, zr - w * k + up], [b + 0.3, vm + sd * w, zr - w * k - 0.15], [a - 0.3, vm + sd * w, zr - w * k - 0.15]], E, [c[0], vm, zr - w * k], { nosnow: true, eave: false, zb: -9 });
+        }
+        this.face([[b + 0.3, vm - w, zr - w * k + up], [b + 0.3, vm + w, zr - w * k + up], [b + 0.3, vm, zr + up]], E, c, { nosnow: true, eave: false, zb: -9 });
+        return;
+      }
+      const rc = mat.k === "tile" ? mix(mat.c || C.tile, [168, 108, 80], 0.4) : mat.k === "slate" ? mix(mat.c || C.slate, [128, 126, 122], 0.4) : [88, 72, 58], w = mat.k === "tile" ? 0.85 : 0.7;
+      this.sbox(a - 0.25, b + 0.25, vm - w, vm + w, zr - 0.6, zr + (mat.k === "tile" ? 0.6 : 0.4), { k: "ridge", c: mul(rc, 0.9), n: mat.k === "tile" ? 2.4 : mat.k === "slate" ? 5 : 9 }, { k: "ridge", c: rc, n: mat.k === "tile" ? 2.4 : mat.k === "slate" ? 5 : 9 });
     }
     // a hipped roof, its ridge along u: every side slopes, so no gable shows
     hip(u0, u1, v0, v1, z1, rise, mat, oh = 1.5) {
@@ -359,6 +420,7 @@ const A3 = (() => {
       const F = { k: "fascia" };
       this.face([[a, q, ze], [b, q, ze], [b, q, ze - 1.2], [a, q, ze - 1.2]], F, c, { nosnow: true });
       this.face([[b, p, ze], [b, q, ze], [b, q, ze - 1.2], [b, p, ze - 1.2]], F, c, { nosnow: true });
+      if (r1 - r0 > 2) this.ridge(r0, r1, vm, zr, k, mat);
     }
     pyramid(u0, u1, v0, v1, z1, rise, mat, oh = 2) {
       const a = u0 - oh, b = u1 + oh, p = v0 - oh, q = v1 + oh, ze = z1 - oh * rise / ((u1 - u0) / 2 + 0.01) * 0.4;
@@ -372,7 +434,7 @@ const A3 = (() => {
       for (let i = 0; i < n; i++) {
         const a0 = (i / n) * Math.PI * 2 + 0.3, a1 = ((i + 1) / n) * Math.PI * 2 + 0.3;
         this.face([[cu + Math.cos(a0) * r0, cv + Math.sin(a0) * r0, z0], [cu + Math.cos(a1) * r0, cv + Math.sin(a1) * r0, z0],
-          [cu + Math.cos(a1) * r1, cv + Math.sin(a1) * r1, z1], [cu + Math.cos(a0) * r1, cv + Math.sin(a0) * r1, z1]], mat, c, { zb: z0, dec: i === o.decSide ? o.dec : null });
+          [cu + Math.cos(a1) * r1, cv + Math.sin(a1) * r1, z1], [cu + Math.cos(a0) * r1, cv + Math.sin(a0) * r1, z1]], mat, c, { zb: z0, dec: o.decs ? o.decs[i] || null : i === o.decSide ? o.dec : null, sm: o.sm || null, eave: o.sm ? false : null });
       }
     }
     cone(cu, cv, r, z1, rise, n, mat) {
@@ -396,6 +458,13 @@ const A3 = (() => {
       this.face([[u0, v1, z0], [u1, v1, z0], [u1, v1, z1], [u0, v1, z1]], mat, c, o);
       if (top) this.face([[u0, v0, z1], [u1, v0, z1], [u1, v1, z1], [u0, v1, z1]], top, c, { zb: -9, eave: false });
     }
+    // what stands on the point of a spire: a cross (kind 1), or a ball and a weathervane's arrow (kind 2), in dull gilt or iron
+    finial(u, v, z, kind = 1, h = 7) {
+      const G = { k: "flat", c: kind === 1 ? [186, 158, 84] : [58, 52, 48] };
+      this.sbox(u - 0.35, u + 0.35, v - 0.35, v + 0.35, z - 1, z + h, G);
+      if (kind === 1) this.sbox(u - h * 0.3, u + h * 0.3, v - 0.3, v + 0.3, z + h * 0.56, z + h * 0.56 + 0.8, G);
+      else { this.sbox(u - 0.8, u + 0.8, v - 0.8, v + 0.8, z + h * 0.35, z + h * 0.35 + 1.5, { k: "flat", c: [176, 150, 84] }); this.sbox(u - 3, u + 3.4, v - 0.2, v + 0.2, z + h - 0.9, z + h - 0.3, G); this.sbox(u - 3, u - 1.6, v - 0.2, v + 0.2, z + h - 1.7, z + h + 0.5, G); }
+    }
     scaled(k) {   // the same model, k times the size
       const m = new Model(this.seed);
       for (const f of this.f) {
@@ -414,14 +483,15 @@ const A3 = (() => {
       const m = new Model(this.seed);
       for (const f of this.f) {
         const pts = f.pts.map((p) => [p[1], p[0], p[2]]), c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
-        m.face(pts, f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow, sm: f.sm && { a: [f.sm.a[1], f.sm.a[0], f.sm.a[2]], b: [f.sm.b[1], f.sm.b[0], f.sm.b[2]] } });
+        m.face(pts, f.mat, [c[0] - f.n[1], c[1] - f.n[0], c[2] - f.n[2]], { dec: f.dec, zb: f.zb, top: f.top, nosnow: f.nosnow, eave: f.eave, sm: f.sm && { a: [f.sm.a[1], f.sm.a[0], f.sm.a[2]], b: [f.sm.b[1], f.sm.b[0], f.sm.b[2]] } });
       }
       m.anchor = this.anchor; m.chims = this.chims.map((p) => [p[1], p[0], p[2]]); return m; }
   }
 
   // ---------------------------------------------------------------- rasterizer
+  const SKYFILL = new Set(["stake", "logs", "planks", "siding"]);
   function render(model, season, opts = {}) {
-    const faces = model.f, S = OUT * SS, winter = season === "winter";
+    const faces = model.f, S = OUT * SS, winter = season === "winter"; SEAS = season;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const f of faces) for (const p of f.pts) { const q = proj(p); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
     x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1; x1 = Math.ceil(x1) + 1; y1 = Math.ceil(y1) + 1;
@@ -445,13 +515,24 @@ const A3 = (() => {
         if (depth <= zb[i]) continue;
         zb[i] = depth;
         const s = dot(P, f.e1) - f.s0, t = f.wall ? P[2] : dot(P, f.e2) - f.t0;
-        LIT = 0; let col = decal(f, s, t) || matColor(f.mat, s, t, f, model.seed); lb[i] = LIT;
+        LIT = 0; PZ = P[2]; let col = decal(f, s, t) || matColor(f.mat, s, t, f, model.seed); lb[i] = LIT;
         let snowy = false;
-        if (winter && f.roof && !f.nosnow && vn(s / 4, t / 4) + 0.35 > 0.5 && t > 1.5) { col = mul(C.snow, 0.94 + 0.06 * vn(s, t)); snowy = true; }
+        if (winter && f.mat.k === "rock") {   // on rock the snow lies on the shoulders and leaves the steep faces bare
+          const up = f.sm ? nrm([P[0] - f.sm.a[0], P[1] - f.sm.a[1], P[2] - f.sm.a[2]])[2] : 1;
+          if (0.5 * up + 0.5 * f.n[2] + 0.3 * (vn(P[0] / 5 + model.seed, P[1] / 5) - 0.5) > 0.8) { col = mul(C.snow, 0.9 + 0.1 * vn(P[0] / 3, P[1] / 3)); snowy = true; }
+        } else if (winter && f.roof && !f.nosnow) {   // snow lies whole on a roof: it thins to a ragged lip at the eave, and a few patches have slid or melted off (more on the sunny pitch), different on every roof
+          const sd = model.seed * 0.37, melt = vn(s / 9 + sd, t / 7 + sd * 0.6) + 0.22 * vn(s / 2.6 + sd, t / 2.6), lip = 0.5 + 1.3 * vn(s / 2.2 + sd, 9.1), bare = hash(model.seed, 41), cut = (bare < 0.4 ? 0.06 : 0.17 + 0.13 * bare) + 0.1 * ndl0;
+          if (t > lip && melt > cut) {
+            const e = Math.min(1, (t - lip) / 0.9, (melt - cut) / 0.07);                         // the rim of the snow: thin, wet and grey, then the full depth
+            col = mix(mix(col, [150, 156, 166], 0.55), mul(C.snow, 0.9 + 0.1 * vn(s / 3 + sd, t / 3)), 0.25 + 0.75 * e); snowy = true;
+          }
+        }
         let drift = false;
         if (winter && f.wall && f.zb < 0.5 && f.mat.k !== "flat" && !f.nosnow && f.sw > 5) {   // (not on people, nor up a post)   // a drift against the foot of the wall, deepest in the corners
-          const ec = Math.min(s, f.sw - s), dh = 2.4 + 3.6 * vn(s / 7 + model.seed, 3.7) + Math.max(0, 4 - ec) * 1.2;
-          if (P[2] < dh) { drift = true; col = mul(C.snow, 0.93 + 0.07 * vn(s * 1.5, P[2] * 2) - 0.12 * Math.max(0, 1 - (dh - P[2]) / 1.5)); }
+          // low and uneven, banked up on the side the sun does not reach and in the corners; its top edge is broken, snow stuck to the wall, not a white plinth
+          const ec = Math.min(s, f.sw - s), lee = ndl0 > 0.05 ? 0.45 : 1, dh = (0.5 + 3.4 * vn(s / 6 + model.seed, 3.7) * vn(s / 17 + 5, model.seed * 0.3 + 1.2) * 1.6 + Math.max(0, 3.5 - ec) * 0.7) * lee;
+          const dz = dh - P[2] + 0.7 * (vn(s * 1.1 + 3, P[2] * 1.4) - 0.5);
+          if (dz > 0) { drift = dz > 0.5; col = mix(col, mul(C.snow, 0.9 + 0.08 * vn(s * 1.5, P[2] * 2)), drift ? 1 : 0.35 + 1.1 * dz); }
         }
         // warm sunlight, cool sky in the shade, darker at the foot of walls and under the eaves
         let ndl = ndl0, sky = sky0;
@@ -460,11 +541,13 @@ const A3 = (() => {
           const N = nrm([P[0] - A[0] - ab[0] * tq, P[1] - A[1] - ab[1] * tq, P[2] - A[2] - ab[2] * tq]), M = nrm([N[0] * 0.8 + f.n[0] * 0.2, N[1] * 0.8 + f.n[1] * 0.2, N[2] * 0.8 + f.n[2] * 0.2]);
           ndl = Math.max(0, dot(M, SUN)) * 0.84; sky = Math.max(0, M[2]);   // cloth and skin take the sun more softly than limewash
         }
-        let lk = f.roof ? 0.24 + 1.06 * ndl + 0.1 * sky : 0.34 + 1.4 * ndl + 0.12 * sky;   // a bright sun and a deeper shade; the sunny wall glares, as limewash does
+        let lk = f.roof ? 0.31 + 0.95 * ndl + 0.14 * sky : 0.34 + 1.4 * ndl + 0.12 * sky;   // a bright sun and a deeper shade; the sunny wall glares, as limewash does
+        if (f.wall && ndl < 0.2 && SKYFILL.has(f.mat.k)) lk += (f.mat.k === "stake" ? 0.25 : 0.17) * (1 - ndl * 5);   // dark timber turned from the sun still takes the light of the sky and the ground: it goes brown, not black
         if (f.wall && !drift) { const fz = P[2] - f.zb; lk *= fz < 2.5 ? 0.55 + 0.1 * fz : 0.8 + 0.2 * Math.min(1, fz / 7); if (f.top != null && f.eave !== false) { const ed = f.top - P[2]; lk *= ed < 1.6 ? 0.52 : 1 - 0.26 * Math.max(0, 1 - (ed - 1.6) / 4); } }   // the roof's overhang casts a hard band, then a soft fade
-        if (drift) lk = Math.max(lk, 0.72 + 0.3 * ndl);
+        if (drift) lk = Math.max(lk, 0.66 + 0.36 * ndl) * (P[2] < 0.8 ? 0.9 + 0.12 * P[2] : 1);
         if (snowy) lk = Math.max(lk, 0.62 + 0.45 * ndl);                                          // snow keeps the sky light on the shaded slope
         const warm = ndl * 0.62 / lk;
+        if (snowy || drift) { const g = 0.55; cb[i * 3] = col[0] * lk * (0.88 + 0.22 * warm + (1 - warm) * 0.06 * g); cb[i * 3 + 1] = col[1] * lk * (0.95 + 0.08 * warm + (1 - warm) * 0.01); cb[i * 3 + 2] = col[2] * lk * (1.14 - 0.24 * warm - (1 - warm) * 0.1 * g); continue; }
         cb[i * 3] = col[0] * lk * (0.88 + 0.22 * warm); cb[i * 3 + 1] = col[1] * lk * (0.95 + 0.08 * warm); cb[i * 3 + 2] = col[2] * lk * (1.14 - 0.24 * warm);   // warm where the sun falls, cool in the shade
       }
     }
@@ -560,14 +643,19 @@ const A3 = (() => {
     } else if (id === "tent") {   // a camp: a canvas tent, sometimes a second, smaller one beside it
       U = 28; V = 22;
       const CL = [[210, 196, 164], [190, 176, 140], [172, 152, 120], [198, 184, 150], [160, 150, 128], [214, 204, 176]][variant % 6];
-      const tent = (u0, u1, v0, v1, hgt, cl) => {
-        const vm = (v0 + v1) / 2, cm = [(u0 + u1) / 2, vm, hgt * 0.3];
-        m.face([[u0, v0, 0], [u1, v0, 0], [u1, vm, hgt], [u0, vm, hgt]], { k: "flat", c: cl }, [cm[0], v1, 0], { eave: false });
-        m.face([[u0, v1, 0], [u0, vm, hgt], [u1, vm, hgt], [u1, v1, 0]], { k: "flat", c: mul(cl, 0.94) }, [cm[0], v0, 0], { eave: false });
-        m.face([[u1, v0, 0], [u1, v1, 0], [u1, vm, hgt]], { k: "flat", c: mul(cl, 0.9) }, [u0, vm, 0], { eave: false });
-        m.face([[u0, v0, 0], [u0, vm, hgt], [u0, v1, 0]], { k: "flat", c: mul(cl, 0.9) }, [u1, vm, 0], { eave: false });
-        m.face([[u1 + 0.05, vm - (v1 - v0) * 0.18, 0], [u1 + 0.05, vm + (v1 - v0) * 0.18, 0], [u1 + 0.05, vm, hgt * 0.62]], { k: "flat", c: [44, 36, 28] }, [u0, vm, 0], { eave: false });   // the open flap
-        m.prism(u1 + 0.4, vm, 0.3, 0.3, 0, hgt + 2, 4, { k: "planks", c: [96, 74, 52] }); m.prism(u0 - 0.4, vm, 0.3, 0.3, 0, hgt + 2, 4, { k: "planks", c: [96, 74, 52] });
+      const tent = (u0, u1, v0, v1, hgt, cl) => {   // canvas over a ridge pole: each side sags a little between ridge and ground, the door flaps tied back, pegs and a guy rope
+        const vm = (v0 + v1) / 2, cm = [(u0 + u1) / 2, vm, hgt * 0.3], hw = (v1 - v0) / 2, cv = { k: "cloth", c: cl }, cs = { k: "cloth", c: mul(cl, 0.9) }, o = { eave: false, zb: -9 };
+        for (const sd of [1, -1]) {
+          const ve = vm + sd * hw, vq = vm + sd * hw * 0.56, zq = hgt * 0.4;   // the knee of the sag
+          m.face([[u0, ve, 0], [u1, ve, 0], [u1, vq, zq], [u0, vq, zq]], cv, [cm[0], vm, 0], o);
+          m.face([[u0, vq, zq], [u1, vq, zq], [u1, vm, hgt], [u0, vm, hgt]], cv, [cm[0], vm, 0], o);
+          for (const ue of [u1, u0]) m.face([[ue, ve, 0], [ue, vq, zq], [ue, vm, hgt], [ue, vm, 0]], cs, [cm[0], vm, hgt * 0.3], o);
+          for (let u = u0 + 1.5; u < u1; u += 4.5) m.sbox(u - 0.3, u + 0.3, ve + sd * 1.1 - 0.3, ve + sd * 1.1 + 0.3, 0, 1.1, { k: "flat", c: [92, 70, 48] });   // pegs
+        }
+        m.face([[u1 + 0.06, vm - hw * 0.3, 0], [u1 + 0.06, vm + hw * 0.3, 0], [u1 + 0.06, vm, hgt * 0.7]], { k: "flat", c: [36, 30, 24] }, [u0, vm, 0], o);   // the dark of the doorway
+        for (const sd of [1, -1]) m.face([[u1 + 0.12, vm + sd * hw * 0.3, 0], [u1 + 0.12, vm + sd * hw * 0.5, 0], [u1 + 0.12, vm + sd * hw * 0.12, hgt * 0.6]], { k: "cloth", c: mul(cl, 0.78) }, [u0, vm, 0], o);   // the flaps, folded back
+        m.prism(u1 + 0.4, vm, 0.32, 0.32, 0, hgt + 2, 4, { k: "planks", c: [96, 74, 52] }); m.prism(u0 - 0.4, vm, 0.32, 0.32, 0, hgt + 2, 4, { k: "planks", c: [96, 74, 52] });
+        limb(m, [u1 + 0.4, vm, hgt + 1.2], [u1 + 4.6, vm + 0.6, 0.2], 0.16, { k: "flat", c: [150, 132, 100] }); m.sbox(u1 + 4.3, u1 + 4.9, vm + 0.3, vm + 0.9, 0, 1.1, { k: "flat", c: [92, 70, 48] });
       };
       tent(-U / 2, U / 2 - 10, -V / 2, V / 2 - 6, 12, CL);
       if (r(3) < 0.6) tent(-2, U / 2, 2, V / 2, 8, mix(CL, [150, 120, 90], 0.3)); else m.box(2, 10, 4, 9, 0, 3, { k: "logs", c: [124, 94, 62] }, { top: { k: "logs", c: [138, 106, 70] } });
@@ -726,7 +814,10 @@ const A3 = (() => {
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 22, "u", { k: "slate" }, 3, walls);
       // the clock tower rising from the middle of the roof
       m.box(-8, 8, -8, 8, H, H + 44, walls, { top: null, dec: { v: [{ k: "clock", s: 3.5, t: H + 30, w: 9, h: 9 }], u: [{ k: "clock", s: 3.5, t: H + 30, w: 9, h: 9 }, awin(6, H + 16, 4, 7)] } });
-      m.pyramid(-8, 8, -8, 8, H + 44, 24, { k: "slate" }, 2.5);
+      m.pyramid(-8, 8, -8, 8, H + 44, 24, { k: "slate" }, 2.5); m.finial(0, 0, H + 68, 2, 8);
+      const band = { k: "stone", c: [170, 162, 144] };   // a string course at the first floor, a cornice under the eaves and round the tower's head
+      m.box(-U / 2 - 0.5, U / 2 + 0.5, -V / 2 - 0.5, V / 2 + 0.5, fl - 0.4, fl + 1, band, { top: null, zb: 0 });
+      m.box(-8.6, 8.6, -8.6, 8.6, H + 41.5, H + 43.2, band, { top: null, zb: H + 30 }); m.box(-8.5, 8.5, -8.5, 8.5, H + 24, H + 25.2, band, { top: null, zb: H + 10 });
       m.chimney(-U / 2 + 8, -10, H + 24); m.chimney(U / 2 - 8, 10, H + 24);
     }
     m.anchor = [0, (U + V) / 4]; m.U = U; m.V = V;
@@ -741,7 +832,7 @@ const A3 = (() => {
       m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, { k: "planks", plinth: 3 }, { top: null, dec: { v: [awin(8, 6, 3.5, 6), awin(20, 6, 3.5, 6), awin(32, 6, 3.5, 6)], u: [adoor(V / 2 - 3.5, 0, 7, 10)] } });
       m.gable(-U / 2, U / 2, -V / 2, V / 2, H, 14, "u", { k: "shingle" }, 3, { k: "planks" });
       m.box(U / 2 - 12, U / 2 - 5, -3.5, 3.5, H + 8, H + 22, { k: "planks" }, { top: null });   // belfry
-      m.pyramid(U / 2 - 12, U / 2 - 5, -3.5, 3.5, H + 22, 10, { k: "shingle" }, 1.5);
+      m.pyramid(U / 2 - 12, U / 2 - 5, -3.5, 3.5, H + 22, 10, { k: "shingle" }, 1.5); m.finial(U / 2 - 8.5, 0, H + 32, 1, 5);
     } else {
       const big = stage >= 4;
       U = big ? 80 : stage === 3 ? 62 : 58; V = big ? 32 : 28; const H = big ? 34 : 28, white = variant % 2 === 0;   // half the churches are whitewashed under red tile, the rest bare stone under slate
@@ -765,13 +856,19 @@ const A3 = (() => {
         m.box(-12, 8, -V / 2 - 14, V / 2 + 14, 0, H, st, { top: null, dec: { v: [awin(6, 8, 7, 12)], u: [awin(6, 8, 4, 10), awin(34, 8, 4, 10)] } });
         m.gable(-12, 8, -V / 2 - 14, V / 2 + 14, H, 20, "v", roof, 3, st, [{ k: "win", s: 7, t: H + 4, w: 6, h: 6, arch: true }]);
       }
-      if (stage === 2) { m.box(U / 2 - 3, U / 2 + 1, -3, 3, H + 14, H + 24, st, { top: null }); m.pyramid(U / 2 - 3, U / 2 + 1, -3, 3, H + 24, 6, roof, 1); }
+      if (stage === 2) { m.box(U / 2 - 3, U / 2 + 1, -3, 3, H + 14, H + 24, st, { top: null }); m.pyramid(U / 2 - 3, U / 2 + 1, -3, 3, H + 24, 6, roof, 1); m.finial(U / 2 - 1, 0, H + 30, 1, 5); }
       else {   // the tower at the west front, the door in its foot
         const tw = big ? 22 : 18, th = big ? 84 : 64, tu0 = U / 2, tu1 = U / 2 + tw;
         m.box(tu0, tu1, -tw / 2, tw / 2, 0, th, st, { top: null, dec: {
           u: [adoor(tw / 2 - 4, 0, 8, 13), awin(tw / 2 - 2, th - 16, 4, 9)], v: [awin(tw / 2 - 2, 26, 3.5, 7), awin(tw / 2 - 2, th - 16, 4, 9)] } });
+        // the tower dressed: string courses, a corbelled parapet with a pinnacle on each corner, and the cross on the spire
+        const band = { k: "stone", c: white ? [176, 168, 152] : mul(st.c || C.stone, 1.12) }, tm = (tu0 + tu1) / 2;
+        for (const z of [th * 0.36, th - 21]) m.box(tu0 - 0.5, tu1 + 0.5, -tw / 2 - 0.5, tw / 2 + 0.5, z, z + 1.3, band, { top: null, zb: 0 });
+        m.box(tu0 - 0.9, tu1 + 0.9, -tw / 2 - 0.9, tw / 2 + 0.9, th - 2.6, th + 1.2, band, { top: null, zb: th - 8 });
+        for (const [cu, cv] of [[tu0, -tw / 2], [tu1, -tw / 2], [tu1, tw / 2], [tu0, tw / 2]]) { m.box(cu - 1.5, cu + 1.5, cv - 1.5, cv + 1.5, th + 1.2, th + 6, band, { top: null, zb: th - 8 }); m.pyramid(cu - 1.5, cu + 1.5, cv - 1.5, cv + 1.5, th + 6, 5, { k: "stone", c: mul(band.c, 0.9) }, 0.3); }
         if (big) m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 58, white ? { k: "shingle", c: [92, 74, 60] } : { k: "slate" }, 1.5);
-        else m.pyramid(tu0, tu1, -tw / 2, tw / 2, th, 22, roof, 2);
+        else m.pyramid(tu0 + 1.2, tu1 - 1.2, -tw / 2 + 1.2, tw / 2 - 1.2, th + 1.2, 24, roof, 0.6);
+        m.finial(tm, 0, th + (big ? 58 : 25.2), 1, big ? 9 : 7);
         U = U + tw * 2;   // keep the anchor under the whole church
       }
     }
@@ -798,9 +895,10 @@ const A3 = (() => {
   }
   function keepTower(m, K, h, mat, roofed) {
     const k = K / 2;
-    m.box(-k, k, -k, k, 0, h, mat, { dec: {
-      v: [awin(k - 2, h * 0.3, 3, 6), awin(k - 2, h * 0.55, 3.5, 7), awin(k * 0.4, h * 0.78, 3, 6), awin(k * 1.4, h * 0.78, 3, 6)],
-      u: [awin(k - 2, h * 0.45, 3, 6), awin(k * 0.4, h * 0.78, 3, 6), awin(k * 1.4, h * 0.78, 3, 6)] } });
+    const slit = (s, t) => ({ k: "slit", s, t, w: 1.5, h: 5 });
+    m.box(-k, k, -k, k, 0, h, { ...mat, plinth: 6, pc: mul(mat.c, 0.8) }, { top: { k: "stone", c: mul(mat.c, 0.62) }, dec: {   // (the roof leads, dark between the pale battlements)
+      v: [awin(k - 2.2, h * 0.3, 4.4, 8), awin(k - 2.2, h * 0.53, 4.4, 9), awin(k * 0.4 - 0.6, h * 0.76, 3.8, 8), awin(k * 1.4 - 0.6, h * 0.76, 3.8, 8), slit(k * 0.38, h * 0.2), slit(k * 1.55, h * 0.2), slit(k * 0.38, h * 0.47), slit(k * 1.55, h * 0.47)],
+      u: [awin(k - 2.2, h * 0.45, 4.4, 9), awin(k * 0.4 - 0.6, h * 0.76, 3.8, 8), awin(k * 1.4 - 0.6, h * 0.76, 3.8, 8), slit(k * 0.38, h * 0.24), slit(k * 1.55, h * 0.24), slit(k - 0.75, h * 0.2)] } });
     if (roofed) { m.box(-k + 3, k - 3, -k + 3, k - 3, h, h + 12, mat, { top: null, dec: { v: [win(k - 5, h + 3, 3, 5), win(k + 1, h + 3, 3, 5)], u: [win(k - 3, h + 3, 3, 5)] } }); m.pyramid(-k + 3, k - 3, -k + 3, k - 3, h + 12, k * 0.9, { k: "slate" }, 1.5); }
     crenel(m, sq(-k, k, -k, k), h, mat, 5.5);
     const band = { k: mat.k, c: mat.c.map((x) => Math.min(255, x + 14)) };
@@ -842,18 +940,22 @@ const A3 = (() => {
       H = 52;
       // the keep's footings, a course or two up, and its back corner already rising under scaffolding
       const K = 46, k = K / 2, c0 = -10, T = 5;
-      for (const [u0, u1, v0, v1] of [[c0 - k, c0 + k, c0 - k, c0 - k + T], [c0 - k, c0 - k + T, c0 - k, c0 + k], [c0 + k - T, c0 + k, c0 - k, c0 + k], [c0 - k, c0 + k, c0 + k - T, c0 + k]]) m.box(u0, u1, v0, v1, 0, 3, st, { top: { k: "flat", c: [132, 120, 100] } });
+      for (const [u0, u1, v0, v1] of [[c0 - k, c0 + k, c0 - k, c0 - k + T], [c0 - k, c0 - k + T, c0 - k, c0 + k], [c0 + k - T, c0 + k, c0 - k, c0 + k], [c0 - k, c0 + k, c0 + k - T, c0 + k]]) m.box(u0, u1, v0, v1, 0, 3, st, { top: { k: "stone", c: [112, 106, 94] } });
       m.box(c0 - k, c0 + k, c0 - k, c0 - k + T, 3, 22, st); m.box(c0 - k, c0 - k + T, c0 - k, c0 + 6, 3, 15, st);
-      m.box(c0 - k + T, c0 + k - T, c0 - k + T, c0 + k - T, 0, 0.6, { k: "flat", c: [110, 92, 68] }, { top: { k: "flat", c: [118, 98, 72] } });
+      m.box(c0 - k + T, c0 + k - T, c0 - k + T, c0 + k - T, 0, 0.6, { k: "flat", c: [110, 92, 68] }, { top: { k: "soil", c: [112, 94, 70] } });   // the floor within, trodden earth and mortar droppings
       for (let u = c0 - k - 3; u <= c0 + k + 3; u += 9) for (const v of [c0 - k - 3, c0 - k + T + 2]) m.box(u - 0.5, u + 0.5, v - 0.5, v + 0.5, 0, 30, dwood, {});   // scaffold poles
       for (const z of [11, 21, 29]) m.box(c0 - k - 4, c0 + k + 4, c0 - k - 4, c0 - k + T + 3, z, z + 0.8, wood, { top: { k: "planks", c: [140, 110, 76] } });
       // the hall's footings beside it
-      for (const [u0, u1, v0, v1] of [[18, 44, -40, -36], [18, 22, -40, 14], [40, 44, -40, 14], [18, 44, 10, 14]]) m.box(u0, u1, v0, v1, 0, 2.5, st, { top: { k: "flat", c: [132, 120, 100] } });
+      for (const [u0, u1, v0, v1] of [[18, 44, -40, -36], [18, 22, -40, 14], [40, 44, -40, 14], [18, 44, 10, 14]]) m.box(u0, u1, v0, v1, 0, 2.5, st, { top: { k: "stone", c: [112, 106, 94] } });
       // dressed stone and squared timber stacked ready, a lime pit, the masons' lodge
       for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) m.box(-46 + i * 4.4, -42 + i * 4.4, 30 + j * 4.4, 34 + j * 4.4, 0, 3.4, SB);
       for (let i = 0; i < 3; i++) m.box(-44 + i * 4.4, -40 + i * 4.4, 32, 36, 3.4, 6.8, SB);
-      m.box(-20, -2, 36, 44, 0, 5, { k: "logs", c: [132, 98, 64] }, { top: { k: "flat", c: [112, 84, 56] } });
-      m.box(6, 16, 30, 40, 0, 0.5, { k: "flat", c: [222, 216, 200] }, { top: { k: "flat", c: [230, 226, 214] } });
+      m.box(-20, -2, 36, 44, 0, 5, { k: "logs", c: [132, 98, 64] }, { top: { k: "planks", c: [124, 96, 64] } });
+      m.box(5.4, 16.6, 29.4, 40.6, 0, 1.1, { k: "planks", c: [112, 88, 62] }, { top: { k: "planks", c: [128, 100, 70] } }); m.box(6, 16, 30, 40, 0, 1.15, { k: "flat", c: [150, 146, 136] }, { top: { k: "soil", c: [146, 142, 132] } });   // the lime pit: boarded round, the slaked lime grey-white and crusted
+      m.cone(-8, 27, 5.5, 0, 3.6, 9, { k: "heap", c: [176, 150, 104] });   // a heap of sand for the mortar
+      { const lu = c0 + k + 5.4, lv = c0 - k + 2, W2 = { k: "planks", c: [150, 120, 84] };   // a ladder up to the first lift of the scaffold
+        for (const dv of [0, 2]) limb(m, [lu + 4, lv + dv, 0], [lu, lv + dv, 12], 0.5, W2);
+        for (let i = 1; i < 6; i++) limb(m, [lu + 4 - i * 0.66, lv, i * 2], [lu + 4 - i * 0.66, lv + 2, i * 2], 0.35, W2); }
       m.box(26, 46, 24, 38, 0, 11, wood, { top: null, dec: { v: [adoor(8, 0, 5, 8)] } }); m.gable(26, 46, 24, 38, 11, 7, "u", { k: "thatch" }, 1.5, wood);
     } else {
       const K = stage === 1 ? 46 : stage === 2 ? 50 : 54, kh = [0, 84, 92, 104, 112][stage], kc = -14;
@@ -883,17 +985,56 @@ const A3 = (() => {
   // ---------------------------------------------------------------- docks and ports (stage 1 jetty · 2 harbour · 3 port)
   // built with the land behind (-v) and the water ahead (+v): the anchor is where the shore runs
   const TIMBER = { k: "planks", c: [120, 92, 64] }, DTIMBER = { k: "planks", c: [92, 70, 50] };
-  function ship(m, u, v, L, big) {   // a cog lying along v: a hull, a deck, a mast with its sail furled or set
-    const B = big ? 22 : 17, H = big ? 13 : 10, hull = { k: "planks", c: [78, 56, 40] };
-    m.box(u - B / 2, u + B / 2, v - L / 2 + B / 2, v + L / 2 - B / 2, 0, H, hull, { top: null });
-    m.box(u - B / 2 + 1.6, u + B / 2 - 1.6, v - L / 2 + B / 2, v + L / 2 - B / 2, 0, H - 3, hull, { top: { k: "planks", c: [150, 120, 84] } });   // the deck, below the gunwale
-    m.face([[u - B / 2, v + L / 2 - B / 2, 0], [u + B / 2, v + L / 2 - B / 2, 0], [u, v + L / 2 + 2, H + 2]], hull, [u, v, H / 2]);
-    m.face([[u - B / 2, v + L / 2 - B / 2, H], [u - B / 2, v + L / 2 - B / 2, 0], [u, v + L / 2 + 2, H + 2]], hull, [u, v, H / 2]);
-    m.face([[u + B / 2, v + L / 2 - B / 2, H], [u + B / 2, v + L / 2 - B / 2, 0], [u, v + L / 2 + 2, H + 2]], hull, [u, v, H / 2]);
-    m.box(u - B / 2, u + B / 2, v - L / 2, v - L / 2 + B / 2, 0, H + 4, hull, { top: { k: "planks", c: [150, 120, 84] } });   // the castle at the stern
-    m.box(u - 0.9, u + 0.9, v - 0.9, v + 0.9, H, H + (big ? 62 : 48), DTIMBER, { top: null });
-    const sz = big ? 24 : 18, sh = big ? 34 : 26, sail = { k: "flat", c: [228, 220, 198] };
-    m.face([[u - sz, v + 1.2, H + 10], [u + sz, v + 1.2, H + 10], [u + sz, v + 1.2, H + 10 + sh], [u - sz, v + 1.2, H + 10 + sh]], sail, [u, v - 5, H + 20], { noshadow: false });
+  // a hull lying along v, stern at -v and stem at +v: clinker strakes swelling amidships and drawn in to the stem, the
+  // sheer rising to both ends, a deck below the gunwale. Returns the deck's height and the half-beam at a station (0..1)
+  function hullShape(m, u, v, L, B, H, tar = [92, 68, 48]) {
+    const PR = [[0, 0.52], [0.1, 0.8], [0.26, 1], [0.58, 1], [0.76, 0.8], [0.9, 0.46], [1, 0.05]], v0 = v - L / 2, dz = H * 0.72, wl = 0.8;
+    const hw = (t) => { for (let i = 1; i < PR.length; i++) if (t <= PR[i][0]) { const a = PR[i - 1], b = PR[i]; return B / 2 * (a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])); } return 0.03 * B; };
+    const gz = (t) => H + H * 0.3 * (2 * t - 1) ** 2 + (t > 0.8 ? (t - 0.8) * H * 0.9 : 0), N = 10, hull = { k: "logs", c: tar }, cap = { k: "flat", c: [150, 122, 86] }, o = { zb: 0, eave: false, nosnow: true };
+    const C0 = [u, v, H / 2];
+    for (let i = 0; i < N; i++) {
+      const t0 = i / N, t1 = (i + 1) / N, a = v0 + L * t0, b = v0 + L * t1, w0 = hw(t0), w1 = hw(t1), g0 = gz(t0), g1 = gz(t1);
+      for (const sd of [1, -1]) {
+        m.face([[u + sd * w0 * 0.8, a, 0], [u + sd * w1 * 0.8, b, 0], [u + sd * w1, b, g1], [u + sd * w0, a, g0]], hull, C0, o);                                   // the side, flaring up from the water
+        m.face([[u + sd * (w0 - wl), a, dz], [u + sd * (w1 - wl), b, dz], [u + sd * (w1 - wl), b, g1], [u + sd * (w0 - wl), a, g0]], { k: "planks", c: mul(tar, 1.25) }, [u + sd * 60, v, H], { zb: dz, eave: false, nosnow: true });   // the bulwark, seen from inboard
+        m.face([[u + sd * w0, a, g0], [u + sd * w1, b, g1], [u + sd * (w1 - wl), b, g1], [u + sd * (w0 - wl), a, g0]], cap, [u, v, -20], { nosnow: true });           // the gunwale
+      }
+      m.face([[u - w0 + wl, a, dz], [u + w0 - wl, a, dz], [u + w1 - wl, b, dz], [u - w1 + wl, b, dz]], { k: "planks", c: [156, 126, 88] }, [u, v, -20], { abs: true });   // the deck
+    }
+    m.face([[u - hw(0) * 0.8, v0, 0], [u + hw(0) * 0.8, v0, 0], [u + hw(0), v0, gz(0)], [u - hw(0), v0, gz(0)]], hull, C0, o);   // the transom
+    m.face([[u - hw(0) + wl, v0 + wl, dz], [u + hw(0) - wl, v0 + wl, dz], [u + hw(0) - wl, v0 + wl, gz(0)], [u - hw(0) + wl, v0 + wl, gz(0)]], { k: "planks", c: mul(tar, 1.25) }, [u, v0 - 60, H], { zb: dz, eave: false, nosnow: true });
+    return { dz, hw, gz, v0 };
+  }
+  function ship(m, u, v, L, big, set) {   // a cog moored along v: the hull, a castle at the stern, the mast and its yard, the sail furled along it (or set)
+    const B = big ? 22 : 17, H = big ? 13 : 10, LL = L + 2, S = hullShape(m, u, v + 1, LL, B, H), { dz } = S, wood = { k: "planks", c: [112, 84, 58] }, rope = { k: "flat", c: [64, 54, 44] };
+    // the sterncastle: a planked stage over the quarter with a rail round it
+    const c0 = S.v0 + 0.4, c1 = S.v0 + LL * 0.2, cw = S.hw(0.1) - 0.3, cz = S.gz(0) + 2.6;
+    m.box(u - cw, u + cw, c0, c1, dz, cz, { k: "planks", c: [104, 78, 54] }, { top: { k: "planks", c: [160, 130, 92] }, dec: { v: [door(cw - 1.6, dz, 3.2, cz - dz - 1.2, [70, 52, 38])] } });
+    for (const [a0, a1, b0, b1] of [[u - cw, u - cw + 0.5, c0, c1], [u + cw - 0.5, u + cw, c0, c1], [u - cw, u + cw, c0, c0 + 0.5], [u - cw, u + cw, c1 - 0.5, c1]]) m.box(a0, a1, b0, b1, cz + 1.9, cz + 2.5, wood, {});
+    for (const a of [u - cw + 0.3, u + cw - 0.3]) for (const b of [c0 + 0.3, (c0 + c1) / 2, c1 - 0.3]) m.sbox(a - 0.3, a + 0.3, b - 0.3, b + 0.3, cz, cz + 1.9, wood, null);
+    // cargo on deck
+    for (const [du, dv, r] of [[-B * 0.2, LL * 0.2, 1.9], [B * 0.14, LL * 0.26, 1.7]]) { m.prism(u + du, v + dv, r, r * 1.08, dz, dz + 3.6, 8, { k: "planks", c: [128, 92, 58] }); m.prism(u + du, v + dv, r * 1.1, r * 1.1, dz + 1.5, dz + 1.9, 8, { k: "flat", c: [60, 52, 46] }); }
+    m.box(u - B * 0.1, u + B * 0.16, v + LL * 0.1, v + LL * 0.1 + 4.2, dz, dz + 3, { k: "planks", c: [146, 112, 74] }, {});
+    // mast, yard and sail
+    const mh = big ? 62 : 48, vm = v + LL * 0.02, zt = H + mh, zy = H + mh * 0.8, sz = big ? 22 : 16.5, cream = [224, 214, 188];
+    m.prism(u, vm, 1.0, 0.6, dz, zt, 6, DTIMBER); m.sbox(u - 1.5, u + 1.5, vm - 1.5, vm + 1.5, zy + 3.4, zy + 6.2, { k: "planks", c: [104, 78, 54] });   // (the top, a little tub for the lookout)
+    limb(m, [u - sz, vm + 1, zy], [u + sz, vm + 1, zy], 0.9, DTIMBER);
+    if (set) {   // the sail set and filling: bellied forward between the yard and its foot, in broad stripes
+      const NC = 6, zb2 = H + 9, bel = (a, r) => 0.9 + 3.6 * Math.sin(Math.PI * a) * Math.sin(Math.PI * (0.25 + 0.6 * r));
+      for (let k = 0; k < NC; k++) for (let r = 0; r < 3; r++) {
+        const a0 = k / NC, a1 = (k + 1) / NC, r0 = r / 3, r1 = (r + 1) / 3, X = (a) => u - sz * 0.94 + 2 * sz * 0.94 * a, Z = (q) => zy - 0.6 - (zy - 0.6 - zb2) * q;
+        m.face([[X(a0), vm + 1 + bel(a0, r0), Z(r0)], [X(a1), vm + 1 + bel(a1, r0), Z(r0)], [X(a1), vm + 1 + bel(a1, r1), Z(r1)], [X(a0), vm + 1 + bel(a0, r1), Z(r1)]], { k: "cloth", c: k % 2 ? [168, 84, 62] : cream }, [u, vm - 30, (zy + zb2) / 2], { ...FIG });
+        m.face([[X(a0), vm + 0.9 + bel(a0, r0), Z(r0)], [X(a1), vm + 0.9 + bel(a1, r0), Z(r0)], [X(a1), vm + 0.9 + bel(a1, r1), Z(r1)], [X(a0), vm + 0.9 + bel(a0, r1), Z(r1)]], { k: "cloth", c: mul(k % 2 ? [168, 84, 62] : cream, 0.8) }, [u, vm + 30, (zy + zb2) / 2], { ...FIG });
+      }
+      for (const sd of [-1, 1]) limb(m, [u + sd * sz * 0.94, vm + 1.9, zb2], [u + sd * S.hw(0.3), v - LL * 0.2, S.gz(0.3)], 0.2, rope);   // the sheets
+    } else {   // furled: the canvas gathered up along the yard and lashed
+      limb(m, [u - sz * 0.92, vm + 1.2, zy - 1.5], [u + sz * 0.92, vm + 1.2, zy - 1.5], 2.7, { k: "cloth", c: cream });
+      for (let k = -3; k <= 3; k++) m.sbox(u + k * sz * 0.27 - 0.25, u + k * sz * 0.27 + 0.25, vm - 0.3, vm + 2.7, zy - 3, zy + 0.6, rope, rope);
+    }
+    // standing rigging: stays to the stem and the stern, shrouds to either side; a pennant at the masthead
+    limb(m, [u, vm, zt - 2], [u, S.v0 + LL - 0.6, S.gz(1) + 0.4], 0.22, rope); limb(m, [u, vm, zt - 2], [u, c0 + 1, cz + 2.4], 0.22, rope);
+    for (const sd of [-1, 1]) for (const dv of [-3.5, 3]) limb(m, [u, vm, zy + 3], [u + sd * (S.hw(0.5) - 0.3), vm + dv, S.gz(0.5)], 0.2, rope);
+    m.box(u + 0.5, u + 7, vm - 0.15, vm + 0.15, zt - 4.4, zt - 0.8, { k: "flat", c: big ? [158, 40, 38] : [60, 92, 136] }, { top: null });
   }
   function dockModel(stage, variant) {
     const m = new Model(1300 + stage * 13 + variant), L = stage === 1 ? 80 : stage === 2 ? 130 : 160;
@@ -904,8 +1045,10 @@ const A3 = (() => {
     if (stage === 1) {
       pier(0, L, 9);
       m.box(-24, -4, -30, -8, 0, 14, TIMBER, { top: null, dec: { v: [adoor(7, 0, 8, 10)] } }); m.gable(-24, -4, -30, -8, 14, 9, "u", { k: "shingle" }, 2, TIMBER);   // a boat shed
-      m.box(8, 16, 34, 54, 0, 4, { k: "planks", c: [104, 76, 52] }, { top: { k: "planks", c: [140, 110, 78] } });   // a rowing boat alongside
-      for (const [a, b] of [[16, -14], [21, -18]]) m.box(a - 3, a + 3, b - 3, b + 3, 0, 5, DTIMBER);   // barrels on the shore
+      { const S = hullShape(m, 12, 44, 22, 8.4, 3.6, [112, 82, 54]);   // a rowing boat alongside: thwarts across her, the oars shipped
+        for (const t of [0.3, 0.55]) m.sbox(12 - S.hw(t) + 0.6, 12 + S.hw(t) - 0.6, S.v0 + 22 * t, S.v0 + 22 * t + 1.3, S.dz, S.dz + 0.9, { k: "planks", c: [150, 120, 84] });
+        limb(m, [11, 36, S.dz + 1.2], [13.5, 51, S.dz + 1.5], 0.4, { k: "planks", c: [140, 112, 78] }); }
+      for (const [a, b, r] of [[16, -14, 2.6], [21, -18, 2.3], [18.5, -9.5, 2.1]]) { m.prism(a, b, r, r * 1.1, 0, 5.2, 8, { k: "planks", c: [124, 90, 58] }); m.prism(a, b, r * 1.13, r * 1.13, 1.2, 1.6, 8, { k: "flat", c: [60, 52, 46] }); m.prism(a, b, r * 1.13, r * 1.13, 3.7, 4.1, 8, { k: "flat", c: [60, 52, 46] }); }   // barrels on the shore
     } else {
       // the quay along the shore, then the piers out into the water
       const Q = stage === 2 ? 50 : 84, qm = stage === 3 ? { k: "stone", c: [150, 142, 128] } : TIMBER;
@@ -916,11 +1059,17 @@ const A3 = (() => {
       const sheds = stage === 2 ? [[-44, -6]] : [[-80, -42], [-30, 8], [40, 78]];
       for (const [a, b] of sheds) { m.box(a, b, -46, -16, 0, 22, { k: "plaster" }, { top: null, dec: { v: [adoor((b - a) / 2 - 5, 0, 10, 14), win(6, 12), win(b - a - 10, 12)] } }); m.gable(a, b, -46, -16, 22, 12, "u", { k: "tile" }, 2, { k: "plaster" }); }
       // a crane on the quay
-      const cu = stage === 2 ? 22 : 0; m.box(cu - 4, cu + 4, -6, 2, 6, 30, DTIMBER); m.box(cu - 1, cu + 1, -2, 20, 28, 31, DTIMBER, { top: null });
+      // a treadwheel crane on the quay: the wheelhouse under its own little roof, the jib reaching out over the water, a bale on the hook
+      const cu = stage === 2 ? 22 : 0; m.box(cu - 4, cu + 4, -6, 2, 6, 21, { k: "planks", c: [104, 80, 56], plinth: 0 }, { top: null, dec: { v: [door(2.6, 6, 2.8, 6, [66, 50, 36])], u: [win(2.4, 12, 3, 3.4)] } });
+      m.pyramid(cu - 4, cu + 4, -6, 2, 21, 7.5, { k: "shingle", c: [96, 78, 62] }, 1.2);
+      limb(m, [cu, -1, 22], [cu, 19, 33.5], 2.2, DTIMBER, 1.5); limb(m, [cu, -2, 27], [cu, 8, 27.4], 0.8, DTIMBER);
+      limb(m, [cu, 18.6, 33.2], [cu, 18.6, 13.5], 0.22, { k: "flat", c: [64, 54, 44] }); m.box(cu - 1.8, cu + 1.8, 16.8, 20.4, 10, 13.5, { k: "cloth", c: [186, 166, 122] }, {});
+      for (const [a, b, r] of [[cu + 9, -5, 2.3], [cu + 13.5, -4, 2.1], [cu + 11, -1, 2]]) { m.prism(a, b, r, r * 1.1, 6, 10.8, 8, { k: "planks", c: [124, 90, 58] }); m.prism(a, b, r * 1.13, r * 1.13, 7.2, 7.6, 8, { k: "flat", c: [60, 52, 46] }); }
+      m.box(cu - 15, cu - 9.5, -6.5, -2, 6, 10, { k: "planks", c: [146, 112, 74] }, {}); m.box(cu - 14, cu - 10.5, -6, -2.6, 10, 13, { k: "planks", c: [134, 102, 68] }, {});
       for (const pu of piers) ship(m, pu + (stage === 2 ? 26 : -30), L * 0.6, stage === 2 ? 76 : 92, stage === 3);
       if (stage === 3) {   // the lighthouse at the end of the far pier
         roundTower(m, 46, L + 4, 8, 52, { k: "stone", c: [210, 204, 190] }, { k: "tile", c: [150, 70, 52] });
-        ship(m, 78, L * 0.5, 76, false);
+        ship(m, 78, L * 0.5, 76, false, true);
       }
     }
     const U = stage === 3 ? 180 : stage === 2 ? 110 : 70;
@@ -930,26 +1079,33 @@ const A3 = (() => {
 
   // a craggy outcrop: a low-poly mound of rock, a dome roughened by noise, steeper on its +v face where it is dug into
   function crag(m, cu, cv, R, H, seed, mat, dmat) {
-    const N = 9, h = (i, j) => {
+    const N = 12, h = (i, j) => {
       const u = (i / N) * 2 - 1, v = (j / N) * 2 - 1, r = Math.hypot(u, v * 1.1);
       if (r >= 1) return 0;
       const lump = 0.55 + 0.45 * Math.cos((u + 0.4) * 2.3) * Math.cos((v + 0.2) * 1.9);   // a higher shoulder to one side
-      return H * Math.pow(1 - r * r, 0.8) * lump * (0.55 + 0.8 * hash(seed + i * 17, j * 31)) * (v > 0.2 ? 0.75 : 1);
+      return H * Math.pow(1 - r * r, 0.8) * lump * (0.62 + 0.66 * hash(seed + Math.round(i * 0.75) * 17, Math.round(j * 0.75) * 31)) * (v > 0.2 ? 0.75 : 1);
     };
-    const P = (i, j) => [cu + ((i / N) * 2 - 1) * R, cv + ((j / N) * 2 - 1) * R, h(i, j)];
+    const P = (i, j) => { let u = (i / N) * 2 - 1, v = (j / N) * 2 - 1; const r = Math.hypot(u, v * 1.1); if (r > 1) { u /= r; v /= r; } return [cu + u * R, cv + v * R, h(i, j)]; };   // (the grid's corners drawn in to the foot of the mound, so its edge is round)
+    const core = [cu, cv, -R * 1.2];
     for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
       const a = P(i, j), b = P(i + 1, j), c = P(i + 1, j + 1), d = P(i, j + 1);
       for (const t of (i + j) % 2 ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]]) {
-        if (t.every((p) => p[2] <= 0.01)) continue;
-        const k = 0.86 + 0.26 * hash(seed + i * 5 + j, 7 + i), base = hash(seed + j * 3, i * 11) < 0.3 ? dmat.c : mat.c;
-        m.face(t, { k: "flat", c: base.map((x) => Math.round(x * k)) }, [cu, cv, -R * 2]);
+        if (t.every((p) => p[2] <= 0.4)) continue;
+        const k = 0.92 + 0.16 * hash(seed + i * 5 + j, 7 + i), base = hash(seed + j * 3, i * 11) < 0.3 ? dmat.c : mat.c;
+        m.face(t, { k: "rock", c: base.map((x) => Math.round(x * k)) }, [cu, cv, -R * 2], { sm: { a: core, b: core }, eave: false, zb: -9 });
       }
     }
+  }
+  // a tipped heap (spoil, ore, charcoal): a lumpy cone, lit as a rounded thing
+  function heap(m, cu, cv, ru, rv, H, c, seed = 3, prof = [[1, 0], [0.5, 0.62]], mo = { heap: 1 }) {   // prof: the rings below the top, as [share of the radius, share of the height]
+    const n = 10, ring = (k, z, q) => Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2 + 0.3, w = k * (0.84 + 0.3 * hash(seed + i, 5 + q)); return [cu + Math.cos(a) * ru * w, cv + Math.sin(a) * rv * w, z]; });
+    const R = prof.map(([k, z], q) => ring(k, z * H, q)), top = [cu + ru * 0.08, cv - rv * 0.05, H], mat = { k: "rock", c, ...mo }, core = [cu, cv, H * 0.15], o = { sm: { a: core, b: core }, eave: false, zb: -9 }, in0 = [cu, cv, 0];
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; for (let q = 0; q + 1 < R.length; q++) m.face([R[q][i], R[q][j], R[q + 1][j], R[q + 1][i]], mat, in0, o); m.face([R[R.length - 1][i], R[R.length - 1][j], top], mat, in0, o); }
   }
   // ---------------------------------------------------------------- mines (stage 1 adit · 2 pithead · 3 works with a smelter)
   // dug into an outcrop of the hills; the way in faces +v
   function mineModel(stage, variant) {
-    const m = new Model(1500 + stage * 11 + variant), rock = { c: [112, 106, 94] }, drock = { c: [90, 86, 80] };
+    const m = new Model(1500 + stage * 11 + variant), rock = { c: [128, 120, 104] }, drock = { c: [104, 98, 88] };
     const R = stage === 1 ? 34 : stage === 2 ? 44 : 52;
     crag(m, -R * 0.3, -R * 0.45, R * 1.15, R * 0.8, 1500 + variant, rock, drock);
     // the adit: a timbered mouth in the rock, rails running out of it, a cart
@@ -959,22 +1115,27 @@ const A3 = (() => {
     m.box(au - 10, au + 10, av + 1, av + 4, 14, 17.5, DTIMBER);
     for (const s of [-1, 1]) m.box(au + s * 3 - 0.6, au + s * 3 + 0.6, av + 2, av + 40, 0, 0.8, { k: "flat", c: [70, 62, 56] }, { top: null });
     m.box(au - 4, au + 4, av + 18, av + 28, 1, 7, { k: "planks", c: [84, 64, 48] });
-    m.pyramid(au - 4, au + 4, av + 18, av + 28, 7, 2.5, { k: "stone", c: [78, 74, 72] }, 0);   // ore heaped in the cart
+    heap(m, au, av + 23, 3.8, 4.8, 10, [84, 78, 74], 5); for (const dv of [20.5, 25.5]) m.sbox(au + 4, au + 4.6, av + dv - 1.3, av + dv + 1.3, 0, 2.6, { k: "flat", c: [52, 44, 38] }, null);   // ore heaped in the cart, on its wheels
     // the spoil heap
-    m.pyramid(R * 0.5, R * 0.5 + 26, R * 0.1, R * 0.1 + 24, 0, 11, { k: "flat", c: [110, 98, 84] }, 0);
+    heap(m, R * 0.5 + 13, R * 0.1 + 12, 14, 13, 11, [126, 112, 94], 1); heap(m, R * 0.5 + 21, R * 0.1 + 19, 6, 6, 5, [112, 100, 86], 2);
     if (stage >= 2) {   // a winding house and the headframe over the shaft
       const hu = R * 0.9, hv = -R * 0.3;
       m.box(hu - 10, hu + 10, hv - 8, hv + 12, 0, 16, TIMBER, { top: null, dec: { v: [adoor(7, 0, 7, 10)], u: [win(8, 8)] } }); m.gable(hu - 10, hu + 10, hv - 8, hv + 12, 16, 8, "u", { k: "shingle" }, 2, TIMBER);
       const fu = R * 0.6, fv = R * 0.6;
-      for (const [a, b] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) m.box(fu + a - 1.2, fu + a + 1.2, fv + b - 1.2, fv + b + 1.2, 0, 34, DTIMBER, { top: null });
-      m.box(fu - 7, fu + 7, fv - 7, fv + 7, 32, 35, DTIMBER);
-      m.prism(fu, fv + 7.5, 6, 6, 36, 37, 10, DTIMBER);
+      // the headframe: four raking legs braced with saltires, a boarded cap, and the winding wheel upright over the shaft with its rope down
+      const HB = { k: "flat", c: [96, 74, 52] }, HD = { k: "flat", c: [72, 56, 42] }, lg = (a, b, z) => [fu + a * (7 - 2.6 * z / 32), fv + b * (7 - 2.6 * z / 32), z];
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) limb(m, lg(a, b, 0), lg(a, b, 32), 2.3, HB, 2);
+      for (const [p, q] of [[[1, -1], [1, 1]], [[-1, 1], [1, 1]]]) { limb(m, lg(...p, 16), lg(...q, 16), 1.1, HD); limb(m, lg(...p, 2), lg(...q, 15), 0.9, HD); limb(m, lg(...q, 17), lg(...p, 30), 0.9, HD); }
+      m.box(fu - 5.4, fu + 5.4, fv - 5.4, fv + 5.4, 31.5, 33.5, DTIMBER, { eave: false });
+      for (const a of [-1.6, 1.6]) limb(m, [fu + a, fv - 2, 33.5], [fu + a, fv, 41], 1, HD);
+      { const pts = []; for (let k = 0; k < 14; k++) { const an = k / 14 * Math.PI * 2; pts.push([fu, fv + Math.cos(an) * 5.2, 40.5 + Math.sin(an) * 5.2]); } m.face(pts, { k: "flat", c: [70, 58, 48] }, [fu - 3, fv, 40.5], FIG); m.face(pts.map((q) => [fu + 0.01, fv + (q[1] - fv) * 0.72, 40.5 + (q[2] - 40.5) * 0.72]), { k: "flat", c: [108, 86, 60] }, [fu - 3, fv, 40.5], FIG); }
+      limb(m, [fu, fv + 5, 40], [fu, fv + 5, 1], 0.35, { k: "flat", c: [60, 52, 44] });
     }
     if (stage >= 3) {   // the smelter: a stone furnace with its chimney, a stack of charcoal
       const su = -R * 1.15, sv = R * 0.55;
       m.box(su - 12, su + 12, sv - 10, sv + 10, 0, 20, { k: "stone", c: [140, 120, 100] }, { top: { k: "flat", c: [70, 60, 54] }, dec: { v: [adoor(9, 0, 7, 8)] } });
       m.chimney(su + 4, sv - 2, 46, 26, 7);
-      m.pyramid(su + 16, su + 30, sv - 8, sv + 6, 0, 8, { k: "flat", c: [46, 42, 40] }, 0);
+      heap(m, su + 23, sv - 1, 8, 8, 8, [54, 50, 48], 4);
     }
     m.anchor = [0, R * 0.5]; m.U = 2 * R; m.V = 2 * R;
     return m;
@@ -1488,13 +1649,15 @@ const A3 = (() => {
     if (kind === "wood") {   // a palisade: sharpened logs side by side, with a rail behind
       for (let s = 0; s < L - 0.5; s += 3) {
         const s1 = Math.min(L, s + 2.8), h = Hh - 2 + hash(Math.round(s), 7) * 3, P = (ss, o, z) => [A[0] + ex[0] * ss + nx[0] * o, A[1] + ex[1] * ss + nx[1] * o, z];
-        quad(s, s1, -T / 2, T / 2, 0, h, { k: "logs", c: [104, 78, 52] }, null);
+        const bark = mul([126, 97, 66], 0.86 + 0.3 * hash(Math.round(s), 5)), cut = { k: "flat", c: mul([168, 136, 94], 0.88 + 0.2 * hash(Math.round(s), 6)) };   // each stake a trunk of its own: round, barked, its point hewn pale
+        quad(s, s1, -T / 2, T / 2, 0, h, { k: "stake", c: bark }, null);
         const c = P((s + s1) / 2, 0, h), tip = P((s + s1) / 2, 0, h + 3.5);
-        m.face([P(s, -T / 2, h), P(s1, -T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
-        m.face([P(s, T / 2, h), P(s1, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
-        m.face([P(s, -T / 2, h), P(s, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
-        m.face([P(s1, -T / 2, h), P(s1, T / 2, h), tip], { k: "logs", c: [124, 96, 64] }, c);
+        m.face([P(s, -T / 2, h), P(s1, -T / 2, h), tip], cut, c, { nosnow: true });
+        m.face([P(s, T / 2, h), P(s1, T / 2, h), tip], cut, c, { nosnow: true });
+        m.face([P(s, -T / 2, h), P(s, T / 2, h), tip], cut, c, { nosnow: true });
+        m.face([P(s1, -T / 2, h), P(s1, T / 2, h), tip], cut, c, { nosnow: true });
       }
+      for (const z of [Hh * 0.3, Hh * 0.7]) quad(0, L, -T / 2 - 0.45, T / 2 + 0.45, z, z + 1.1, { k: "flat", c: [74, 56, 40] }, { k: "flat", c: [96, 74, 52] });   // the rails the stakes are pinned to, outside and in
     } else {   // stone curtain wall with a walkway and merlons
       // weathered ashlar in a warm grey, a sloping plinth at the foot, a dripstone under the battlements, arrow slits and the odd buttress
       const sc = kind === "fort" ? mix([122, 118, 110], [132, 124, 110], hash(Math.round(L), 3)) : mix([150, 142, 126], [158, 146, 122], hash(Math.round(L), 3)), st = { k: "stone", c: sc }, dk = { k: "stone", c: mul(sc, 0.78) };
@@ -1512,10 +1675,25 @@ const A3 = (() => {
   function towerModel(kind, tall) {
     const m = new Model(tall ? 71 : 72);
     if (kind === "wood") {   // a watchtower: four posts, a planked room, a roof
-      const r = 7, top = tall ? 36 : 28;
-      for (const [a, b] of [[-r, -r], [r - 2, -r], [-r, r - 2], [r - 2, r - 2]]) m.box(a, a + 2, b, b + 2, 0, top - 10, { k: "logs" }, {});
-      m.box(-r - 1, r + 1, -r - 1, r + 1, top - 10, top, { k: "planks" }, { top: null, dec: { v: [win(r - 2, top - 7, 4, 4)], u: [win(r - 2, top - 7, 4, 4)] } });
-      m.pyramid(-r - 1, r + 1, -r - 1, r + 1, top, 12, { k: "thatch" }, 2.5);
+      // a lookout on four raking legs, cross-braced; a jettied platform with a boarded breastwork, open above it under a thatched cap; a ladder up one side
+      const r = 7, top = tall ? 36 : 28, fl = top - 10, LG = { k: "flat", c: [112, 86, 58] }, BR = { k: "flat", c: [88, 66, 46] }, PL = { k: "planks", c: [128, 100, 68] }, DK = { k: "planks", c: [92, 72, 52] };
+      const ft = r - 0.6, hd = r - 2.4, legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+      for (const [a, b] of legs) limb(m, [a * ft, b * ft, 0], [a * hd, b * hd, fl], 2.2, LG, 1.9);
+      const at = (a, b, z) => { const k = ft + (hd - ft) * z / fl; return [a * k, b * k, z]; };
+      for (const [p, q] of [[[1, -1], [1, 1]], [[-1, 1], [1, 1]], [[-1, -1], [1, -1]], [[-1, -1], [-1, 1]]]) {   // a rail at mid height all round, and a saltire on each side
+        limb(m, at(...p, fl * 0.5), at(...q, fl * 0.5), 1.1, BR);
+        limb(m, at(...p, 1.5), at(...q, fl * 0.5 - 0.6), 0.9, BR); limb(m, at(...q, fl * 0.5 + 0.6), at(...p, fl - 1), 0.9, BR);
+      }
+      const R = r + 1;
+      for (let k = -1; k <= 1; k++) { m.sbox(k * 5 - 0.6, k * 5 + 0.6, -R - 0.9, R + 0.9, fl - 1.5, fl - 0.3, BR, { k: "flat", c: [124, 98, 68] }); }   // joists, their ends showing under the platform
+      m.box(-R, R, -R, R, fl - 0.3, fl + 0.5, DK, { top: { k: "flat", c: [70, 56, 42] }, eave: false });
+      const bw = fl + 5.2, W = { top: { k: "flat", c: [146, 118, 82] }, eave: false, zb: fl };
+      m.box(-R, R, -R, -R + 0.8, fl + 0.5, bw, DK, W); m.box(-R, -R + 0.8, -R, R, fl + 0.5, bw, DK, W);       // the breastwork: the far sides seen from within, the near ones from without
+      m.box(-R, R, R - 0.8, R, fl + 0.5, bw, PL, W); m.box(R - 0.8, R, -R, R, fl + 0.5, bw, PL, W);
+      for (const [a, b] of legs) m.sbox(a * (R - 0.6) - 0.6, a * (R - 0.6) + 0.6, b * (R - 0.6) - 0.6, b * (R - 0.6) + 0.6, fl + 0.5, top + 0.4, BR, null);
+      m.pyramid(-R, R, -R, R, top, 12, { k: "thatch" }, 2.5);   // (thatched, as it was: the pale cap is what picks the towers out along a dark palisade)
+      for (const du of [-1.6, 1.6]) limb(m, [du - 2.5, R + 3.2, 0], [du - 2.5, R + 0.5, fl + 0.4], 0.6, BR);                                // the ladder
+      for (let z = 2.2; z < fl; z += 2.6) m.sbox(-4.1, -0.9, R + 3.2 - 2.7 * z / fl - 0.2, R + 3.2 - 2.7 * z / fl + 0.2, z, z + 0.45, BR, null);
     } else {   // a round stone tower with a conical roof
       const r = 8.5, top = tall ? 46 : 36, sc = [150, 142, 126];
       m.prism(0, 0, r + 1.8, r + 0.2, 0, 6, 12, { k: "stone", c: mul(sc, 0.82) });             // a battered base
@@ -1528,44 +1706,89 @@ const A3 = (() => {
     return m;
   }
   // a gatehouse over a gateway in the wall: dir is the wall's direction on screen, gap the half-width of the opening
+  const sdFlag = (ex) => ex[0] + ex[1] >= 0 ? -1 : 1;   // the tower further from the eye, so its flag flies clear of the other roof
   function gatehouseModel(dir, gap, kind) {
     const m = new Model(kind === "wood" ? 61 : 62), E = UV(dir), L = Math.hypot(E[0], E[1]) || 1;
     const ex = [E[0] / L, E[1] / L], nx = [-ex[1], ex[0]], h = gap * L - 3;
     const P = (s, o, z) => [ex[0] * s + nx[0] * o, ex[1] * s + nx[1] * o, z];
-    const quad = (s0, s1, o0, o1, z0, z1, mat, top, dec) => {
-      const c = P((s0 + s1) / 2, (o0 + o1) / 2, (z0 + z1) / 2), w = { zb: z0, eave: false };
+    const quad = (s0, s1, o0, o1, z0, z1, mat, top, dec, dec2, zb = z0) => {   // dec on the two faces along the wall, dec2 on the two end faces
+      const c = P((s0 + s1) / 2, (o0 + o1) / 2, (z0 + z1) / 2), w = { zb, eave: false };
       m.face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o0, z1), P(s0, o0, z1)], mat, c, { ...w, dec });
       m.face([P(s0, o1, z0), P(s1, o1, z0), P(s1, o1, z1), P(s0, o1, z1)], mat, c, { ...w, dec });
-      m.face([P(s0, o0, z0), P(s0, o1, z0), P(s0, o1, z1), P(s0, o0, z1)], mat, c, w);
-      m.face([P(s1, o0, z0), P(s1, o1, z0), P(s1, o1, z1), P(s1, o0, z1)], mat, c, w);
+      m.face([P(s0, o0, z0), P(s0, o1, z0), P(s0, o1, z1), P(s0, o0, z1)], mat, c, { ...w, dec: dec2 });
+      m.face([P(s1, o0, z0), P(s1, o1, z0), P(s1, o1, z1), P(s1, o0, z1)], mat, c, { ...w, dec: dec2 });
       if (top) m.face([P(s0, o0, z1), P(s1, o0, z1), P(s1, o1, z1), P(s0, o1, z1)], top, c);
     };
-    const hip = (s0, s1, o0, o1, z, rise, mat) => {   // a hipped roof
-      const r = (o1 - o0) / 2, om = (o0 + o1) / 2, a = P(s0 + r, om, z + rise), b = P(s1 - r, om, z + rise), c = P((s0 + s1) / 2, om, z);
-      m.face([P(s0, o0, z), P(s1, o0, z), b, a], mat, c); m.face([P(s0, o1, z), P(s1, o1, z), b, a], mat, c);
-      m.face([P(s0, o0, z), P(s0, o1, z), a], mat, c); m.face([P(s1, o0, z), P(s1, o1, z), b], mat, c);
+    const hip = (s0, s1, o0, o1, z, rise, mat) => {   // a hipped roof, its ridge along the longer side
+      const c = P((s0 + s1) / 2, (o0 + o1) / 2, z);
+      if (s1 - s0 >= o1 - o0) {
+        const r = (o1 - o0) / 2, om = (o0 + o1) / 2, a = P(s0 + r, om, z + rise), b = P(s1 - r, om, z + rise);
+        m.face([P(s0, o0, z), P(s1, o0, z), b, a], mat, c); m.face([P(s0, o1, z), P(s1, o1, z), b, a], mat, c);
+        m.face([P(s0, o0, z), P(s0, o1, z), a], mat, c); m.face([P(s1, o0, z), P(s1, o1, z), b], mat, c);
+      } else {
+        const r = (s1 - s0) / 2, sm = (s0 + s1) / 2, a = P(sm, o0 + r, z + rise), b = P(sm, o1 - r, z + rise);
+        m.face([P(s0, o0, z), P(s0, o1, z), b, a], mat, c); m.face([P(s1, o0, z), P(s1, o1, z), b, a], mat, c);
+        m.face([P(s0, o0, z), P(s1, o0, z), a], mat, c); m.face([P(s0, o1, z), P(s1, o1, z), b], mat, c);
+      }
     };
     const S = 2 * h, gw = 12;
     if (kind === "wood") {
-      const D = 6;
-      quad(-h, h, -D, D, 0, 22, { k: "logs", c: [104, 78, 52] }, null, [{ k: "door", s: S / 2 - gw / 2, t: 0, w: gw, h: 12, arch: true, c: [92, 66, 42] }]);
-      quad(-h - 1.5, h + 1.5, -D - 1.5, D + 1.5, 20, 29, { k: "planks", c: [118, 90, 60] }, null, [win(S / 2 - 1, 23, 3, 3)]);
-      hip(-h - 3, h + 3, -D - 3, D + 3, 29, 9, { k: "thatch" });
+      // a timber gate: two log towers with the gates hung between them, set back under a boarded fighting gallery that
+      // oversails on beam ends; a thatched roof over all, with a raised lookout at one end and the town's pennant on it
+      const D = 6, tw = Math.max(3.5, Math.min(9, (S - 13) / 2)), Sc = S - 2 * tw, LG = { k: "logs", c: [108, 82, 54] }, PL = { k: "planks", c: [138, 108, 74] }, BM = { k: "flat", c: [76, 58, 42] }, RF = { k: "thatch" };
+      for (const sd of [-1, 1]) { const s0 = sd > 0 ? h - tw : -h; quad(s0, s0 + tw, -D, D, 0, 21, LG, null); }
+      quad(-h + tw, h - tw, -D + 2.2, D - 2.2, 0, 21, { k: "planks", c: [100, 76, 52] }, null, [{ k: "door", s: Sc / 2 - gw / 2, t: 0, w: gw, h: 14, c: [112, 82, 52] }]);
+      quad(-h + tw - 0.4, h - tw + 0.4, -D + 1.6, D - 1.6, 14.6, 16.4, BM, BM, null, null, -9);                                         // the lintel over the gates
+      for (let k = 0, n = Math.max(3, Math.round(S / 5)); k <= n; k++) { const a = -h - 1 + (S + 2) * k / n; quad(a - 0.55, a + 0.55, -D - 2.6, D + 2.6, 19.4, 20.8, BM, BM, null, null, -9); }   // beam ends under the gallery
+      const gs = [win(S / 2 - 6, 23.6, 2.6, 2.6), win(S / 2 + 4.6, 23.6, 2.6, 2.6)];
+      quad(-h - 1.5, h + 1.5, -D - 1.8, D + 1.8, 20.8, 28.6, PL, null, S > 20 ? gs : [win(S / 2, 23.6, 2.6, 2.6)], [win(D + 0.4, 23.6, 2.6, 2.6)]);
+      quad(-h - 1.8, h + 1.8, -D - 2.1, D + 2.1, 20.8, 21.7, BM, BM, null, null, -9);
+      hip(-h - 3, h + 3, -D - 3.3, D + 3.3, 28.6, 8, RF);
+      { const sd = sdFlag(ex), c0 = sd * (h - tw / 2), w = Math.min(tw, 6) / 2 + 0.6, z0 = 30.5, z1 = 37;   // the lookout: a boarded turret through the roof
+        quad(c0 - w, c0 + w, -w, w, z0, z1, PL, null, [win(w - 1, z0 + 3.4, 2, 2)], [win(w - 1, z0 + 3.4, 2, 2)], z0);
+        hip(c0 - w - 1.2, c0 + w + 1.2, -w - 1.2, w + 1.2, z1, 5.5, RF);
+        const q = P(c0, 0, 0), z = z1 + 4.6;
+        m.box(q[0] - 0.3, q[0] + 0.3, q[1] - 0.3, q[1] + 0.3, z, z + 10, { k: "flat", c: [70, 54, 40] }, { top: null });
+        m.box(q[0] + 0.3, q[0] + 6.5, q[1] - 0.15, q[1] + 0.15, z + 6.2, z + 9.8, { k: "flat", c: [156, 40, 38] }, { top: null }); }
     } else {
-      const D = 9, Hh = 40;
-      quad(-h, h, -D, D, 0, Hh, { k: "stone" }, { k: "stone", c: C.dstone }, [{ k: "gate", s: S / 2 - gw / 2, t: 0, w: gw, h: 13, arch: true }, awin(S / 2 - 7, 27, 2.2, 6), awin(S / 2 + 4.8, 27, 2.2, 6)]);
-      quad(-h - 1, h + 1, -D - 1.2, D + 1.2, Hh - 2.5, Hh, { k: "stone", c: C.dstone }, { k: "stone", c: C.dstone });   // the corbelled parapet
-      for (const sd of [-1, 1]) for (let s = -h; s < h - 1; s += 5.5) quad(s, Math.min(h + 1, s + 3), sd * (D + 1.2) - (sd > 0 ? 1.8 : 0), sd * (D + 1.2) + (sd < 0 ? 1.8 : 0), Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
-      for (const sd of [-1, 1]) quad(sd > 0 ? h - 0.8 : -h - 1, sd > 0 ? h + 1 : -h + 0.8, -D, D, Hh, Hh + 4.5, { k: "stone" }, { k: "stone" });
-      hip(-h + 3, h - 3, -D + 2, D - 2, Hh, 8, { k: "slate", c: [120, 72, 58] });   // a low roof over the winch room
+      // a towered gate: the gate passage with its arch and portcullis set back between two taller towers, each with its
+      // own battlements and a steep little roof; all on the old footprint (the wall's line, D either side of it)
+      const D = 9, Hc = 35, Ht = 47, tw = Math.max(4.5, Math.min(13, (S - 15) / 2)), Sc = S - 2 * tw;
+      const st = { k: "stone", c: [150, 142, 126], plinth: 5, pc: [116, 110, 98] }, lt = { k: "stone", c: [160, 152, 136] }, dk = { k: "stone", c: C.dstone }, rf = { k: "slate", c: [120, 72, 58] };
+      const walk = { k: "stone", c: [104, 98, 88] }, mer = (s0, s1, o0, o1, z) => quad(s0, s1, o0, o1, z, z + 4.5, lt, { k: "stone", c: [124, 118, 106] }, null, null, z - 6);
+      const over = Sc >= 19 ? [awin(Sc / 2 - 6.6, 24, 2.4, 6), awin(Sc / 2 + 4.2, 24, 2.4, 6)] : [{ k: "slit", s: Sc / 2 - 0.9, t: 21, w: 1.8, h: 6.5 }];
+      quad(-h + tw - 0.5, h - tw + 0.5, -D + 1.6, D - 1.6, 0, Hc, st, walk, [{ k: "gate", s: Sc / 2 + 0.5 - gw / 2, t: 0, w: gw, h: 13, arch: true }, ...over.map((d) => ({ ...d, s: d.s + 0.5 }))]);
+      for (const sd of [-1, 1]) {   // the machicolated parapet over the gate, on both faces
+        const o0 = sd > 0 ? D - 1.6 : -D + 0.2, o1 = o0 + 1.4;
+        quad(-h + tw, h - tw, o0, o1, Hc - 3.2, Hc, dk, dk, null, null, Hc - 8);
+        for (let k = 0, n = Math.max(2, Math.round(Sc / 5.2)); k < n; k++) { const a = -h + tw + (k + 0.2) * Sc / n; mer(a, a + Sc / n * 0.56, o0, o1, Hc); }
+      }
+      hip(-h + tw, h - tw, -D + 3, D - 3, Hc + 0.4, 10, rf);
+      for (const sd of [-1, 1]) {
+        const s0 = sd > 0 ? h - tw : -h, s1 = s0 + tw, o0 = -D - 0.4, o1 = D + 0.4, sl = (w, t, hh) => ({ k: "slit", s: w / 2 - 0.8, t, w: 1.6, h: hh });
+        quad(s0, s1, o0, o1, 0, Ht, st, walk, [sl(tw, Ht - 19, 6), sl(tw, 15, 5.5)], [sl(o1 - o0, Ht - 19, 6), sl(o1 - o0, 26, 5.5), sl(o1 - o0, 12, 5)]);
+        quad(s0 - 0.25, s1 + 0.25, o0 - 0.25, o1 + 0.25, Ht * 0.56, Ht * 0.56 + 1.3, dk, dk, null, null, 0);     // a string course
+        quad(s0 - 0.7, s1 + 0.7, o0 - 0.7, o1 + 0.7, Ht - 3.4, Ht, dk, walk, null, null, Ht - 9);               // the parapet, corbelled out
+        const ns = Math.max(1, Math.round(tw / 5)), no = 4;
+        for (const oo of [o0 - 0.7, o1 - 0.9]) for (let k = 0; k < ns; k++) { const a = s0 - 0.7 + (k + 0.22) * (tw + 1.4) / ns; mer(a, a + (tw + 1.4) / ns * 0.56, oo, oo + 1.6, Ht); }
+        for (const ss of [s0 - 0.7, s1 - 0.9]) for (let k = 0; k < no; k++) { const a = o0 - 0.7 + (k + 0.22) * (o1 - o0 + 1.4) / no; mer(ss, ss + 1.6, a, a + (o1 - o0 + 1.4) / no * 0.56, Ht); }
+        if (tw >= 7) hip(s0 + 1.2, s1 - 1.2, o0 + 1.2, o1 - 1.2, Ht + 0.4, Math.max(9, tw * 1.1), rf);
+      }
+      { const q = P(sdFlag(ex) * (h - tw / 2), 0, 0), z = tw >= 7 ? Ht + Math.max(9, tw * 1.1) - 1 : Ht;   // the town's pennant over one tower
+        m.box(q[0] - 0.35, q[0] + 0.35, q[1] - 0.35, q[1] + 0.35, z, z + 13, { k: "flat", c: [70, 54, 40] }, { top: null });
+        m.box(q[0] + 0.35, q[0] + 7.5, q[1] - 0.15, q[1] + 0.15, z + 8.4, z + 12.6, { k: "flat", c: [156, 40, 38] }, { top: null }); }
     }
     m.anchor = [0, 0];
     return m;
   }
   function millModel() {
     const m = new Model(81);
-    m.prism(0, 0, 10, 7.2, 0, 44, 8, { k: "plaster", c: C.white }, { decSide: 2, dec: [door(1.5, 0, 4.5, 8), win(2, 24, 3, 4)] });
-    m.cone(0, 0, 8.6, 44, 13, 8, { k: "shingle", c: [102, 80, 62] });
+    // a tower mill: limewashed over a tarred stone foot, the door facing us under a little hood, a window to each floor,
+    // a tarred band where the cap turns, and the boarded cap with its finial
+    m.prism(0, 0, 10, 7.2, 0, 44, 8, { k: "plaster", c: C.white, plinth: 5.5, pc: [112, 104, 92] }, { decs: { 0: [door(1.6, 0, 4.4, 8.5, [86, 62, 40]), win(2.0, 26, 3.4, 4.6)], 1: [win(2.1, 15, 3.4, 4.8)], 7: [win(2.1, 17, 3.4, 4.8), win(2.2, 32, 3.2, 4.4)] } });
+    m.prism(0, 0, 7.75, 7.55, 40.5, 44.2, 8, { k: "planks", c: [70, 56, 44] });
+    m.cone(0, 0, 8.9, 44, 13, 8, { k: "shingle", c: [96, 76, 60] });
+    m.box(-0.4, 0.4, -0.4, 0.4, 56, 60.5, { k: "flat", c: [60, 48, 38] }, { top: null }); m.sbox(-0.9, 0.9, -0.9, 0.9, 60.5, 61.8, { k: "flat", c: [150, 128, 70] });
     m.anchor = [0, 0];
     return m;
   }
@@ -1615,16 +1838,23 @@ const A3 = (() => {
   // a fenced plot of w x d (u x v): a vegetable garden, or a paddock with a haystack; open on the side facing the house
   function yardModel(w, d, kind, seed, open, season) {
     const m = new Model(900 + seed), r = (k) => hash(seed * 17 + k, 5);
-    const soil = { k: "flat", c: [96, 74, 52] }, grass = { k: "flat", c: [104, 112, 62] };
+    const soil = { k: "soil", c: [92, 70, 50] };
     if (kind === "garden") {
       m.face([[-w / 2, -d / 2, 0.2], [w / 2, -d / 2, 0.2], [w / 2, d / 2, 0.2], [-w / 2, d / 2, 0.2]], soil, [0, 0, -5], { noshadow: true });
       const crops = [[88, 120, 56], [70, 104, 50], [120, 128, 60], [96, 112, 48]];
+      if (season === "winter") for (let i = 0, y = -d / 2 + 2.5; y < d / 2 - 2; y += 4, i++) {     // dug over for the winter: the ridges of the beds dark through the snow, a few dead stalks and cabbage stumps left standing
+        for (let x = -w / 2 + 1.5; x < w / 2 - 2; x += 2.6) { if (r(i * 37 + Math.round(x)) < 0.28) continue; const l = 1.6 + 1.4 * r(i * 41 + Math.round(x * 2));
+          m.face([[x, y, 0.5], [x + l, y, 0.5], [x + l, y + 1.1, 0.5], [x, y + 1.1, 0.5]], { k: "soil", c: [84, 66, 50] }, [x, y, -5], { nosnow: true, noshadow: true });
+          if (r(i * 43 + Math.round(x * 3)) < 0.16) m.sbox(x + 0.5, x + 1, y + 0.3, y + 0.8, 0.4, 1.8 + r(i + Math.round(x)) * 1.2, { k: "flat", c: [122, 104, 66] }); }
+      }
       if (season !== "winter") for (let i = 0, y = -d / 2 + 2.5; y < d / 2 - 2; y += 4, i++) {     // crop rows: little lumps of leaves
         const col = crops[Math.floor(r(i) * crops.length)];
         for (let x = -w / 2 + 2; x < w / 2 - 2.5; x += 2.6) m.box(x, x + 2, y, y + 2, 0.2, 1.6 + r(i * 31 + Math.round(x)) * 1.2, { k: "flat", c: mul(col, 0.9 + 0.2 * r(Math.round(x * 3) + i)) }, {});
       }
     } else {
-      m.face([[-w / 2, -d / 2, 0.15], [w / 2, -d / 2, 0.15], [w / 2, d / 2, 0.15], [-w / 2, d / 2, 0.15]], grass, [0, 0, -5], { noshadow: true });
+      // (no floor of its own: the paddock is the painted ground, grazed, with loose hay trodden about the stack)
+      for (let i = 0; i < 9; i++) { const a = r(40 + i) * 6.28, q = 5 + r(50 + i) * 4.5, x = -w / 6 + Math.cos(a) * q, y = -d / 6 + Math.sin(a) * q, l = 0.8 + r(60 + i) * 1.2;
+        if (Math.abs(x) < w / 2 - 2 && Math.abs(y) < d / 2 - 2) m.face([[x - l, y - 0.5, 0.12], [x + l, y - 0.3, 0.12], [x + l * 0.8, y + 0.5, 0.12], [x - l * 0.7, y + 0.4, 0.12]], { k: "flat", c: mul([196, 170, 108], 0.85 + 0.3 * r(70 + i)) }, [x, y, -5], { noshadow: true, nosnow: true }); }
       m.prism(-w / 6, -d / 6, 5.5, 4.2, 0, 6, 9, { k: "thatch", c: [190, 160, 96] }); m.cone(-w / 6, -d / 6, 4.2, 6, 4, 9, { k: "thatch", c: [196, 166, 100] });
       if (r(3) < 0.6) { m.box(w / 5, w / 5 + 6, d / 6, d / 6 + 2.4, 0, 2.4, { k: "planks" }, {}); }   // a trough
     }
@@ -1653,11 +1883,19 @@ const A3 = (() => {
   function propModel(kind, seed) {
     const m = new Model(950 + seed), r = (k) => hash(seed * 13 + k, 9);
     if (kind === "woodpile") {           // split logs stacked under a little lean-to
-      for (let i = 0; i < 3; i++) m.box(-7, 7, -2.2 + i * 0.2, 2.2, i * 2.2, i * 2.2 + 2.2, { k: "logs", c: [138, 104, 66] }, { top: { k: "flat", c: [176, 140, 96] } });
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {   // lengths of split log laid two deep, their pale cut ends toward us
+        const v = -1.1 + j * 2.2 + (i % 2) * 0.3, z = 1.1 + i * 2.1, bark = { k: "flat", c: mul([122, 92, 60], 0.85 + 0.3 * r(20 + i * 2 + j)) }, u1 = 7 - 0.8 * r(30 + i * 2 + j);
+        limb(m, [-7, v, z], [u1, v, z], 2.2, bark);
+        m.face(Array.from({ length: 8 }, (_, k) => { const a = k / 8 * Math.PI * 2; return [u1 + 0.02, v + Math.cos(a) * 0.95, z + Math.sin(a) * 0.95]; }), { k: "flat", c: mul([196, 160, 112], 0.9 + 0.15 * r(40 + i * 2 + j)) }, [0, v, z], FIG);
+      }
       m.box(-7.5, 7.5, -3, 3.2, 7, 7.7, { k: "planks", c: [96, 76, 56] }, {});
     } else if (kind === "barrels") {
       const n = 2 + Math.floor(r(1) * 2);
-      for (let i = 0; i < n; i++) { const u = (i % 2) * 4.6 - 2, v = Math.floor(i / 2) * 4.6 - 1 + (i % 2) * 0.8; m.prism(u, v, 2, 2.2, 0, 5.2, 8, { k: "planks", c: [128, 90, 56] }); m.prism(u, v, 2.05, 2.05, 5.2, 5.3, 8, { k: "flat", c: [70, 54, 40] }); m.face([[u - 2, v - 2, 5.3], [u + 2, v - 2, 5.3], [u + 2, v + 2, 5.3], [u - 2, v + 2, 5.3]].map((p, k) => { const a = k / 4 * Math.PI * 2 + 0.785; return [u + Math.cos(a) * 2, v + Math.sin(a) * 2, 5.3]; }), { k: "flat", c: [112, 82, 54] }, [u, v, 0]); }
+      for (let i = 0; i < n; i++) { const u = (i % 2) * 4.6 - 2, v = Math.floor(i / 2) * 4.6 - 1 + (i % 2) * 0.8, W = { k: "planks", c: mul([132, 94, 58], 0.9 + 0.2 * r(5 + i)) }, HP = { k: "flat", c: [58, 50, 44] }, sm = { a: [u, v, 0], b: [u, v, 5.4] };
+        m.prism(u, v, 1.85, 2.3, 0, 2.7, 10, W, { sm }); m.prism(u, v, 2.3, 1.85, 2.7, 5.4, 10, W, { sm });                                   // staves bellied out in the middle, iron hoops, the head set down inside the chime
+        for (const [z, rr] of [[0.7, 2.05], [2.4, 2.36], [4.3, 2.08]]) m.prism(u, v, rr, rr, z, z + 0.55, 10, HP, { sm });
+        const top = (rr, z) => Array.from({ length: 10 }, (_, k) => { const a = k / 10 * Math.PI * 2 + 0.3; return [u + Math.cos(a) * rr, v + Math.sin(a) * rr, z]; });
+        m.face(top(1.85, 5.4), { k: "flat", c: [84, 62, 42] }, [u, v, 0], { eave: false }); m.face(top(1.5, 5.42), { k: "flat", c: [150, 114, 74] }, [u, v, 0], { eave: false }); }
     } else if (kind === "crates") {
       m.box(-3, 2, -2.5, 2.5, 0, 4.6, { k: "planks", c: [150, 116, 76] }, {});
       m.box(-2.2, 1.6, -1.8, 1.8, 4.6, 8.2, { k: "planks", c: [140, 108, 70] }, {});
@@ -1750,10 +1988,10 @@ const A3 = (() => {
       }
     } else if (kind === "rocks") {       // a few weathered boulders half sunk in the grass
       const n = 2 + Math.floor(r(1) * 3);
-      for (let i = 0; i < n; i++) { const a = r(10 + i) * 6.28, d = i ? 2.5 + r(20 + i) * 3 : 0, rr = (i ? 1.4 : 2.6) + r(30 + i) * 1.6, hh = rr * (0.7 + r(40 + i) * 0.5), u = Math.cos(a) * d, v = Math.sin(a) * d, c = mul([150, 144, 132], 0.85 + r(50 + i) * 0.3);
-        m.prism(u, v, rr, rr * 0.72, 0, hh, 6, { k: "stone", c }); m.cone(u, v, rr * 0.72, hh, rr * 0.35, 6, { k: "stone", c: mul(c, 1.08) }); }
+      for (let i = 0; i < n; i++) { const a = r(10 + i) * 6.28, d = i ? 2.5 + r(20 + i) * 3 : 0, rr = (i ? 1.4 : 2.6) + r(30 + i) * 1.6, hh = rr * (0.75 + r(40 + i) * 0.5), u = Math.cos(a) * d, v = Math.sin(a) * d, c = mul(mix([138, 132, 118], [150, 138, 116], r(60 + i)), 0.88 + r(50 + i) * 0.26);
+        heap(m, u, v, rr * (1 + 0.25 * r(70 + i)), rr, hh * 1.25, c, seed * 7 + i, [[1, 0], [1.02, 0.34], [0.74, 0.76]], { tz: 0.35 }); }   // rounded, bedded and cracked, the grass grown up round their feet and moss on their tops
     } else if (kind === "stump") {       // a felled tree: the stump, and the trunk sawn into lengths beside it
-      m.prism(0, 0, 2.6, 2.2, 0, 2.6, 9, { k: "logs", c: [112, 86, 60] }); m.prism(0, 0, 2.2, 2.2, 2.6, 2.7, 9, { k: "flat", c: [184, 150, 104] });
+      m.prism(0, 0, 3, 2.2, 0, 2.6, 10, { k: "flat", c: [104, 80, 56] }, { sm: { a: [0, 0, 0], b: [0, 0, 2.6] } }); m.face(Array.from({ length: 10 }, (_, k) => { const a = k / 10 * Math.PI * 2 + 0.3; return [Math.cos(a) * 2.2, Math.sin(a) * 2.2, 2.6]; }), { k: "flat", c: [184, 150, 104] }, [0, 0, 0], { eave: false }); m.face(Array.from({ length: 8 }, (_, k) => { const a = k / 8 * Math.PI * 2; return [Math.cos(a) * 1.1 + 0.2, Math.sin(a) * 1.1, 2.62]; }), { k: "flat", c: [160, 126, 86] }, [0, 0, 0], { eave: false });
       for (let i = 0; i < 1 + Math.floor(r(2) * 2); i++) m.box(3.5, 11 + r(3 + i) * 3, -4 - i * 2.4, -2 - i * 2.4, 0, 2, { k: "logs", c: [120, 92, 62] }, { top: { k: "logs", c: [132, 102, 68] } });
     } else if (kind === "laundry") {     // a washing line between two posts
       for (const u of [-9, 9]) m.box(u - 0.5, u + 0.5, -0.5, 0.5, 0, 10, { k: "planks", c: [104, 80, 56] }, {});
@@ -1769,7 +2007,10 @@ const A3 = (() => {
       for (let i = 0; i < n; i++) { const u = (i % 3) * 2.8 - 2.8, v = Math.floor(i / 3) * 2.8 + (i % 2) * 0.6, c = mul([184, 164, 120], 0.9 + r(5 + i) * 0.2);
         m.prism(u, v, 1.5, 1.3, 0, 3, 7, { k: "flat", c }); m.cone(u, v, 1.3, 3, 1.1, 7, { k: "flat", c: mul(c, 1.06) }); }
     } else if (kind === "trough") {      // a plank water trough
-      m.box(-5, 5, -1.8, 1.8, 0, 2.6, { k: "planks", c: [120, 92, 62] }, { top: { k: "flat", c: [62, 86, 90] } });
+      m.box(-5, 5, -1.8, 1.8, 0.7, 3, { k: "planks", c: [120, 92, 62] }, { top: { k: "flat", c: [150, 118, 80] }, eave: false });   // on two bearers, the water lying a little below its rim
+      m.face([[-4.5, -1.3, 3.02], [4.5, -1.3, 3.02], [4.5, 1.3, 3.02], [-4.5, 1.3, 3.02]], { k: "flat", c: [54, 70, 74] }, [0, 0, 0], { nosnow: true, eave: false });
+      m.face([[-4.5, 0.2, 3.03], [1.5, 0.2, 3.03], [1.5, 1.3, 3.03], [-4.5, 1.3, 3.03]], { k: "flat", c: [86, 108, 112] }, [0, 0, 0], { nosnow: true, eave: false });
+      for (const u of [-3.6, 3.6]) m.sbox(u - 0.6, u + 0.6, -2.2, 2.2, 0, 0.7, { k: "flat", c: [84, 64, 46] });
     } else if (kind === "fence") {       // a stretch of old split-rail fence, a post or two gone
       for (let i = 0; i < 6; i++) { if (i && i < 5 && r(3 + i) < 0.2) continue; const u = -10 + i * 4; m.box(u - 0.45, u + 0.45, -0.45, 0.45, 0, 5.6 - r(9 + i), { k: "planks", c: [112, 88, 62] }, {}); }
       for (const z of [2.2, 4.4]) m.box(-10, 10 - (r(20 + z) < 0.3 ? 6 : 0), -0.25, 0.25, z, z + 0.6, { k: "planks", c: [126, 98, 68] }, {});
