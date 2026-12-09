@@ -595,7 +595,8 @@ const A3 = (() => {
     return { shadow: sc, sox: sx0 - an[0], soy: sy0 - an[1], sw: sx1 - sx0, sh: sy1 - sy0 }; };
     const S0 = castAt(ground);
     const chims = (model.chims || []).map((p) => { const q = proj(p); return [q[0] - an[0], q[1] - an[1]]; });
-    return { c, chims, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, ...S0, cast: sunCast(castAt, S0) };
+    const hub = model.hub ? ((q) => [q[0] - an[0], q[1] - an[1]])(proj(model.hub)) : null;   // where a mill's sails turn, from its anchor
+    return { c, chims, hub, lit: lit.length ? lit : null, ox: x0 - an[0], oy: y0 - an[1], w, h, ...S0, cast: sunCast(castAt, S0) };
   }
 
   // ---------------------------------------------------------------- the buildings
@@ -1801,6 +1802,9 @@ const A3 = (() => {
     m.prism(0, 0, 7.75, 7.55, 40.5, 44.2, 8, { k: "planks", c: [70, 56, 44] });
     m.cone(0, 0, 8.9, 44, 13, 8, { k: "shingle", c: [96, 76, 60] });
     m.box(-0.4, 0.4, -0.4, 0.4, 56, 60.5, { k: "flat", c: [60, 48, 38] }, { top: null }); m.sbox(-0.9, 0.9, -0.9, 0.9, 60.5, 61.8, { k: "flat", c: [150, 128, 70] });
+    // the windshaft: it comes out through the front of the cap, and the sails (drawn turning by village.js) hang on its end
+    m.sbox(1.8, 4.8, 1.8, 4.8, 50.6, 53.4, { k: "flat", c: [66, 50, 36] }); m.sbox(4.5, 5.6, 4.5, 5.6, 51.2, 52.8, { k: "flat", c: [44, 34, 26] });
+    m.hub = [5.6, 5.6, 52];
     m.anchor = [0, 0];
     return m;
   }

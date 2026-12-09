@@ -1052,13 +1052,7 @@ class Ground {
       if (rm[i]) { const t = rm[i] / 255; col = lerp(col, ramp(STN, vn(X / 10, Y / 10)), Math.min(1, t * 1.4) * (0.6 + 0.4 * vn(X / 6, Y / 6))); }
       if (wm[i]) {   // trodden earth round the houses, frayed into the grass
         const t = wm[i] / 255, ed = t * 2 - 0.2 + (vn(X / 5, Y / 5) - 0.5) * 0.9 + (vn(X / 17, Y / 13) - 0.5) * 0.5;
-        if (winter) {   // snow piles up against the house: a bright, lumpy drift, lit on its north-west face
-          const lump = vn(X / 9, Y / 6), dr = t * 2.4 - 0.25 + (lump - 0.5) * 0.9, slope = vn((X - 3) / 9, (Y - 2) / 6) - lump;   // + facing the sun, - in the lee
-          if (dr > 0) {
-            const dc = slope > 0 ? mulc([252, 253, 255], 1 + slope * 0.6) : lerp([250, 252, 255], [184, 198, 222], Math.min(1, -slope * 5));
-            col = lerp(col, dc, Math.min(1, dr * 1.6));
-            if (dr < 0.12) col = mulc(col, 0.9);                                                 // the soft rim where the drift meets the snowfield
-          }
+        if (winter) {   // the snowfield runs unbroken to the foot of the walls (no pale drift ringing the house): the house's own shade grounds it
         } else if (ed > 0) { dirK = Math.max(dirK, Math.min(0.9, ed * 1.4)); const e0 = ramp(D, 0.45 + vn(X / 7, Y / 7) * 0.4 + r * 0.1); col = lerp(col, TXD ? lerp(dirtAt(X, Y, e0), SANDY, 0.15) : e0, Math.min(0.9, ed * 1.4)); }
       }
       let fK = fm[i], fEdge = false, fShade = 1;
@@ -2069,7 +2063,7 @@ const WOOD = ["#33220f", "#4d351c", "#664728", "#7d5a34", "#94703f"];
 function drawMill(g, o, ssn, t) {
   const body = A3.mill(ssn); if (!body) return;
   g.drawImage(body.c, o.x + body.ox, o.y + body.oy, body.w, body.h);
-  const hx = o.x + 1, hy = o.y - 30, a0 = t * 0.9 + o.phase;
+  const hub = body.hub || [0, -46], hx = o.x + hub[0], hy = o.y + hub[1], a0 = t * 0.9 + o.phase;   // the sails turn on the windshaft's end, at the front of the cap
   g.save(); g.translate(hx, hy);
   for (let i = 0; i < 4; i++) {
     g.save(); g.rotate(a0 + i * Math.PI / 2);
