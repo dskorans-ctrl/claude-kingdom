@@ -552,7 +552,7 @@ const mixStats = (a, b, f) => Object.fromEntries(PACED.map((k) => [k, Math.round
 // how much a town has to build: every building, each stage of a church, and each stage of a keep, dock or mine
 function townSize(v) {
   const t = +v.tokens || 0, st = (at) => at.filter((x) => t >= x).length;
-  let n = v.outskirts ? 0 : st(KEEP_AT) + st(DOCK_AT) + st(MINE_AT);
+  let n = v.outskirts ? 0 : st(KEEP_AT) + st(DOCK_AT) + st(MINE_AT) + st(CIVICS.map((c) => c[1]));
   for (const b of planBuildings(v)) n += 1 + (b.stage || 0);
   return n;
 }
@@ -1828,11 +1828,11 @@ function wanderBetween(a, b, rng) {
 // the street plans a town can have (see layoutTown): row spacing, how far the side streets wave, how far the streets
 // bend away at their ends (cup: all the same way), how far the cross street bends, and the square's size and shape
 const TOWN_STYLES = {
-  0: { name: "market cross", row: 1, amp: 14, per: 1, bend: 1, cross: 1, px: 1, py: 0.55 },
-  1: { name: "high street", row: 1.18, amp: 8, per: 1.3, bend: 0.45, cross: 0.6, px: 1.3, py: 0.42 },
-  2: { name: "crescent", row: 1, amp: 5, per: 1, bend: 1, cross: 0.5, cup: 1.7, px: 1, py: 0.55 },
+  0: { name: "market cross", row: 1, amp: 14, per: 1, bend: 1, cross: 1, px: 1, py: 0.55, ringRoad: 1.25 },   // (and a ring road round the middle of the town, joining its four arms)
+  1: { name: "high street", row: 1.18, amp: 8, per: 1.3, bend: 0.45, cross: 0.6, px: 1.3, py: 0.42, long: 2.3, minR: 0.34 },   // (a long town: nearly all of it on its one street, the wall drawn in close along it)
+  2: { name: "crescent", row: 1, amp: 5, per: 1, bend: 1, cross: 0.5, cup: 1.7, px: 1, py: 0.55, green: 1 },   // (the hollow of the crescent kept as a green, either side of the cross street)
   3: { name: "winding lanes", row: 0.92, amp: 34, per: 0.55, bend: 1.4, cross: 1.4, px: 0.9, py: 0.62 },
-  4: { name: "planned grid", row: 0.86, amp: 0, per: 1, bend: 0.12, cross: 0.12, px: 0.85, py: 0.5 },
+  4: { name: "planned grid", row: 0.86, amp: 0, per: 1, bend: 0, cross: 0, px: 0.85, py: 0.5, rect: 1, grid: 150 },   // (dead straight streets, cross lanes in line from block to block, a four-square wall)
   river: { name: "river town", row: 1, amp: 10, per: 1, bend: 0.8, cross: 0.6, px: 0.9, py: 0.55 },
   mountain: { name: "mountain town", row: 0.8, amp: 6, per: 0.8, bend: 1, cross: 0.4, cup: 1.9, px: 0.8, py: 0.6 },
   port: { name: "port town", row: 0.95, amp: 8, per: 1.2, bend: 0.5, cross: 0.5, cup: -1.7, px: 1.15, py: 0.48 },   // (its ends bend inland, along the shore)
@@ -1862,7 +1862,9 @@ function layoutTown(plan, seed, opts) {
   const hu = (v) => (v < 0 ? hl : hr) * beyond(v, 150) ** 2 / 600;
   const S = (k, u) => R(ISO(u, vk(k, u)));
   const H = (v) => R(ISO(hu(v), v));
-  const P = (key, t) => key === "h" ? H(t) : S(key, t);
+  let RR = 0;   // a ring road's radius (in u, v), see below
+  const ringP = (t) => R(ISO(Math.cos(t / RR) * RR, Math.sin(t / RR) * RR));   // (t: the way along it)
+  const P = (key, t) => key === "h" ? H(t) : key === "ring" ? ringP(t) : S(key, t);
   const streetY = (k, x) => { let u = x + k * RW; for (let i = 0; i < 4; i++) u = x + vk(k, u); return (u + vk(k, u)) / 2; };
   const cross = {};
   for (const k of rows) { let u = 0, v = k * RW; for (let i = 0; i < 6; i++) { u = hu(v); v = vk(k, u); } cross[k] = { u: Math.round(u), v, p: S(k, Math.round(u)) }; }
@@ -1871,6 +1873,16 @@ function layoutTown(plan, seed, opts) {
   if (plaza) plaza.ry = Math.round(plaza.rx * VA.py);
   const plazaBox = plaza ? { x: -plaza.rx - 6, y: -plaza.ry - 6, w: plaza.rx * 2 + 12, h: plaza.ry * 2 + 12 } : null;
   const inPlaza = (p, k) => plaza && (p.x / plaza.rx) ** 2 + (p.y / plaza.ry) ** 2 < k;
+  // ---- what marks a plan out, kept from the first as ground nothing is built on: a market cross's ring road, round
+  // the middle of the town (laid once the wall has taken it in); a crescent's green, the block in the hollow of the
+  // crescent on either side of the cross street, its houses looking onto it across the high street
+  if (VA.ringRoad && plaza && rows.length > 3) RR = Math.round(VA.ringRoad * RW);
+  const ringPts = []; if (RR) for (let t = -Math.PI * RR; t < Math.PI * RR; t += 6) ringPts.push(ringP(t));
+  const green = VA.green && plaza && rows.includes(1) ? (() => {
+    const U0 = 185, U1 = 380, lo = (u) => vk(0, u) + 30, hi = (u) => vk(1, u) - 18;
+    const polys = [-1, 1].map((sg) => { const a = [], b = []; for (let u = U0; u <= U1; u += 15) { a.push(R(ISO(sg * u, lo(sg * u)))); b.push(R(ISO(sg * u, hi(sg * u)))); } return a.concat(b.reverse()); });
+    return { U0, U1, polys, in: (u, v, pad = 0) => Math.abs(u) > U0 - pad && Math.abs(u) < U1 + pad && v > lo(u) - pad && v < hi(u) + pad, at: (sg, u, f) => R(ISO(sg * u, lo(sg * u) + (hi(sg * u) - lo(sg * u)) * f)) };
+  })() : null;
 
   // ---- a river through the town: it runs between the backs of two house rows, and the high street bridges it
   let river = null;
@@ -1889,6 +1901,7 @@ function layoutTown(plan, seed, opts) {
   const bands = rows.map((k) => { const pts = []; for (let u = -1500; u <= 1500; u += 6) pts.push(S(k, u)); return { key: k, pts, hw: (k === 0 ? SW + 4 : SW) / 2 + (k === 0 ? BLV : 0) }; });
   bands.push({ key: "h", pts: hsPts, hw: (SW + 4) / 2 + BLV });
   if (river) bands.push({ key: "river", pts: river.pts, hw: river.w / 2 + 8 });
+  if (RR) bands.push({ key: "ring", pts: ringPts, hw: SW / 2 + (BLV ? 8 : 0) });
   const rectD = (f, p) => Math.hypot(Math.max(f.x - p.x, 0, p.x - f.x - f.w), Math.max(f.y - p.y, 0, p.y - f.y - f.h));
   const bandHit = (f, b, gap, skipPlaza) => {
     const r = b.hw + gap;
@@ -1899,7 +1912,8 @@ function layoutTown(plan, seed, opts) {
   const makeCands = (keys) => {
     const out = [];
     for (const key of keys) for (let t = -1500; t <= 1500; t += 12) for (const side of [-1, 1]) {
-      const s = P(key, t), sc = Math.hypot(s.x / 1.25, (s.y - 40 * side) / 0.8) + rng() * 40 + (side > 0 ? 14 : 0) - (opts.river === "town" && key === 2 ? 150 : 0);
+      const s = P(key, t), q = UVOF(s);   // nearest the square first (a long town: nearest along its street; a planned one: square on to its streets)
+      const sc = (VA.long ? Math.hypot(q.u / VA.long, q.v) : VA.rect ? Math.max(Math.abs(q.u), Math.abs(q.v)) * 1.05 : Math.hypot(s.x / 1.25, (s.y - 40 * side) / 0.8)) + rng() * 40 + (side > 0 ? 14 : 0) - (opts.river === "town" && key === 2 ? 150 : 0);
       out.push({ k: key, u: t, side, s, sc });
     }
     if (plaza && keys.length > 2) for (let t = -plaza.rx * 0.72; t <= plaza.rx * 0.72; t += 8) for (const side of [-1, 1]) {
@@ -1936,6 +1950,7 @@ function layoutTown(plan, seed, opts) {
           if (!base || !clearOf(f, c.k, false)) continue;
         }
         if (plazaBox && !c.plaza && rectsHit(f, plazaBox)) continue;
+        if (green && [[f.x, f.y], [f.x + f.w, f.y], [f.x, f.y + f.h], [f.x + f.w, f.y + f.h], [f.x + f.w / 2, f.y + f.h / 2]].some(([x, y]) => green.in(y + x / 2, y - x / 2, 6))) continue;
         if (feet.some((q) => rectsHit(grow(f, 5), q))) continue;
         if (ok && !ok(f)) continue;
         used.add(c); feet.push(f);   // (the place as first found is what the next ones are set against, and what the wall is drawn round)
@@ -1976,13 +1991,14 @@ function layoutTown(plan, seed, opts) {
   const keep = [];
   for (const f of fs) keep.push(V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h));
   if (plaza) keep.push(V(-plaza.rx, 0), V(plaza.rx, 0), V(0, -plaza.ry), V(0, plaza.ry));
+  if (makeRiver) { for (let i = 0; i < ringPts.length; i += 6) keep.push(ringPts[i]); if (green) for (const pl of green.polys) keep.push(...pl); }   // (the grown town's own ring: it takes in the ring road and the green)
   for (const k of rows) if (ls.some((l) => l.k === k)) keep.push(cross[k].p);
   const rs = new Array(NA).fill(0);
   for (const p of keep) { const g = GP(p), a = Math.atan2(g.y, g.x); const i = ((Math.round(a / (2 * Math.PI) * NA) % NA) + NA) % NA; rs[i] = Math.max(rs[i], Math.hypot(g.x, g.y)); }
   const rd = rs.map((_, i) => { let m = 0; for (let d = -5; d <= 5; d++) m = Math.max(m, rs[(i + d + NA) % NA]); return m; });
   const rmax = Math.max(...rd, 80);
   const p1 = R.range(0, 6.3), p2 = R.range(0, 6.3);
-  const rr = rd.map((r, i) => { const a = i / NA * 2 * Math.PI; return Math.max(r, rmax * 0.55) + 34 + 9 * Math.sin(2 * a + p1) + 6 * Math.sin(5 * a + p2); });   // the wall close round the houses: little open ground inside
+  const rr = rd.map((r, i) => { const a = i / NA * 2 * Math.PI; return Math.max(r, rmax * (VA.minR || 0.55)) + 34 + 9 * Math.sin(2 * a + p1) + 6 * Math.sin(5 * a + p2); });   // the wall close round the houses: little open ground inside
   const rAt = (a0, a1) => { let m = 0; for (let i = 0; i < NA; i++) { const a = i / NA * 2 * Math.PI; let d = a - a0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (d >= 0 && d <= a1 - a0) m = Math.max(m, rr[i]); } return m; };
 
   if (makeRiver && opts.river === true) {
@@ -1997,6 +2013,17 @@ function layoutTown(plan, seed, opts) {
     river = { g: gpts, pts: gpts.map(SP), w, phi };
   }
 
+  if (VA.rect) {   // a planned town's wall is four-square, set to its streets: a corner tower at each corner, two more along each side well clear of the gate
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const p of keep) { const q = UVOF(p); u0 = Math.min(u0, q.u); u1 = Math.max(u1, q.u); v0 = Math.min(v0, q.v); v1 = Math.max(v1, q.v); }
+    u0 -= 26; u1 += 26; v0 -= 26; v1 += 26;
+    const E = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], gate = [-u0 / (u1 - u0), -v0 / (v1 - v0), u1 / (u1 - u0), v1 / (v1 - v0)], out = [];
+    for (let i = 0; i < 4; i++) {
+      const a = E[i], b = E[(i + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]), g = Math.max(0.3, Math.min(0.7, gate[i]));
+      for (const t of L > 260 ? [0, g - 0.24, g + 0.24] : [0]) { const q = ISO(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); out.push(V(Math.round(q.x), Math.round(q.y))); }
+    }
+    return { poly: out, nv: 12 };
+  }
   const nv = Math.max(7, Math.min(15, Math.round(Math.sqrt(Math.max(4, nCore)) * 2.6)));
   const step = 2 * Math.PI / nv, a0 = R.range(0, step), poly = [];
   for (let i = 0; i < nv; i++) {
@@ -2039,7 +2066,7 @@ function layoutTown(plan, seed, opts) {
 
   // ---- infill: as tokens grow, the centre fills with terraces of rowhouses along every street, and in the
   // biggest towns lanes cut across between the streets, so the interior becomes blocks lined with houses
-  const terraces = [], lanes = [], parks = [];
+  const terraces = [], lanes = [], parks = [], civics = [];
   const dens = Math.max(opts.density || 0, walled ? (opts.stone ? 0.55 : 0.4) : 0);   // a walled town is built up inside its walls: rows of houses along its streets, not meadow
   if (dens > 0.05 && !opts.outskirts && plaza) {
     const toUV = (p) => ({ u: p.y + p.x / 2, v: p.y - p.x / 2 });
@@ -2054,16 +2081,17 @@ function layoutTown(plan, seed, opts) {
     if (!walled) rCore = Math.max(rCore, 420);
     const Rin = walled ? rCore : rCore * (0.14 + 0.82 * dens);   // a walled town fills out to its wall; an open one grows out from the square
     const rectD = (r, p) => Math.hypot(Math.max(r[0] - p.u, 0, p.u - r[1]), Math.max(r[2] - p.v, 0, p.v - r[3]));
-    const ok = (r, own, ignore) => {
+    const ok = (r, own, ignore, lim) => {   // (lim: for a plot that takes the rowhouses' place, see the civic plots below)
       const cs = [[r[0], r[2]], [r[1], r[2]], [r[0], r[3]], [r[1], r[3]], [(r[0] + r[1]) / 2, (r[2] + r[3]) / 2], [(r[0] + r[1]) / 2, r[2]], [(r[0] + r[1]) / 2, r[3]]];
       for (const [u, v] of cs) {
         if (Math.hypot(u, v) > Rin) return false;
         const p = XY(u, v);
         if (inPlaza(p, 1.3)) return false;
-        if (walled && (!pointInPoly(p, poly) || polyDist(p, closed) < 20)) return false;   // houses up against the wall, room for the wall walk
+        if (green && green.in(u, v, 4)) return false;
+        if (walled && (!pointInPoly(p, poly) || polyDist(p, closed) < (lim ? lim.wall : 20))) return false;   // houses up against the wall, room for the wall walk
         if (river && !river.inTown && polyDist(p, river.pts) < river.w / 2 + 20) return false;
       }
-      for (const o of occ) if (r[0] < o[1] + 3 && r[1] > o[0] - 3 && r[2] < o[3] + 3 && r[3] > o[2] - 3) return false;
+      for (const o of lim ? lim.occ : occ) if (r[0] < o[1] + 3 && r[1] > o[0] - 3 && r[2] < o[3] + 3 && r[3] > o[2] - 3) return false;
       for (const b of ub) {
         if (ignore && ignore.includes(b.key)) continue;
         const g = b.hw + (b.key === own ? 1.5 : 4);
@@ -2088,7 +2116,7 @@ function layoutTown(plan, seed, opts) {
       for (let i = 0; i < live.length - 1; i++) {
         const k0 = live[i], k1 = live[i + 1]; if (k1 - k0 !== 1) continue;
         const placed = [];
-        for (let a = 90; a < Rin; a += 15) for (const u of [-a, a]) {
+        for (let a = VA.grid || 90; a < Rin; a += VA.grid || 15) for (const u of [-a, a]) {
           if (placed.some((q) => Math.abs(q - u) < 150)) continue;
           const va = vk(k0, u) + bands.find((b) => b.key === k0).hw * 1.12, vb = vk(k1, u) - bands.find((b) => b.key === k1).hw * 1.12;
           if (vb - va < 60) continue;
@@ -2101,6 +2129,7 @@ function layoutTown(plan, seed, opts) {
       }
     }
     // frontages to fill: every street row, the high street, the lanes
+    const nFix = occ.length;   // (so far: the lots, the parks and the lanes, which nothing ever takes the place of)
     const runs = [];
     for (const k of rows) if (k === 0 || lots.some((l) => l.k === k) || lanes.some((ln) => ln.k0 === k || ln.k1 === k)) runs.push({ key: k, along: "u", at: (u) => vk(k, u), hw: bands.find((b) => b.key === k).hw * 1.12 });
     runs.push({ key: "h", along: "v", at: (v) => hu(v), hw: bands.find((b) => b.key === "h").hw * 1.12 });
@@ -2161,6 +2190,29 @@ function layoutTown(plan, seed, opts) {
         }
       }
     }
+    // ---- the plots of a great city's later buildings (CIVICS): each fronts a street as near the square as there is
+    // room, clear of every lot, park, lane and street and well in from the wall (out of reach of the keep's ward). They
+    // are found last and move nothing: rowhouses stand on a plot until its building's day, and then give way to it
+    if (opts.civicSites) {
+      const lim = { occ: occ.slice(0, nFix), wall: 110 };
+      for (const [id] of CIVICS) {
+        const m = A3.meta(id, 0, 0); let best = null;
+        for (const run of runs) {
+          if (run.lo != null) continue;   // (not on a lane)
+          for (const side of [-1, 1]) for (const t0 of ts) {
+            const a0 = t0 - m.U / 2, a1 = a0 + m.U, cs = [run.at(a0), run.at(a1), run.at(t0)], front = side > 0 ? Math.max(...cs) + run.hw + 7 : Math.min(...cs) - run.hw - 7;
+            const b0 = side > 0 ? front : front - m.V, b1 = b0 + m.V, r = run.along === "u" ? [a0, a1, b0, b1] : [b0, b1, a0, a1];
+            if (!ok([r[0] - 3, r[1] + 3, r[2] - 3, r[3] + 3], run.key, null, lim)) continue;
+            const sc = Math.hypot((r[0] + r[1]) / 2, (r[2] + r[3]) / 2) + (run.key === 0 || run.key === "h" ? 0 : 50) + (side > 0 ? 70 : 0);   // its door to the street, and to us
+            if (!best || sc < best.sc) best = { sc, r, face: run.along === "u" ? "v" : "u", k: run.key };
+            break;
+          }
+        }
+        if (!best) continue;
+        const r = best.r; lim.occ.push([r[0] - 4, r[1] + 4, r[2] - 4, r[3] + 4]);
+        civics.push({ id, r, c: { u: (r[0] + r[1]) / 2, v: (r[2] + r[3]) / 2 }, face: best.face, k: best.k });
+      }
+    }
   }
   // ---- the outer wall: once the walled centre is full (houses and the terraces packed between them cover most of it)
   // and the town has spread out along the roads beyond the gates, it walls in those suburbs with a second, wider ring
@@ -2168,6 +2220,7 @@ function layoutTown(plan, seed, opts) {
   const built = lots.filter((l) => pointInPoly(l.base, poly)).reduce((s2, l) => s2 + (l.m.U || 22) * (l.m.V || 22), 0) + terraces.reduce((s2, t) => s2 + (t.k === "yard" ? 0 : t.unit.w * t.unit.d), 0);   // (the back houses in the yards do not count: the wall goes out for the streets)
   const fill = walled ? built / Math.max(1, area(poly)) : 0, outside = walled ? lots.filter((l) => !pointInPoly(l.base, poly)).length : 0;
   let outer = null, grownPoly = null, grownOuter = null, ground = null, grownLots = null;   // (reassigned by opts.reveal below)
+  const parksMax = parks.length, civicSites = civics.map((c) => c.id); let civNow = civics;
   // (a town laid out as it will be grown always has one: it is earned with tokens, see townLayout)
   if (walled && !opts.outskirts && (opts.reveal || (fill >= OUTER_FULL && outside >= OUTER_SPILL))) {
     const ors = new Array(NA).fill(0), put = (p, extra = 0) => { const g = GP(p), a = Math.atan2(g.y, g.x); const i = ((Math.round(a / (2 * Math.PI) * NA) % NA) + NA) % NA; ors[i] = Math.max(ors[i], Math.hypot(g.x, g.y) + extra); };
@@ -2211,12 +2264,14 @@ function layoutTown(plan, seed, opts) {
         for (; Math.abs(s) < 3000 && pointInPoly(f(s), edge); s += sg * 24) { streets.push(f(s)); if (inner && !pointInPoly(f(s), poly)) { inner = false; gates.push(f(s)); } }
         gates.push(f(s)); for (let k = 0; k <= 3; k++) streets.push(f(s + sg * 24 * k));
       }
+      for (let i = 0; i < ringPts.length; i += 4) streets.push(ringPts[i]);
       ground = { feet, streets, gates };
     }
     const r = opts.reveal({ lots, terraces, lanes, outer });
     lots.splice(0, lots.length, ...r.lots);
     outer = r.outer; walled = r.walled;
-    parks.length = Math.min(parks.length, r.parks || 0); opts = { ...opts, boulevardNow: !!r.boulevard };
+    parks.length = Math.min(parks.length, r.parks || 0); opts = { ...opts, boulevardNow: !!r.boulevard, fountains: !!r.fountains };
+    civNow = civics.filter((c) => (r.civics || []).includes(c.id));
     if (plaza && r.market != null) plaza.stage = r.market;
     // a young village's first houses go up close by its fire, on ground the square will take as the town grows: when
     // the square widens over one it is pulled down and the house stands again on its own plot further out
@@ -2263,10 +2318,13 @@ function layoutTown(plan, seed, opts) {
         sel.push(...cut); pl = null;
       }
       if (!pl || sel.length >= gcore.length) break;   // (it would take in the whole centre: the grown wall it is)
-      if ([...stand].every((f) => sel.some((l) => l.foot === f))) { poly = pl; break; }
+      // (and every later building standing: the wall steps out for a guild hall as it does for a house)
+      const c2 = pl.concat([pl[0]]), holds = (q) => [[q[0], q[2]], [q[1], q[2]], [q[0], q[3]], [q[1], q[3]]].every(([u, v]) => { const pt = V(u - v, (u + v) / 2); return pointInPoly(pt, pl) && polyDist(pt, c2) > 22; });
+      if ([...stand].every((f) => sel.some((l) => l.foot === f)) && civNow.every((c) => holds(c.r))) { poly = pl; break; }
     }
     const XY = (u, v) => V(u - v, (u + v) / 2), cl = poly.concat([poly[0]]), inside = (p, gap) => pointInPoly(p, poly) && polyDist(p, cl) > gap;
-    terraces.splice(0, terraces.length, ...r.terraces.filter((t) => inside(XY(t.c.u, t.c.v), 22)));
+    const under = (t) => { const hu2 = (t.face === "u" ? t.unit.d : t.unit.w) / 2 + 2, hv2 = (t.face === "u" ? t.unit.w : t.unit.d) / 2 + 2; return civNow.some((c) => t.c.u + hu2 > c.r[0] && t.c.u - hu2 < c.r[1] && t.c.v + hv2 > c.r[2] && t.c.v - hv2 < c.r[3]); };   // (the rowhouses a later building has taken the place of)
+    terraces.splice(0, terraces.length, ...r.terraces.filter((t) => inside(XY(t.c.u, t.c.v), 22) && !under(t)));
     lanes.splice(0, lanes.length, ...r.lanes.filter((ln) => inside(XY(ln.u, ln.va), 16) && inside(XY(ln.u, ln.vb), 16)));
   }
 
@@ -2317,6 +2375,22 @@ function layoutTown(plan, seed, opts) {
     paths.push({ pts: [door, stub(l.k, l.u)], width: 9, door: true, lot: l, hidden: l.side > 0 });
   }
   const paved = !!opts.paved;
+  // the ring road, once the wall has taken it in: it meets every street it crosses
+  let ringUp = false;
+  if (RR && walled) { const cl = poly.concat([poly[0]]); ringUp = ringPts.every((q) => pointInPoly(q, poly) && polyDist(q, cl) > 14); }
+  if (ringUp) {
+    const at = [];
+    for (let a = -Math.PI; a < Math.PI; a += 24 / RR) at.push([a, ringP(a * RR)]);
+    const live = rows.filter((k) => k === 0 || lots.some((l) => l.k === k) || terraces.some((t) => t.k === k));
+    for (const key of live.concat(["h"])) {
+      let was = null;
+      for (let t = -1500; t <= 1500; t += 3) { const q = UVOF(P(key, t)), d = Math.hypot(q.u, q.v) - RR; if (was != null && (was < 0) !== (d < 0)) { const pt = stub(key, t), z = UVOF(pt); at.push([Math.atan2(z.v, z.u), pt, true]); } was = d; }
+    }
+    at.sort((a, b) => a[0] - b[0]);
+    const pts = at.filter((e, i) => e[2] || !at.some((o) => o[2] && Math.abs(o[0] - e[0]) * RR < 12)).map((e) => e[1]);
+    pts.push(pts[0]);
+    paths.push({ pts, width: SW, paved });
+  }
   for (const ln of lanes) paths.push({ pts: [stub(ln.k0, ln.u), stub(ln.k1, ln.u)], width: 14, paved });
   for (const k of rows) {
     const mine = lots.filter((l) => l.k === k), uc = cross[k].u, tr = terraces.filter((t) => t.k === k);
@@ -2374,9 +2448,13 @@ function layoutTown(plan, seed, opts) {
     };
     line((u) => S(0, u), 0, -1500, 1500);
     line((v) => H(v), "h", -1500, 1500);
+    if (ringUp) line((t) => ringP(t), "ring", -Math.PI * RR, Math.PI * RR - 20);
   }
+  // the green is dressed (mown, trees round it) once the village is a town with a market, and its wall, if it has one, has taken it in
+  const cl9 = poly.concat([poly[0]]), greenUp = !!green && (!plaza || plaza.stage == null || plaza.stage >= 3) && (!walled || green.polys.every((pl) => pl.every((q) => pointInPoly(q, poly) && polyDist(q, cl9) > 8)));
 
-  return { lots, terraces, paths, plaza, poly, grownPoly: grownPoly || poly, grownOuter: opts.reveal ? grownOuter : outer, grownExits: gexits, approach, trunks, grownFeet: (grownLots || lots).map((l) => l.foot), outer, outerGates, ground, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", outerKind: opts.outerKind || "stone", fort: !!opts.fort, style, gates, exits, river, rows, seed, paved, density: opts.density || 0, parks, avenue };
+  return { lots, terraces, paths, plaza, poly, grownPoly: grownPoly || poly, grownOuter: opts.reveal ? grownOuter : outer, grownExits: gexits, approach, trunks, grownFeet: (grownLots || lots).map((l) => l.foot), outer, outerGates, ground, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", outerKind: opts.outerKind || "stone", fort: !!opts.fort, style, gates, exits, river, rows, seed, paved, density: opts.density || 0, parks, avenue,
+    civics: civNow, civicSites, parksMax, fountains: !!opts.fountains, green: greenUp ? green : null };
 }
 
 // Where a river only cuts across the edge of a town's wall (no houses stand beyond it), the wall is pulled back to the
@@ -3028,6 +3106,28 @@ function emitTown(world, town, cx, cy, key) {
     if (hashInt(Math.round(pos.x * 13 + pos.y)) % 3) world.glows.push({ x: pos.x - (t.face === "u" ? U * 0.6 : -U * 0.1) - Vd * 0.3, y: pos.y - uh * 0.55 - (U + Vd) / 4, s: 0.42 });
     world.blockers.push({ x: pos.x - (U + Vd) / 2, y: pos.y - (U + Vd) / 2 - uh, w: U + Vd, h: (U + Vd) / 2 + uh });
   }
+  // a great city's later buildings, each on its own plot
+  for (const cvc of town.civics || []) {
+    const m = A3.meta(cvc.id, 0, 0), fc = ISO(cvc.c.u, cvc.c.v), pos = off(V(Math.round(fc.x), Math.round(fc.y + ftY(m))));
+    const bo = { type: "building", id: cvc.id, stage: 0, x: pos.x, y: pos.y, m, variant: 0, face: cvc.face, idx: -1, town: key, civic: true };
+    world.objects.push(bo);
+    for (let k = 0; k < 3; k++) world.glows.push({ x: pos.x - m.ax + m.w * (0.3 + 0.2 * k), y: pos.y - m.ay + m.h * 0.7, s: 0.6, of: bo });
+    world.blockers.push({ x: pos.x - m.ax, y: pos.y - m.ay, w: m.w, h: m.ay });
+    top = Math.min(top, pos.y - m.ay);
+  }
+  // a crescent's green: mown, a gravel walk down the middle of each half, trees round it, a bench or two
+  if (town.green) for (const sg of [-1, 1]) {
+    const G = town.green, gs = hashInt(cx * 13 + cy * 7 + sg), at = (u, f) => off(G.at(sg, u, f)), um = (G.U0 + G.U1) / 2;
+    world.ground.addLawn(G.polys[sg < 0 ? 0 : 1].map(off));
+    world.ground.addPath([at(G.U0 + 4, 0.5), at(um, 0.5), at(G.U1 - 4, 0.5)], 7, false, 0.8);
+    const tree = (p, k, j) => world.objects.push({ type: "forest", lone: true, park: true, small: k, n: (gs + j * 7) % 12, flip: ((p.x * 3 + p.y) & 1) === 1, x: p.x, y: p.y + 1 });
+    let j = 0;
+    for (let u = G.U0 + 9; u <= G.U1 - 9; u += 22) for (const f of [0.08, 0.92]) { if (hashInt(gs + ++j * 31) % 5) tree(at(u, f), 0.66 + (j % 4) * 0.05, j); }
+    for (const f of [0.3, 0.7]) for (const u of [G.U0 + 9, G.U1 - 9]) tree(at(u, f), 0.7, ++j);
+    const put = (kind, p, seed, rot = "") => world.objects.push({ type: "prop", kind, seed, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot, park: true });
+    if (sg > 0) put(["statue", "well"][gs % 2], at(um, 0.3), gs % 4); else tree(at(um, 0.28), 1, ++j);
+    put("bench", at(um - 30, 0.62), gs % 4, "v"); put("bench", at(um + 34, 0.62), (gs + 1) % 4, "v");
+  }
   // the boulevards' trees, all of one kind along a city's streets, and its parks: a green with a gravel walk across it,
   // trees round the edge and one or two standing free, benches along the walk and in the middle a statue, a well or a tree
   const tsd = hashInt(cx * 31 + cy * 17), avN = [0, 1, 2, 4, 5][tsd % 5];
@@ -3048,7 +3148,7 @@ function emitTown(world, town, cx, cy, key) {
       const end = diag ? Math.abs(Math.abs(u) - hu) < 14 && Math.abs(v) < hv * 0.45 : Math.abs(Math.abs(v) - hv) < 14 && Math.abs(u) < hu * 0.45; if (end) continue;
       const p = at(u, v); world.objects.push({ type: "forest", lone: true, park: true, small: 0.62 + (h % 5) * 0.04, n: (sd + j * 7) % 12, flip: (h & 1) === 1, x: p.x, y: p.y + 1 });
     }
-    const mid = ["statue", "well", "tree"][(sd >>> 5) % 3];
+    const mid = town.fountains ? "fountain" : ["statue", "well", "tree"][(sd >>> 5) % 3];   // (a great city's parks: each with its fountain)
     if (mid === "tree") tree(at(0, 0), 0.9); else put(mid, at(0, 0), sd % 4);
     for (const [k, t] of [0.55, -0.55].entries()) {   // benches along the walk, either side of the middle
       const bu = diag ? hu * t : hu * 0.2 * t + 9, bv = diag ? hv * 0.2 * t + 7 : hv * t;
@@ -3103,7 +3203,8 @@ function emitTown(world, town, cx, cy, key) {
   world.buildings += town.lots.length;
   const trunks = (town.trunks || []).map((l) => l.map(off));
   const gexits = {}, approach = {}; for (const e in town.exits) { gexits[e] = off((town.grownExits || town.exits)[e]); approach[e] = town.approach ? town.approach[e].map(off) : [exits[e]]; }
-  return { key, graph: g, center: V(cx, cy), top: Math.min(top, cy - 60), exits, gexits, approach, trunks, bbox, poly: outer || poly, inner: poly, grown: (town.grownPoly || town.poly).map(off), reach: (town.grownOuter || town.grownPoly || town.poly).map(off), ground: town.ground ? { feet: town.ground.feet.map((f) => [f[0] + cx, f[1] + cy, f[2], f[3], f[4]]), streets: town.ground.streets.map(off), gates: town.ground.gates.map(off) } : null, wallGates, walled: !!town.walled, size: town.lots.length + (town.terraces || []).length };
+  return { key, graph: g, center: V(cx, cy), top: Math.min(top, cy - 60), exits, gexits, approach, trunks, bbox, poly: outer || poly, inner: poly, grown: (town.grownPoly || town.poly).map(off), reach: (town.grownOuter || town.grownPoly || town.poly).map(off), ground: town.ground ? { feet: town.ground.feet.map((f) => [f[0] + cx, f[1] + cy, f[2], f[3], f[4]]), streets: town.ground.streets.map(off), gates: town.ground.gates.map(off) } : null, wallGates, walled: !!town.walled, size: town.lots.length + (town.terraces || []).length + (town.civics || []).length,
+    style: town.style, sites: { parks: town.parksMax ?? 4, civics: town.civicSites || [], outer: !!town.grownOuter } };
 }
 
 // yards and props around houses: a fenced garden or paddock beside each house where there is room, and
@@ -3437,6 +3538,7 @@ function townOutposts(world, K, st, v, org) {
   const camps = [cA, cB].filter(Boolean);
   const lA = planOutpost(world, K, st, "longhouse", false, st.radiusIn, st.zoneIn, gA, camps), lB = two ? planOutpost(world, K, st, "longhouse", false, st.radiusOut, st.zoneOut, gB, camps.concat(lA ? [lA] : [])) : null;
   const pens = {}; for (const kind of ["sty", "fold", "dairy"]) { const A = planPen(world, K, st, kind, st.radiusIn, st.zoneIn, gA), B = two ? planPen(world, K, st, kind, st.radiusOut, st.zoneOut, gB) : null; pens[kind] = pick(A, B, (P) => V(P.x, P.y), P_PAD(kind)); }
+  Object.assign(st.sites || (st.sites = {}), { camp: !!(cA || cB), lodge: !!(lA || lB), sty: !!pens.sty, fold: !!pens.fold, dairy: !!pens.dairy });
   if (marks.includes("camp")) {
     const c = pick(cA, cB, (q) => V(q.x, q.y), 80);
     if (c) {
@@ -3524,6 +3626,7 @@ function planMills(world, K, S) {
 function showMills(world, mills) {
   let total = 0;
   for (const ml of mills) {
+    if (total < 8) (ml.st.sites || (ml.st.sites = {})).watermill = true;
     if (total >= 8 || (+ml.st.v.tokens || 0) < MILL_AT) continue;   // earned with the town's tokens, like its other buildings
     const o = ml.o; world.objects.push(o); world.blockers.push(ml.hb); total++;
     world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - o.x, (r.y - o.y) * 2) < 56));   // no rushes or boulders in the mill race
@@ -3986,7 +4089,7 @@ function laneUp(world, lane) {
 function footBox(o) {
   const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = o.face === "u" ? mt.V : mt.U, Vd = o.face === "u" ? mt.U : mt.V;
   const c = UVOF(V(o.x, o.y - ftY(mt)));
-  return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, cy: ftY(mt), area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) };
+  return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, cy: ftY(mt), area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) || !!o.civic };
 }
 // take buildings out of the world, with what hangs off them: lit windows, the door folk go in at, a building site
 function dropBuildings(world, gone) {
@@ -4002,7 +4105,7 @@ function settleBuildings(world, waters) {
   const box = (o) => {
     const mt = o.id === "row" ? { U: o.unit.w, V: o.unit.d } : A3.meta(o.id, stageOf(o), o.variant || 0), U = o.face === "u" ? mt.V : mt.U, Vd = o.face === "u" ? mt.U : mt.V;
     const c = UVOF(V(o.x, o.y - ftY(mt)));
-    return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, cy: ftY(mt), area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) };
+    return { o, u0: c.u - U / 2, u1: c.u + U / 2, v0: c.v - Vd / 2, v1: c.v + Vd / 2, cy: ftY(mt), area: U * Vd, fixed: o.id === "row" || STAGED.has(o.id) || !!o.civic };
   };
   const bridges = world.objects.filter((o) => o.type === "bridge").map((o) => { const c = UVOF(V(o.x, o.y)), h = (o.len / 2 + 8) / 1.414 + 4; return { u0: c.u - h, u1: c.u + h, v0: c.v - h, v1: c.v + h, area: 1e9, fixed: true }; });
   const wet = (o) => waters.some((wt) => polyDist(V(o.x, o.y), wt.pts) < wt.w / 2 + 6) || (world.sea && seaF(world.sea, V(o.x, o.y)) > -20);
@@ -4417,11 +4520,11 @@ function townLayout(v, seed, river) {
       outer: o.walls && o.wallStone && (+v.tokens || 0) >= OUTER_AT ? outer : null,   // the outer ring: a big city's, in stone, earned with tokens (never by its house count)
       walled: !!o.walls,
       market: marketStage(out.length + tsOut.length),   // by every building standing, houses and rowhouses alike
-      boulevard: o.boulevard, parks: o.parks,   // (laid out for the grown city; shown as the city earns them)
+      boulevard: o.boulevard, parks: o.parks, civics: o.civics, fountains: o.fountains,   // (laid out for the grown city; shown as the city earns them)
     };
   };
   const tk = +v.tokens || 0;   // walls: timber, then stone, then a timber outer ring, the outer ring in stone, and at last a fortress wall within
-  return layoutTown(gp, seed, { ...go, river, wallStone: o.wallStone, paved: o.paved, reveal, style, outerKind: tk >= OUTER_STONE_AT ? "stone" : "wood", fort: o.wallStone && tk >= FORT_AT });
+  return layoutTown(gp, seed, { ...go, river, wallStone: o.wallStone, paved: o.paved, reveal, style, civicSites: true, outerKind: tk >= OUTER_STONE_AT ? "stone" : "wood", fort: o.wallStone && tk >= FORT_AT });
 }
 // the middle of a town grows with it: a campfire among the first house or two, then a cleared square round it, then a
 // small market, a middle-sized one, a large one, a market round a fountain and at last a garden market. The square's
@@ -4437,7 +4540,8 @@ function townOpts(v, plan) {
   // the town walls itself in timber until its keep is built in stone: never a stone town round a palisaded keep
   const wallStone = stone && (+v.tokens || 0) >= KEEP_AT[0];
   const tok = +v.tokens || 0, boulevard = city && !v.outskirts && tok >= BOULEVARD_AT, parks = city && !v.outskirts ? PARK_AT.filter((t) => tok >= t).length : 0;
-  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10 && (+v.tokens || 0) >= WALL_AT, stone, wallStone, paved: stone, city, density, boulevard, parks };
+  const civics = city && !v.outskirts ? CIVICS.filter((c) => tok >= c[1]).map((c) => c[0]) : [], fountains = parks > 0 && tok >= FOUNTAINS_AT;
+  return { plaza: !v.outskirts && plan.length >= 3, outskirts: !!v.outskirts, walls: plan.length >= 10 && (+v.tokens || 0) >= WALL_AT, stone, wallStone, paved: stone, city, density, boulevard, parks, civics, fountains };
 }
 
 // how high a bridge deck lifts a walker standing at (x, y)
@@ -4661,7 +4765,7 @@ function buildVillage(v) {
 // a town walls itself in timber once it has both the houses (ten) and the work behind it: many small sessions alone make
 // a sprawl of huts, not a town worth a wall
 const WALL_AT = 50e6;
-const OUTER_AT = 1e9, OUTER_STONE_AT = 2.5e9, FORT_AT = 6e9, KEEP_AT = [500e6, 1.5e9, 4e9, 10e9], DOCK_AT = [30e6, 300e6, 1.2e9], MINE_AT = [30e6, 300e6, 1.2e9];
+const OUTER_AT = 1e9, OUTER_STONE_AT = 2.5e9, FORT_AT = 6e9, KEEP_AT = [500e6, 1.5e9, 4e9, 10e9], DOCK_AT = [30e6, 300e6, 1.2e9, 3.5e9], MINE_AT = [30e6, 300e6, 1.2e9];
 // out in the woods, earned the same way: a lumber camp, then a hunting lodge (placed by townOutposts, not as landmarks)
 const CAMP_AT = 40e6, LODGE_AT = 100e6, MILL_AT = 70e6;   // (a watermill: only for a town with a river close by)
 // and at the town's edge, its farm stock: a pigsty, then a sheepfold, then a dairy (placed by townOutposts)
@@ -4669,6 +4773,10 @@ const STY_AT = 25e6, FOLD_AT = 50e6, DAIRY_AT = 70e6;
 // a city near the top grows graceful: its two main streets into the square become boulevards lined with small trees,
 // then parks open in its blocks, small greens with trees and benches (one more at each of these)
 const BOULEVARD_AT = 550e6, PARK_AT = [650e6, 1e9, 2.5e9, 6e9];
+// later still a great city raises buildings of its own among its rowhouses: each on a plot found for it in the grown
+// layout (see layoutTown), where rowhouses stand until its day comes and are then pulled down for it. Last, fountains in its parks
+const CIVICS = [["guildhall", 1.25e9, "a guild hall"], ["markethall", 2e9, "a market hall"], ["college", 3e9, "a college"], ["playhouse", 5e9, "a playhouse"], ["mint", 7e9, "a mint"]];
+const CIVIC_ID = new Set(CIVICS.map((c) => c[0])), FOUNTAINS_AT = 8e9;
 const COAST_NEAR = 1500, HILLS_NEAR = 1500;
 function landmarksOf(v) {
   if (!v || v.outskirts) return [];
@@ -4754,6 +4862,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
   // be grown and for its own last stage, and kept from the first, whether or not it is built yet
   const K = world.K || null, now = landmarksOf(v).filter((m) => !m.outside), marks = K ? landmarksOf(grownOf(v)).filter((m) => !m.outside) : now; if (!marks.length) return;
   const c = st.center, Sx = world.settlements || [st], zones = K ? K.RS : Sx, rpts = K ? K.sroad : roadPts, own = K ? st.zoneOut : st;
+  const sites = st.sites || (st.sites = {});   // (what its ground has room for: the panel's "Next" offers nothing it has not)
   const free = (q, sea = true) => q.x > 40 && q.y > 40 && q.x < world.w - 40 && q.y < world.h - 40
     && !zones.some((s2) => insideTown(s2, q, 60))
     && !(sea && world.sea && seaF(world.sea, q) > -40)
@@ -4765,7 +4874,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
   for (const mk of marks) {
     const cur = K ? now.find((m) => m.id === mk.id) : mk;   // (as it stands today, if it is built yet)
     const mt = A3.meta(mk.id, mk.stage), U = mt.U, R = U * 0.75;   // ground half-size of the footprint
-    if (mk.id === "keep") { if (cur) placeKeep(world, st, v, cur, A3.meta(cur.id, cur.stage), roadPts, waters); continue; }
+    if (mk.id === "keep") { const up = cur ? placeKeep(world, st, v, cur, A3.meta(cur.id, cur.stage), roadPts, waters) : !!st.keepAt; sites.keep = !!up; continue; }
     let best = null;
     if (mk.id === "dock") {
       if (!world.sea) continue;
@@ -4806,6 +4915,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
       }
       if (best) best.p = V(Math.round(best.p.x), Math.round(best.p.y + U / 2));   // the sprite stands on its front corner
     }
+    sites[mk.id] = !!best;
     if (!best) continue;
     const { p, face } = best, lbox = mk.id === "dock" ? { x: p.x - 70, y: p.y - 50, w: 140, h: 56 } : { x: p.x - R * 1.05, y: p.y - U - 10, w: R * 2.1, h: U + 12 };
     if (K) K.sblock.add(mk.id === "dock" ? lbox : { x: p.x - U - 8, y: p.y - U - 10, w: U * 2 + 16, h: U + 26 });   // (all the ground it will stand on at its largest)
@@ -4814,6 +4924,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
     world.blockers.push(lbox);
     if (mk.id === "keep") for (let k = 0; k < (mk.stage ? 2 + mk.stage : 0); k++) world.glows.push({ x: p.x + (k - 1) * 14, y: p.y - U * 0.55 - k * 6, s: 0.6 });
     else world.glows.push({ x: p.x, y: p.y - 18, s: 0.6 });
+    if (mk.id === "dock" && cur.stage >= 4) world.glows.push({ x: p.x + (face === "u" ? 128 : -128), y: p.y + 30, s: 1.5 });   // the great lighthouse's lantern
     // a walled town opens a gate of its own toward its dock, the dock's lane running in through it
     if (mk.id === "dock" && st.walled && seaGate(world, st, p, face, roadPts, waters)) continue;
     // a lane from its gate to the nearest road
@@ -4942,7 +5053,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
   }
   const { poly, gpoly, C, gd, R } = best, kind = mk.stage ? "stone" : "wood", w = { poly, town: st.key };
   // the town wall gives way where the ward stands over it, and the rows of houses there
-  world.objects = world.objects.filter((o) => !((o.type === "building" && o.id === "row" && inWard(w, V(o.x, o.y - 6), 10)) || (o.type === "wall" && o.town === st.key && inWard(w, V((o.pa.x + o.pb.x) / 2, (o.pa.y + o.pb.y) / 2), 2)) || (o.type === "tower" && inWard(w, V(o.x, o.y - 2), 8))));
+  world.objects = world.objects.filter((o) => !((o.type === "building" && (o.id === "row" || o.civic) && inWard(w, V(o.x, o.y - 6), o.civic ? 40 : 10)) || (o.type === "wall" && o.town === st.key && inWard(w, V((o.pa.x + o.pb.x) / 2, (o.pa.y + o.pb.y) / 2), 2)) || (o.type === "tower" && inWard(w, V(o.x, o.y - 2), 8))));
   // the ward's own wall, towers at its corners, a gatehouse in the side toward the town
   const GAP = 20;
   for (let i = 0; i < poly.length; i++) {
@@ -6297,7 +6408,7 @@ function worldSignature(m = mode, k = villageKey) {
   const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (SIM ? season() : "");
   const town = (v) => { const plan = planBuildings(v);   // the centre's terraces grow with the tokens (and with them, in the end, the outer wall)
     const tk = +v.tokens || 0, o = townOpts(v, plan), wall = [WALL_AT, OUTER_AT, OUTER_STONE_AT, FORT_AT].filter((t) => tk >= t).length;   // (the wall stages, parks and boulevards come with tokens too)
-    return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(o.density * 40) + ":" + wall + (o.parks || 0) + (o.boulevard ? "b" : ""); };
+    return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(o.density * 40) + ":" + wall + (o.parks || 0) + (o.boulevard ? "b" : "") + o.civics.length + (o.fountains ? "f" : ""); };
   if (m === "overview") return settlementList().map((v) => `${v.key}:${v.name}:${town(v)}`).join(";");
   const v = findVillage(k); return v ? town(v) : "";
 }
@@ -6639,23 +6750,78 @@ function refreshUI() {
     const st = world && world.settlements.find((s2) => s2.key === villageKey);
     rows.push(["Live subagents", v.live_subagents | 0], ["Last active", fmtAgo(v.last_active)], ["Buildings", st ? st.size : 0]);
     if (v0.queue > 0) rows.push(["Building", `${Math.round((v0.cons || 0) * 100)}%, ${v0.queue - 1} more to come`]);
-    if (!v.outskirts) { const nx = nextMilestone(+v.tokens || 0); if (nx) { const f = Math.max(0, Math.min(1, nx.f)), n = Math.round(f * 12);
-      rows.push(["Next", `${nx.name} at ${fmtTokens(nx.at)}`], ["", `${"█".repeat(n)}${"░".repeat(12 - n)} ${Math.floor(f * 100)}%`]); } }
+    if (!v.outskirts) { const nx = nextMilestone(v, st); if (nx) { const f = Math.max(0, Math.min(1, nx.f)), n = Math.round(f * 12);
+      rows.push(...wrapRow("Next", `${nx.name} at ${fmtTokens(nx.at)}`), ["", `${"█".repeat(n)}${"░".repeat(12 - n)} ${Math.floor(f * 100)}%`]);
+      if (nx.then) rows.push(...wrapRow("Then", `${nx.then.name} at ${fmtTokens(nx.then.at)}`)); }
+      const also = alsoNext(v); if (also) rows.push(...wrapRow("Also", also)); }
     ui.info.textContent = rows.map(([k, val]) => k.padEnd(17) + val).join("\n");
     ui.info.style.display = "block"; ui.back.style.display = "block";
     ui.hint.textContent = "Zoom out (or Esc) for the kingdom map  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
   }
   syncLabels();
 }
+// a long line of the panel, broken over as many rows as it needs
+function wrapRow(k, text, w = 34) {
+  const out = []; let line = "";
+  for (const word of text.split(" ")) { if (line && (line + " " + word).length > w) { out.push(line); line = word; } else line = line ? line + " " + word : word; }
+  if (line) out.push(line);
+  return out.map((l, i) => [i ? "" : k, l]);
+}
 // the next thing a town's tokens will bring, and how far it is from the one before (for the panel)
+// (the whole ladder, for any town; what one town will really get is worked out for it below)
 const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [STY_AT, "a pigsty"], [FOLD_AT, "a sheepfold"], [DAIRY_AT, "a dairy"], [MILL_AT, "a watermill (by a river)"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
   [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
   [BOULEVARD_AT, "tree-lined boulevards"], ...PARK_AT.map((t, i) => [t, ["a park", "a second park", "a third park", "a fourth park"][i]]),
+  ...CIVICS.map((c) => [c[1], c[2]]), [FOUNTAINS_AT, "fountains in the parks"], [DOCK_AT[3], "a great lighthouse (by the sea)"],
   [WALL_AT, "a timber town wall (with ten houses)"], [OUTER_AT, "an outer timber wall"], [OUTER_STONE_AT, "the outer wall in stone"], [FORT_AT, "a fortress wall"], ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
-function nextMilestone(tokens) {
-  const i = MILESTONES.findIndex(([t]) => t > tokens); if (i < 0) return null;
-  const prev = i > 0 ? MILESTONES[i - 1][0] : 0, [at, name] = MILESTONES[i];
-  return { at, name, f: (tokens - prev) / (at - prev) };
+// Everything a town has at these totals, by name. st: the town as it stands on the map, whose .sites say what its
+// ground has room for (a dock only on the coast, a mine only under the hills, a watermill only on a river, a keep only
+// where a ward fits, as many parks and later buildings as its grown layout found plots for)
+function townHas(v, st) {
+  const t = +v.tokens || 0, plan = planBuildings(v), o = townOpts(v, plan), S = (st && st.sites) || {}, has = new Map(), n = (id) => plan.filter((b) => b.id === id).length, stage = (at) => at.filter((x) => t >= x).length;
+  const list = (key, names, k) => names.slice(0, k).forEach((nm, i) => has.set(key + i, nm));
+  list("church", ["a chapel", "a bigger church", "a stone church", "a cathedral"], (plan.find((b) => b.id === "church") || {}).stage || 0);
+  for (const [id, nm] of [["bakery", "a bakery"], ["smithy", "a smithy"], ["tanner", "a tannery"], ["town_hall", "a town hall"], ["school", "a school"]]) if (n(id)) has.set(id, nm);
+  list("shop", ["a shop", "a second shop", "a third shop", "a fourth shop"], n("shop"));
+  for (const [id, at, nm] of [["camp", CAMP_AT, "a lumber camp"], ["lodge", LODGE_AT, "a hunting lodge"], ["sty", STY_AT, "a pigsty"], ["fold", FOLD_AT, "a sheepfold"], ["dairy", DAIRY_AT, "a dairy"]]) if (t >= at && S[id] !== false) has.set(id, nm);
+  if (t >= MILL_AT && S.watermill) has.set("watermill", "a watermill");
+  if (o.walls) {
+    has.set("wall", S.keep !== false ? "a timber town wall and the ground for a keep" : "a timber town wall");
+    if (o.wallStone) has.set("wallStone", "the town wall in stone");
+    if (S.keep !== false) list("keep", ["a castle keep", "a bigger keep", "a great keep", "the high castle"], stage(KEEP_AT));
+    if (o.wallStone && S.outer !== false) list("outer", ["an outer timber wall", "the outer wall in stone"], [OUTER_AT, OUTER_STONE_AT].filter((x) => t >= x).length);
+    if (o.wallStone && t >= FORT_AT) has.set("fort", "a fortress wall");
+  }
+  if (o.boulevard) has.set("boulevard", "tree-lined boulevards");
+  const parks = Math.min(o.parks, S.parks ?? 4);
+  list("park", ["a park", "a second park", "a third park", "a fourth park"], parks);
+  if (S.dock) list("dock", ["a jetty", "a harbour", "a port with its lighthouse", "a great lighthouse on a harbour mole"], stage(DOCK_AT));
+  if (S.mine) list("mine", ["a mine", "a pithead over the mine", "a smelting works at the mine"], stage(MINE_AT));
+  for (const [id, , nm] of CIVICS) if (o.civics.includes(id) && (S.civics || []).includes(id)) has.set(id, nm);
+  if (o.fountains && parks > 0) has.set("fountains", "fountains in the parks");
+  return has;
+}
+// the token totals at which this town gets something, with what it gets (its sessions and the rest as they are now)
+const STEPS_AT = [...new Set([20e6, 60e6, 80e6, 120e6, 150e6, 240e6, 250e6, 300e6, 360e6, 400e6, 480e6, CAMP_AT, LODGE_AT, STY_AT, FOLD_AT, DAIRY_AT, MILL_AT, WALL_AT, BOULEVARD_AT, ...PARK_AT, OUTER_AT, OUTER_STONE_AT, FORT_AT, ...KEEP_AT, ...DOCK_AT, ...MINE_AT, ...CIVICS.map((c) => c[1]), FOUNTAINS_AT])].sort((a, b) => a - b);
+function milestonesFor(v, st) {
+  const out = []; let prev = townHas({ ...v, tokens: 0 }, st);
+  for (const at of STEPS_AT) { const now = townHas({ ...v, tokens: at }, st), got = [...now].filter(([k]) => !prev.has(k)).map(([, nm]) => nm); if (got.length) out.push({ at, name: got.length > 2 ? got.slice(0, -1).join(", ") + " and " + got[got.length - 1] : got.join(" and ") }); prev = now; }
+  return out;
+}
+// the next thing this town will really get, the one after it, and how far along it is from the last thing it got
+function nextMilestone(v, st) {
+  const tokens = +v.tokens || 0, ms = milestonesFor(v, st), i = ms.findIndex((m) => m.at > tokens); if (i < 0) return null;
+  const prev = i > 0 ? ms[i - 1].at : 0;
+  return { at: ms[i].at, name: ms[i].name, f: (tokens - prev) / (ms[i].at - prev), then: ms[i + 1] || null };
+}
+// and what does not come with tokens: the tavern (turns), the workshops (subagent runs), the houses (sessions), the wall's ten buildings
+function alsoNext(v) {
+  const turns = v.turns | 0, subs = v.subagent_runs | 0, sessions = v.sessions | 0, plan = planBuildings(v), out = [];
+  if ((+v.tokens || 0) >= WALL_AT && plan.length < 10) out.push(`a timber wall at ten buildings (${plan.length} now)`);
+  if (turns < 150) out.push(`a tavern at 150 turns (${turns} now)`);
+  if (sessions < 28) out.push(`a house with each session (${Math.max(1, sessions)} of 28)`);
+  if (subs < 240) out.push(`a workshop at ${(Math.floor(subs / 40) + 1) * 40} subagent runs (${subs} now)`);
+  return out[0] || "";
 }
 const tags = new Map();
 function syncLabels() {

@@ -1081,8 +1081,8 @@ const A3 = (() => {
       for (const [a, b, r] of [[16, -14, 2.6], [21, -18, 2.3], [18.5, -9.5, 2.1]]) { m.prism(a, b, r, r * 1.1, 0, 5.2, 8, { k: "planks", c: [124, 90, 58] }); m.prism(a, b, r * 1.13, r * 1.13, 1.2, 1.6, 8, { k: "flat", c: [60, 52, 46] }); m.prism(a, b, r * 1.13, r * 1.13, 3.7, 4.1, 8, { k: "flat", c: [60, 52, 46] }); }   // barrels on the shore
     } else {
       // the quay along the shore, then the piers out into the water
-      const Q = stage === 2 ? 50 : 84, qm = stage === 3 ? { k: "stone", c: [150, 142, 128] } : TIMBER;
-      m.box(-Q, Q, -10, 6, 0, 6, qm, { top: stage === 3 ? { k: "stone", c: [168, 160, 144] } : { k: "planks", c: [146, 116, 82] } });
+      const Q = stage === 2 ? 50 : 84, qm = stage >= 3 ? { k: "stone", c: [150, 142, 128] } : TIMBER;
+      m.box(-Q, Q, -10, 6, 0, 6, qm, { top: stage >= 3 ? { k: "stone", c: [168, 160, 144] } : { k: "planks", c: [146, 116, 82] } });
       const piers = stage === 2 ? [0] : [-46, 46];
       for (const pu of piers) pier(pu, L, 12);
       // warehouses behind the quay
@@ -1096,13 +1096,26 @@ const A3 = (() => {
       limb(m, [cu, 18.6, 33.2], [cu, 18.6, 13.5], 0.22, { k: "flat", c: [64, 54, 44] }); m.box(cu - 1.8, cu + 1.8, 16.8, 20.4, 10, 13.5, { k: "cloth", c: [186, 166, 122] }, {});
       for (const [a, b, r] of [[cu + 9, -5, 2.3], [cu + 13.5, -4, 2.1], [cu + 11, -1, 2]]) { m.prism(a, b, r, r * 1.1, 6, 10.8, 8, { k: "planks", c: [124, 90, 58] }); m.prism(a, b, r * 1.13, r * 1.13, 7.2, 7.6, 8, { k: "flat", c: [60, 52, 46] }); }
       m.box(cu - 15, cu - 9.5, -6.5, -2, 6, 10, { k: "planks", c: [146, 112, 74] }, {}); m.box(cu - 14, cu - 10.5, -6, -2.6, 10, 13, { k: "planks", c: [134, 102, 68] }, {});
-      for (const pu of piers) ship(m, pu + (stage === 2 ? 26 : -30), L * 0.6, stage === 2 ? 76 : 92, stage === 3);
+      for (const pu of piers) ship(m, pu + (stage === 2 ? 26 : -30), L * 0.6, stage === 2 ? 76 : 92, stage >= 3);
       if (stage === 3) {   // the lighthouse at the end of the far pier
         roundTower(m, 46, L + 4, 8, 52, { k: "stone", c: [210, 204, 190] }, { k: "tile", c: [150, 70, 52] });
         ship(m, 78, L * 0.5, 76, false, true);
       }
+      if (stage >= 4) {   // the great harbour: a stone mole beyond the far pier, and on its head a great lighthouse, banded red, its lantern lit at night
+        const lu = 46, lv = L + 14, wst = { k: "stone", c: [214, 208, 194] }, mole = { k: "stone", c: [146, 138, 124] };
+        m.box(lu - 9, lu + 9, L - 6, lv + 14, 0, 7, mole, { top: { k: "stone", c: [164, 156, 140] } });
+        m.box(lu + 9, lu + 44, lv + 4, lv + 14, 0, 6, mole, { top: { k: "stone", c: [164, 156, 140] } });   // the mole's arm, sheltering the roads
+        m.prism(lu, lv, 11, 10, 7, 14, 10, mole);
+        m.prism(lu, lv, 8.6, 6.6, 14, 74, 12, wst);
+        for (const z of [30, 52]) m.prism(lu, lv, 8.6 - (z - 14) / 30 + 0.12, 8.6 - (z + 8 - 14) / 30 + 0.12, z, z + 8, 12, { k: "flat", c: [172, 72, 58] });
+        m.prism(lu, lv, 9.2, 9.2, 74, 75.6, 12, mole);   // the gallery
+        for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2 + 0.3; m.sbox(lu + Math.cos(a) * 8.9 - 0.25, lu + Math.cos(a) * 8.9 + 0.25, lv + Math.sin(a) * 8.9 - 0.25, lv + Math.sin(a) * 8.9 + 0.25, 75.6, 78.6, { k: "flat", c: [58, 52, 48] }, null); }
+        m.prism(lu, lv, 4.8, 4.8, 75.6, 84, 8, { k: "flat", c: [240, 212, 128] }, { sm: null });   // the lantern
+        m.cone(lu, lv, 6.2, 84, 7, 8, { k: "tile", c: [150, 70, 52] }); m.finial(lu, lv, 91, 2, 5);
+        ship(m, 78, L * 0.5, 76, false, true); ship(m, -112, L * 0.78, 84, true, true);
+      }
     }
-    const U = stage === 3 ? 180 : stage === 2 ? 110 : 70;
+    const U = stage >= 3 ? 180 : stage === 2 ? 110 : 70;
     m.anchor = [0, 0]; m.U = U; m.V = 40;
     return m;
   }
@@ -1170,7 +1183,91 @@ const A3 = (() => {
     m.anchor = [0, R * 0.5]; m.U = 2 * R; m.V = 2 * R;
     return m;
   }
-  const modelOf = (id, stage, variant) => id === "church" ? church(stage, variant) : id === "keep" ? castle(stage, variant) : id === "dock" ? dockModel(stage, variant) : id === "mine" ? mineModel(stage, variant) : house(id, variant);
+
+  // ---------------------------------------------------------------- a great city's later buildings (see CIVICS in village.js)
+  // each stands on a plot among the rowhouses: a guild hall, a market hall, a college, a playhouse, a mint
+  function civic(id, variant) {
+    const m = new Model(2100 + id.length * 37 + variant); let U, V;
+    const flag = (u, v, z0, h, c) => { m.sbox(u - 0.35, u + 0.35, v - 0.35, v + 0.35, z0, z0 + h, { k: "flat", c: [78, 60, 44] }); m.box(u + 0.35, u + 7.5, v - 0.3, v + 0.3, z0 + h - 5.4, z0 + h - 0.6, { k: "cloth", c }, { top: null }); };
+    if (id === "guildhall") {   // the guild hall: a long timber-framed hall jettied over its ground floor, crow-stepped stone gables, a fleche on the ridge
+      U = 50; V = 28; const fl = 13, H = 29, rise = 17;
+      const st = { k: "stone", c: [160, 150, 132] }, walls = { k: "timber", c: C.ochre, tc: C.dtimber, floors: [fl], post: 8, brace: true, plinth: 3, pc: C.dstone };
+      jettied(m, -U / 2, U / 2, -V / 2, V / 2, H, fl, walls, {
+        v: [adoor(21, 0, 8, 11), awin(5, 3, 4.4, 7), awin(12.5, 3, 4.4, 7), awin(33, 3, 4.4, 7), awin(40.5, 3, 4.4, 7), win(4, fl + 5, 4.4, 7), win(12, fl + 5, 4.4, 7), win(20, fl + 5, 4.4, 7), win(28, fl + 5, 4.4, 7), win(36, fl + 5, 4.4, 7), win(44, fl + 5, 4.4, 7)],
+        u: [awin(6, 3, 4.4, 7), awin(17, 3, 4.4, 7), win(5, fl + 5, 4.4, 7), win(12, fl + 5, 4.4, 7), win(19, fl + 5, 4.4, 7)] }, true, true, 1.8);
+      m.gable(-U / 2, U / 2, -V / 2, V / 2, H, rise, "u", { k: "tile", c: [156, 80, 58] }, 2.4, st, [{ k: "win", s: V / 2 - 2.2, t: H + 3, w: 4.4, h: 6, arch: true }]);
+      for (const eu of [U / 2, -U / 2]) for (let i = 0; i < 5; i++) for (const sd of [-1, 1]) {   // the crow-steps up each gable
+        const v = sd * (V / 2 + 1.6 - i * 3.5), z = H - 2 + i * rise / 4.6;
+        m.box(eu - 1.3, eu + 1.3, v - 1.9, v + 1.9, z, z + 4.4, st, { zb: H });
+      }
+      m.box(-U / 2 - 0.4, -U / 2 + 2.2, -1.8, 1.8, H + rise - 1, H + rise + 4, st, { zb: H }); m.box(U / 2 - 2.2, U / 2 + 0.4, -1.8, 1.8, H + rise - 1, H + rise + 4, st, { zb: H });
+      m.box(-3, 3, -3, 3, H + rise - 3, H + rise + 7, { k: "planks", c: [110, 86, 60] }, { top: null, zb: H + rise - 3, dec: { v: [{ k: "win", s: 1.6, t: H + rise + 1.5, w: 2.8, h: 4, arch: true }], u: [{ k: "win", s: 1.6, t: H + rise + 1.5, w: 2.8, h: 4, arch: true }] } });   // the fleche, with the guild's bell
+      m.pyramid(-3, 3, -3, 3, H + rise + 7, 15, { k: "slate" }, 1); m.finial(0, 0, H + rise + 22, 2, 6);
+      m.chimney(-U / 2 + 9, -6, H + rise + 2); m.chimney(U / 2 - 11, 6, H + rise - 2);
+      for (const [i, c] of [[168, 52, 46], [52, 84, 138], [196, 158, 60]].entries()) m.box(-U / 2 + 9 + i * 14, -U / 2 + 13 + i * 14, V / 2, V / 2 + 0.5, fl + 0.6, fl + 4.2, { k: "cloth", c }, { top: null });   // the guilds' arms hung along the front
+      doorHood(m, -U / 2 + 25, V / 2 - 1.8, 9, 12.4, { k: "slate" });
+    } else if (id === "markethall") {   // the market hall: an open arcade of stone piers for the stalls, the corn hall above, a hipped roof and a clock turret
+      U = 56; V = 30; const fl = 12, H = 25, st = { k: "stone", c: [170, 160, 140] }, up = { k: "plaster", c: [226, 214, 186], fresh: true }, dark = { k: "flat", c: [46, 40, 36] };
+      m.box(-U / 2 + 3, U / 2 - 3, -V / 2 + 3, V / 2 - 3, 0, fl, dark, { top: null });   // the shade under the hall
+      for (let u = -U / 2; u <= U / 2 - 2.6 + 0.01; u += (U - 2.6) / 6) for (const v of [-V / 2, V / 2 - 2.6]) m.box(u, u + 2.6, v, v + 2.6, 0, fl - 1.6, st, { top: null });   // the piers
+      for (let v = -V / 2 + (V - 2.6) / 3; v < V / 2 - 3; v += (V - 2.6) / 3) for (const u of [-U / 2, U / 2 - 2.6]) m.box(u, u + 2.6, v, v + 2.6, 0, fl - 1.6, st, { top: null });
+      m.box(-U / 2 - 0.4, U / 2 + 0.4, -V / 2 - 0.4, V / 2 + 0.4, fl - 1.6, fl, st, { top: null, zb: 0 });   // the beam they carry
+      m.box(-U / 2, U / 2, -V / 2, V / 2, fl, H, up, { top: null, zb: 0, dec: { v: Array.from({ length: 6 }, (_, i) => awin(4.5 + i * 8.9, fl + 3.5, 4, 7.5)), u: Array.from({ length: 3 }, (_, i) => awin(4.5 + i * 8.6, fl + 3.5, 4, 7.5)) } });
+      m.hip(-U / 2, U / 2, -V / 2, V / 2, H, 13, { k: "slate" }, 2.2);
+      m.box(-4, 4, -4, 4, H + 9, H + 21, { k: "planks", c: [206, 198, 178] }, { top: null, zb: H + 9, dec: { v: [{ k: "clock", s: 1.5, t: H + 13.5, w: 5, h: 5 }], u: [{ k: "clock", s: 1.5, t: H + 13.5, w: 5, h: 5 }] } });   // the clock turret
+      m.pyramid(-4, 4, -4, 4, H + 21, 9, { k: "slate" }, 1.2); m.finial(0, 0, H + 30, 2, 6);
+      const GOODS = [[188, 78, 58], [210, 178, 92], [116, 146, 74], [150, 112, 162], [222, 206, 170]];
+      for (let i = 0; i < 6; i++) { const u = -U / 2 + 4.6 + i * (U - 2.6) / 6; m.box(u, u + 4.6, V / 2 - 7.5, V / 2 - 3.5, 0, 2.6, { k: "planks", c: [118, 90, 62] }, { top: { k: "heap", c: GOODS[(i + variant) % 5] } }); }   // the stalls' boards under the arches
+      for (const [u, v] of [[U / 2 + 4, -4], [U / 2 + 4.5, 2], [U / 2 + 8, -1]]) { m.prism(u, v, 2.3, 2.5, 0, 5, 8, { k: "planks", c: [124, 90, 58] }); m.prism(u, v, 2.62, 2.62, 1.2, 1.6, 8, { k: "flat", c: [60, 52, 46] }); }
+    } else if (id === "college") {   // the college: four ranges of honey stone round a court, the hall at the back with its lantern, a gate tower to the street
+      U = 60; V = 52; const hs = { k: "stone", c: [186, 170, 136] }, sl = { k: "slate" };
+      range(m, -30, 30, -26, -10, 25, hs, sl, "u");
+      range(m, -30, -15, -10, 26, 19, hs, sl, "v");
+      range(m, 15, 30, -10, 26, 19, hs, sl, "v");
+      m.box(-15, 15, -10, 13, 0, 0.5, { k: "flat", c: [112, 132, 82] }, { top: { k: "soil", c: [112, 132, 82] } });   // the court's lawn
+      m.box(-1.2, 1.2, -1, 4, 0.5, 0.9, { k: "flat", c: [170, 160, 140] }, {});
+      range(m, -15, 15, 13, 26, 15, hs, sl, "u");
+      m.box(-6.5, 6.5, 12, 27, 0, 33, hs, { top: { k: "stone", c: mul(hs.c, 0.66) }, dec: { v: [adoor(3, 0, 7, 11), awin(4.3, 17, 4.4, 9)], u: [awin(5.3, 19, 4.4, 8)] } });   // the gate tower
+      crenel(m, sq(-6.5, 6.5, 12, 27), 33, hs, 4.4, 2.6, 3.6);
+      for (const [cu, cv] of [[6.5, 27], [-6.5, 27], [6.5, 12]]) { m.prism(cu, cv, 2.6, 2.6, 20, 38, 8, hs); m.cone(cu, cv, 3.3, 38, 6, 8, sl); }
+      m.box(-0.5, 0.5, 26.9, 27.4, 13, 16, { k: "flat", c: [176, 60, 50] }, {});   // the founder's arms over the gate
+      m.prism(-8, -18, 3.4, 3.4, 33, 41, 8, { k: "planks", c: [214, 206, 186] }); m.cone(-8, -18, 4.4, 41, 9, 8, { k: "flat", c: [112, 132, 122] }); m.finial(-8, -18, 50, 2, 5);   // the hall's lantern, leaded green
+      m.chimney(20, -18, 40); m.chimney(-22.5, 6, 31); m.chimney(22.5, 12, 31);
+    } else if (id === "playhouse") {   // the playhouse: a many-sided timber gallery round an open yard, thatched, the stage house and its flag rising above
+      U = 44; V = 44; const R0 = 20, N = 14, H = 23;
+      const walls = { k: "plaster", c: [232, 224, 204], plinth: 2, pc: C.dstone, fresh: true }, TB = { k: "flat", c: [78, 58, 42] };
+      m.prism(0, 0, R0, R0, 0, H, N, walls, { decs: Array.from({ length: N }, () => [win(3, 4.5, 3, 4), win(3, 15, 3, 4)]) });
+      for (let i = 0; i < N; i++) { const an = i / N * Math.PI * 2 + 0.3, pu = Math.cos(an) * (R0 + 0.1), pv = Math.sin(an) * (R0 + 0.1); m.sbox(pu - 0.6, pu + 0.6, pv - 0.6, pv + 0.6, 2, H - 1, TB, null); }   // the frame: a post at every corner, a rail at each gallery floor
+      for (const z of [11.6, 20.4]) m.prism(0, 0, R0 + 0.25, R0 + 0.25, z, z + 1, N, TB, { sm: null });
+      m.prism(0, 0, R0 + 2, 11.5, H - 1.2, H + 8.5, N, { k: "thatch", c: [176, 150, 100] });
+      m.face(Array.from({ length: N }, (_, i) => { const a = i / N * Math.PI * 2 + 0.3; return [Math.cos(a) * 11.6, Math.sin(a) * 11.6, H + 8.3]; }), { k: "flat", c: [58, 48, 40] }, [0, 0, 0], { nosnow: true, eave: false });   // the yard, open to the sky
+      m.box(-7, 7, -15, -5, H + 2, H + 15, { ...walls, plinth: 0 }, { top: null, zb: H + 2, dec: { v: [win(5.4, H + 8, 3.2, 4)] } });   // the stage house
+      m.gable(-7, 7, -15, -5, H + 15, 7, "u", { k: "thatch", c: [176, 150, 100] }, 2, { k: "plaster", c: C.white });
+      flag(0, -10, H + 22, 13, [188, 50, 44]);
+      m.box(-5.5, 5.5, R0 - 1, R0 + 5, 0, 12, walls, { top: null, dec: { v: [adoor(2, 0, 7, 10)] } });   // the door, under its own little roof
+      m.gable(-5.5, 5.5, R0 - 1, R0 + 5, 12, 6, "v", { k: "thatch", c: [176, 150, 100] }, 1.6, { k: "plaster", c: C.white });
+      m.box(R0 + 1, R0 + 1.6, 6, 12, 3, 9, { k: "cloth", c: [226, 212, 176] }, { top: null });   // a playbill
+    } else if (id === "mint") {   // the mint: a strong house of dark stone, barred and battlemented, its melting-house chimneys behind
+      U = 42; V = 32; const H = 25, st = { k: "stone", c: [134, 128, 120], plinth: 5, pc: [108, 102, 96] };
+      const slit = (s, t) => ({ k: "slit", s, t, w: 1.4, h: 4.6 });
+      m.box(-U / 2, U / 2, -V / 2, V / 2, 0, H, st, { top: { k: "stone", c: mul(st.c, 0.6) }, dec: {
+        v: [adoor(17, 0, 8, 11), slit(6, 5), slit(12, 5), slit(31, 5), slit(37, 5), win(5, 15, 3.4, 4.2), win(13, 15, 3.4, 4.2), win(21, 15, 3.4, 4.2), win(29, 15, 3.4, 4.2), win(36, 15, 3.4, 4.2)],
+        u: [slit(8, 5), slit(16, 5), slit(24, 5), win(6, 15, 3.4, 4.2), win(14.5, 15, 3.4, 4.2), win(23, 15, 3.4, 4.2)] } });
+      const band = { k: "stone", c: [156, 150, 140] };
+      m.box(-U / 2 - 0.9, U / 2 + 0.9, -V / 2 - 0.9, V / 2 + 0.9, H - 3, H, band, { zb: H - 8 });
+      crenel(m, sq(-U / 2 - 0.4, U / 2 + 0.4, -V / 2 - 0.4, V / 2 + 0.4), H, band, 5.4, 3, 4);
+      for (const [cu, cv] of [[U / 2, V / 2], [-U / 2, V / 2], [U / 2, -V / 2]]) { m.prism(cu, cv, 3.6, 3.6, H - 10, H + 6, 8, band); m.cone(cu, cv, 4.6, H + 6, 8, 8, { k: "slate" }); }
+      for (const [cu, cv, h] of [[-9, -7, 20], [4, -8, 16]]) { m.box(cu - 3, cu + 3, cv - 3, cv + 3, H, H + h, { k: "brick" }, { top: { k: "flat", c: [40, 36, 34] }, zb: H }); m.sbox(cu - 3.6, cu + 3.6, cv - 3.6, cv + 3.6, H + h - 1.4, H + h, { k: "flat", c: [96, 86, 74] }); m.chims.push([cu, cv, H + h + 1]); }   // the melting-house stacks
+      m.box(-3.4, 3.4, V / 2, V / 2 + 0.5, 12.6, 19.4, { k: "flat", c: [70, 56, 44] }, {}); m.prism(0, V / 2 + 0.7, 2.6, 2.6, 13.4, 13.9, 10, { k: "flat", c: [214, 178, 76] });   // its sign: a gold coin
+      m.face(Array.from({ length: 10 }, (_, i) => { const a = i / 10 * Math.PI * 2; return [Math.cos(a) * 2.5, V / 2 + 0.56, 16 + Math.sin(a) * 2.5]; }), { k: "flat", c: [214, 178, 76] }, [0, 0, 16], { eave: false, nosnow: true });
+      flag(U / 2 - 8, -V / 2 + 6, H, 15, [52, 70, 122]);
+      for (let i = 0; i < 3; i++) m.box(U / 2 + 2 + (i % 2) * 4.6, U / 2 + 6 + (i % 2) * 4.6, 2 + i * 2.6, 6 + i * 2.6, 0, 3.6, { k: "planks", c: [112, 86, 58] }, { top: { k: "flat", c: [86, 66, 46] } });   // strong-boxes waiting for the cart
+    }
+    m.anchor = [0, (U + V) / 4]; m.U = U; m.V = V;
+    return m;
+  }
+  const CIVIC_IDS = new Set(["guildhall", "markethall", "college", "playhouse", "mint"]);
+  const modelOf = (id, stage, variant) => CIVIC_IDS.has(id) ? civic(id, variant) : id === "church" ? church(stage, variant) : id === "keep" ? castle(stage, variant) : id === "dock" ? dockModel(stage, variant) : id === "mine" ? mineModel(stage, variant) : house(id, variant);
 
   // ---------------------------------------------------------------- a merchant's cart on the road: a horse and a two-wheeled cart
   // built heading +u; turned to any of the four ways along the grid (0 +u, 1 +v, 2 -u, 3 -v)
