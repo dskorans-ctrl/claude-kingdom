@@ -363,8 +363,8 @@ function setKingdom(id) {
   kingdomId = id; localStorage.setItem("kv-kingdom", String(id)); fillKingdoms();
   if (!rawData) return;
   data = paced(applyKingdom(rawData)); qPrev.clear();
-  sceneCache.clear();
-  goTo("overview", "", { reset: true, overlay: `Entering ${curKingdom().name}` });
+  sceneCache.clear(); PROV = 0;
+  goTo("overview", 0, { reset: true, overlay: `Entering ${curKingdom().name}` });
 }
 kingdomEl.addEventListener("change", () => {
   if (kingdomEl.value !== "new") return setKingdom(parseInt(kingdomEl.value, 10));
@@ -513,11 +513,11 @@ const SIM_NAMES = ["website", "notes", "api", "game", "budget", "blog", "scraper
 const REVIEW = [[0, "Market Cross"], [1, "High Street"], [2, "Crescent"], [3, "Winding Lanes"], [4, "Planned Grid"], ["river", "River Town"], ["mountain", "Mountain Town"], ["port", "Port Town"]];
 function simProjects(seed) {
   if (SIM && SIM.review) return REVIEW.map(([style, name], i) => ({ key: `layout-${i}`, name, style, start: 0, perDay: 7.2e6, life: 400, busy: 1, perSession: 3.6e7 }));
-  const r = rngOf(hashInt(seed * 7919 + 13)), n = 12 + r.int(5), out = [];
+  const r = rngOf(hashInt(seed * 7919 + 13)), n0 = 12 + r.int(5), n = Math.max(1, Math.min(120, parseInt(params.get("towns") || "", 10) || n0)), out = [];   // (&towns=45: a kingdom big enough for several provinces)
   for (let i = 0; i < n; i++) {
     const start = i === 0 ? 0 : Math.round(Math.pow(r(), 1.3) * 330), heavy = r();
     const perDay = Math.pow(10, 5.2 + Math.pow(heavy, 3) * 2.8);   // 160K to 100M tokens a working day, most at the low end
-    out.push({ key: `sim-${seed}-${i}`, name: SIM_NAMES[(i + seed * 5) % SIM_NAMES.length], start, perDay, life: 20 + Math.round(r() * 340), busy: 0.3 + r() * 0.6, perSession: Math.pow(10, 6.2 + r() * 1.3) });
+    out.push({ key: `sim-${seed}-${i}`, name: SIM_NAMES[(i + seed * 5) % SIM_NAMES.length] + (i >= SIM_NAMES.length ? " " + (Math.floor(i / SIM_NAMES.length) + 1) : ""), start, perDay, life: 20 + Math.round(r() * 340), busy: 0.3 + r() * 0.6, perSession: Math.pow(10, 6.2 + r() * 1.3) });
   }
   return out.sort((a, b) => a.start - b.start);
 }
@@ -5353,17 +5353,40 @@ const townReach = (() => { const memo = new Map(); return (v) => {   // the room
 // Towns founded before plots were sized for the grown town keep the spots they had then (by a hash of the project's
 // key: [x, y, plot radius]), so they stay where the land, its rivers and its roads were laid round them
 let PINNED = {};   // filled from layout.json (see loadLayout); a new install has none
+// ---- provinces. The land is far wider than one map can hold, so it is shown a province at a time: the home province
+// in the middle (HOME: the land's x from and to; an install whose founded towns already reach further has its own, in
+// layout.json), and beyond it bands PROV_W wide to the east (1, 2, ...) and west (-1, -2, ...). Each is a map of its
+// own (its own world, ground and scene). A town belongs to the province its centre stands in; a new town only takes a
+// plot whose whole grown reach, and its fields, lie inside one province, so no town ever spans a seam.
+const PROV_W = 8400, SEAM_PAD = 100;
+let HOME = [-4200, 4200];
+const provOf = (x) => (x < HOME[0] ? -Math.ceil((HOME[0] - x) / PROV_W) : x >= HOME[1] ? Math.floor((x - HOME[1]) / PROV_W) + 1 : 0);
+const provSpan = (k) => { const m = LAND.ext - 500, s = k === 0 ? HOME : k > 0 ? [HOME[1] + (k - 1) * PROV_W, HOME[1] + k * PROV_W] : [HOME[0] + k * PROV_W, HOME[0] + (k + 1) * PROV_W]; return [Math.max(-m, s[0]), Math.min(m, s[1])]; };
+const inProvince = (p, r) => { const [a, b] = provSpan(provOf(p.x)); return p.x - r * 1.2 - SEAM_PAD >= a && p.x + r * 1.2 + SEAM_PAD <= b; };
+const provName = (k) => (k === 0 ? "Home province" : (Math.abs(k) === 1 ? (k > 0 ? "East" : "West") : (Math.abs(k) === 2 ? "Far " : "Furthest ") + (k > 0 ? "east" : "west")) + " province");
+// how many towns stand in each province; and the next province that holds a town, going west (-1) or east (1) from k
+function provCounts() { const m = new Map(); for (const q of placeVillages(settlementList()).values()) m.set(q.prov, (m.get(q.prov) || 0) + 1); return m; }
+function provNext(k, dir) { let best = null; for (const j of provCounts().keys()) if ((j - k) * dir > 0 && (best == null || (j - best) * dir < 0)) best = j; return best; }
+const provTowns = (k) => { const pl = placeVillages(settlementList()); return settlementList().filter((v) => (pl.get(v.key) || {}).prov === k); };
+// The road from province k on to the next one that way (the next that holds a town) crosses k's edge here (the land's
+// x and y): midway between the mountains and the sea, the same from either side, and for good
+function seamOf(k, dir) {
+  const j = provNext(k, dir); if (j == null) return null;
+  const x = provSpan(k)[dir > 0 ? 1 : 0];
+  return { to: j, x, y: Math.round((landFront(x) + landCoastY(x)) / 2) };
+}
 function placeVillages(list) {
   const order = list.filter((v) => !v.outskirts).sort((a, b) => ((+a.first_active || Infinity) - (+b.first_active || Infinity)) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const reach = order.map((v) => Math.ceil(townReach(v) / 100) * 100);   // in steps, so a town only moves when it outgrows its plot
-  const sig = order.map((v, i) => v.key + "@" + reach[i]).join("|");
+  const sig = order.map((v, i) => v.key + "@" + reach[i]).join("|") + "|" + HOME;
   if (PLACED.sig === sig) return PLACED.map;
   const cands = landSites(), taken = [], map = new Map();
   const free = (c, r) => taken.every((q) => landGd(c, q.p) >= r + q.r + LAND.gap);
+  const freeIn = (c, r) => inProvince(c, r) && free(c, r);   // (a new town: free, and all of it in one province)
 
   let full = false;
   const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
-  for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river) }); }
+  for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river), ...(P[3] ? { kind: P[3] } : {}) }); }
   order.forEach((v, i) => {
     if (full || pin(v)) return;
     // a port takes a plot on the shore, a mountain town one under the peaks, a river town one on a river, if one is free;
@@ -5371,15 +5394,16 @@ function placeVillages(list) {
     const want = styleIntent(v), fits = (q) => want === "port" ? q.coast : want === "mountain" ? q.hill : want === "river" ? q.river && !q.coast && !q.hill : false;
     let c = null;
     if (want === "port" || want === "mountain") {   // right on the shore; as far in under the mountains as a plot goes
-      const ok = cands.filter((q) => fits(q) && free(q.p, reach[i]));
+      const ok = cands.filter((q) => fits(q) && freeIn(q.p, reach[i]));
       c = ok.length ? ok.reduce((b, q) => (want === "port" ? q.sf - q.cost / 40 > b.sf - b.cost / 40 : q.hd + q.cost / 40 < b.hd + b.cost / 40) ? q : b) : null;
-    } else if (want) c = cands.find((q) => fits(q) && free(q.p, reach[i]));
+    } else if (want) c = cands.find((q) => fits(q) && freeIn(q.p, reach[i]));
     const kind = c ? want : null;
-    if (!c) c = cands.find((q) => !q.coast && !q.hill && free(q.p, reach[i]));
+    if (!c) c = cands.find((q) => !q.coast && !q.hill && freeIn(q.p, reach[i]));
     if (!c) { full = true; return; }
     taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river, kind });
   });
   map.unplaced = order.filter((v) => !map.has(v.key)).length;   // the land is full: these have no spot (said on the title)
+  for (const q of map.values()) q.prov = provOf(q.p.x);
   PLACED = { sig, map };
   return map;
 }
@@ -5389,7 +5413,10 @@ function placeVillages(list) {
 // of the generated courses round them. Without it the land is all the seed's own.
 let HAND = null;
 async function loadLayout() {
-  try { const r = await fetch("layout.json", { cache: "no-store" }); if (r.ok) { const j = await r.json(); PINNED = j.pinned || {}; HAND = j.hand || null; } } catch (e) { /* none */ }
+  try { const r = await fetch("layout.json", { cache: "no-store" }); if (r.ok) { const j = await r.json(); PINNED = j.pinned || {}; HAND = j.hand || null;
+    // the home province holds every town founded before there were provinces: as wide as the map was then
+    const xs = Object.values(PINNED).map((q) => q[0]);
+    HOME = Array.isArray(j.home) && j.home.length === 2 ? [+j.home[0], +j.home[1]] : [Math.min(-4200, ...xs.map((x) => x - LAND.res * 1.2 - 1000)), Math.max(4200, ...xs.map((x) => x + LAND.res * 1.2 + 1000))]; } } catch (e) { /* none */ }
 }
 let HANDW = null;
 function landWaters(L) {
@@ -5489,9 +5516,9 @@ function nestle(world, st) {
     if (!world.objects.some((t) => t.type === "tower" && Math.abs(t.x - end.x) < 5 && Math.abs(t.y - 1 - end.y) < 5)) world.objects.push({ type: "tower", kind: o.kind === "fort" ? "stone" : o.kind, tall: o.kind === "fort", x: end.x, y: end.y + 1 });
   }
 }
-function buildOverview(list) {
+function buildOverview(list, prov = 0) {
   const rng = rngOf(20261204), L = landscape(), place = placeVillages(list);
-  list = list.filter((v) => place.has(v.key));
+  list = list.filter((v) => place.has(v.key) && place.get(v.key).prov === prov);   // one province of the land (see provSpan)
   const n = list.length, towns = [], radii = [], big = [], at = list.map((v) => place.get(v.key).p), LW = landWaters(L);
   // a river town only where one of the land's rivers still runs (its channel is no use with the river laid elsewhere)
   const onRiver = (v) => place.get(v.key).river && LW.rivers.some((r) => polyDist(place.get(v.key).p, r.pts) < 200);
@@ -5501,13 +5528,13 @@ function buildOverview(list) {
     towns.push(t); big.push(o.city); radii.push(Math.max(...t.grownPoly.concat(t.grownOuter || [], Object.values(t.grownExits)).map((p) => Math.hypot(p.x / 1.2, p.y / 0.72))));   // (the town as it will be fully grown: the country round it is laid out for that, and stays put)
   });
   // the part of the land on show: round the villages, from the mountains in the north down into the sea
-  let x0 = Math.min(-4200, ...at.map((p) => p.x - LAND.res * 1.2 - 1000)), x1 = Math.max(4200, ...at.map((p) => p.x + LAND.res * 1.2 + 1000)), fr = Infinity, y1 = -Infinity;
+  let [x0, x1] = provSpan(prov), fr = Infinity, y1 = -Infinity;   // (as wide as its province, however many towns stand in it)
   for (let x = x0; x <= x1 + 199; x += 200) { fr = Math.min(fr, landFront(x)); let y = landCoastY(x) - 700; while (seaF(L.sea, V(x, y)) < 1100) y += 50; y1 = Math.max(y1, y); }
   let y0 = Math.min(fr - 650, ...at.map((p) => p.y - LAND.res - 700));
   x0 = Math.floor(x0 / 30) * 30; y0 = Math.floor(y0 / 15) * 15;   // on the mountains' grid
   const O = V(x0, y0), w = Math.round(x1 - x0), hgt = Math.round(y1 - y0), loc = (p) => V(p.x - O.x, p.y - O.y);
   const sea = { ...L.sea, P0: loc(L.sea.P0) };
-  const world = { kind: "overview", w, h: hgt, ground: new Ground(w, hgt, 77, 3), objects: [], glows: [], settlements: [], buildings: 0, blockers: [], sfeet: [], sea, origin: O };
+  const world = { kind: "overview", w, h: hgt, ground: new Ground(w, hgt, 77, 3), objects: [], glows: [], settlements: [], buildings: 0, blockers: [], sfeet: [], sea, origin: O, prov };
   world.ground.sea = sea; world.ground.chunked = true;   // painted and stored square by square (see Ground.chunkInit)
   list.forEach((v, i) => {
     const c = loc(at[i]);
@@ -5891,7 +5918,8 @@ function buildOverview(list) {
   }
   // a road between two towns: the nearest pair of gates first; if that would cross another road, other wiggles and
   // other gates are tried. A road that has to exist (the tree) takes the fewest crossings; an extra one is dropped.
-  function addRoad(a, b, optional) {
+  function addRoad(a, b, optional, ext) {   // (ext: not a town at the far end but the map's edge, see the seam roads)
+    const Sb = ext || S[b], bigB = !ext && big[b], keyB = ext ? ext.key : list[b].key;
     const outw = (st, p) => { const d = GP(V(p.x - st.center.x, p.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return SP(V(GP(p).x + d.x / l * 110, GP(p).y + d.y / l * 110)); };
     // a gate that already has a road out of it: the new road forks off that road a little way out, instead of
     // leaving the gate beside it and braiding across it
@@ -5917,16 +5945,16 @@ function buildOverview(list) {
       return [g, outw(st, g)];
     };
     const gates = [];
-    for (const ea in S[a].gexits) for (const eb in S[b].gexits) gates.push([dist(S[a].gexits[ea], S[b].gexits[eb]), ea, eb]);
+    for (const ea in S[a].gexits) for (const eb in Sb.gexits) gates.push([dist(S[a].gexits[ea], Sb.gexits[eb]), ea, eb]);
     gates.sort((u, v) => u[0] - v[0]);
-    const rw = big[a] && big[b] ? 30 : 26, RWC = 30;   // (its course is worked out the same whatever its width today)
+    const rw = big[a] && bigB ? 30 : 26, RWC = 30;   // (its course is worked out the same whatever its width today)
     let best = null;
     for (let gi = 0; gi < Math.min(3, gates.length) && !(best && best.c === 0); gi++) {
       if (gi > 0 && gates[gi][0] > gates[0][0] * 1.35 + 150) break;   // not a long way round to another gate
-      const ga = S[a].gexits[gates[gi][1]], gb = S[b].gexits[gates[gi][2]];
-      const [pa, qa, ma] = fork(S[a], ga, gb), [pb, qb, mb] = fork(S[b], gb, ga);
+      const ga = S[a].gexits[gates[gi][1]], gb = Sb.gexits[gates[gi][2]];
+      const [pa, qa, ma] = fork(S[a], ga, gb), [pb, qb, mb] = ext ? [gb, gb] : fork(Sb, gb, ga);
       for (let t = 0; t < 5 && !(best && best.c === 0); t++) {
-        const r = rngOf(hashStr([list[a].key, list[b].key].sort().join(">")) + gi * 31 + t * 977);   // the same road between the same two towns, whatever else is built
+        const r = rngOf(hashStr([list[a].key, keyB].sort().join(">")) + gi * 31 + t * 977);   // the same road between the same two towns, whatever else is built
         const pts = bankRoad([pa].concat(ma ? [ma] : [], wanderBetween(qa, qb, r), mb ? [mb] : [], [pb]), RWC), c = crossings(pts);
         if (!best || c < best.c) best = { pts, c, ga, gb, ea: gates[gi][1], eb: gates[gi][2] };
       }
@@ -5935,9 +5963,9 @@ function buildOverview(list) {
     // the course runs gate to gate of the towns as they will be grown; from there each end runs on in to the town as it
     // stands, along the line its street will take (so a growing town only ever takes over the road's last stretch)
     const course = best.pts, lead = (st, e, g, end) => (Math.hypot(end.x - g.x, end.y - g.y) < 1 ? st.approach[e].slice(0, -1) : []);
-    const pts = lead(S[a], best.ea, best.ga, course[0]).concat(course, lead(S[b], best.eb, best.gb, course[course.length - 1]).reverse());
+    const pts = lead(S[a], best.ea, best.ga, course[0]).concat(course, ext ? [] : lead(Sb, best.eb, best.gb, course[course.length - 1]).reverse());
     rcourses.push(course);
-    world.ground.addPath(pts, rw, big[a] && big[b], 1.5); roadPts.push(...pts); roads.push(pts); roadW.push(rw);
+    world.ground.addPath(pts, rw, big[a] && bigB, 1.5); roadPts.push(...pts); roads.push(pts); roadW.push(rw);
     return true;
   }
   // near neighbours get a road of their own, even where the tree joins them the long way round
@@ -5950,6 +5978,25 @@ function buildOverview(list) {
     let clear = true;   // not through a third town
     for (let k = 0; k <= 20 && clear; k++) { const p = V(pa.x + (pb.x - pa.x) * k / 20, pa.y + (pb.y - pa.y) * k / 20); if (S.some((st, i) => i !== a && i !== b && gdist(p, st) < st.radius + 120)) clear = false; }
     if (clear && addRoad(a, b, true)) pairs.push([a, b]);
+  }
+  // ---- the roads on to the next provinces: from the town nearest the seam out to the map's edge and off it, a signpost
+  // by the road there pointing the way on. Travellers leave by it and arrive by it (see Traveller.end)
+  world.seams = [];
+  for (const dir of [-1, 1]) {
+    const sm = n ? seamOf(prov, dir) : null; if (!sm) continue;
+    const E = V(dir > 0 ? w + 60 : -60, sm.y - O.y), ext = { key: "seam:" + dir, center: E, gexits: { e: E }, approach: { e: [E] } };
+    const gateD = (i) => Math.min(...Object.values(S[i].gexits).map((g) => dist(g, E)));
+    const clearTo = (i) => { const g = Object.values(S[i].gexits).reduce((b, q) => (dist(q, E) < dist(b, E) ? q : b)); for (let k = 0; k <= 30; k++) { const p = V(g.x + (E.x - g.x) * k / 30, g.y + (E.y - g.y) * k / 30); if (S.some((st, j) => j !== i && gdist(p, st) < st.radius + 120)) return false; } return true; };
+    const cand = S.map((st, i) => i).filter((i) => !list[i].outskirts && Object.keys(S[i].gexits).length).sort((a, b) => gateD(a) - gateD(b));
+    const a = cand.find(clearTo) ?? cand[0]; if (a == null) continue;
+    addRoad(a, 0, false, ext);
+    const road = roads[roads.length - 1], edge = dir > 0 ? w : 0; road.off = true;   // (its last point lies off the map)
+    let k = road.length - 1; while (k > 1 && Math.abs(road[k].x - edge) < 210) k--;
+    const q0 = road[k], q1 = road[k + 1], ql = Math.hypot(q1.x - q0.x, (q1.y - q0.y) * 2) || 1, nx = -(q1.y - q0.y) * 2 / ql, ny = (q1.x - q0.x) / ql, sd = ny < 0 ? -1 : 1;   // on the verge, the near side of the road
+    const q = V(Math.round(q0.x + nx * sd * 27), Math.round(q0.y + ny * sd * 27 / 2));
+    const sign = { type: "prop", kind: "signpost", seed: 0, rot: dir > 0 ? "" : "v", x: q.x, y: q.y + 2, px: q.x, py: q.y, label: "To the " + provName(sm.to).toLowerCase(), dir };
+    world.objects.push(sign); world.blockers.push({ x: q.x - 14, y: q.y - 12, w: 28, h: 24 });
+    world.seams.push({ dir, to: sm.to, road, sign });
   }
   // a bridge wherever a road meets the water
   bridgeRP = roadPts;
@@ -6004,7 +6051,8 @@ function buildOverview(list) {
   const mills = planMills(world, K, S);
   world.camps = []; world.lodges = []; world.pens = [];
   for (const i of order) townOutposts(world, K, S[i], list[i], O);
-  addHomesteads(world, S, waters, roadPts, (data.outskirts && data.outskirts.loose) || [], O, place, K);
+  { const provs = [...new Set([...place.values()].map((q) => q.prov))].sort((p, q) => p - q), pi = provs.indexOf(prov), loose = (data.outskirts && data.outskirts.loose) || [];   // the homesteads out in the wilds, shared out among the provinces that hold towns
+    addHomesteads(world, S, waters, roadPts, provs.length < 2 ? loose : loose.filter((row) => (hashStr(String(row[0])) >>> 0) % provs.length === pi), O, place, K); }
   addLivestock(world, S, waters, roadPts);
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts, K);
   const wbox = waters.map((wt) => { const xs = wt.pts.map((p) => p.x), ys = wt.pts.map((p) => p.y); return [Math.min(...xs) - 80, Math.min(...ys) - 80, Math.max(...xs) + 80, Math.max(...ys) + 80]; });
@@ -6125,6 +6173,7 @@ class Traveller {
   take(pts, from) { this.pts = pts; this.dir = from === 0 ? 1 : from > 0 ? -1 : (this.rng() < 0.5 ? 1 : -1); this.i = from === 0 ? 0 : from > 0 ? pts.length - 1 : 0; }
   update(dt, roads) {
     if (this.wait > 0) { this.wait -= dt; return; }
+    this.gone = false;
     const j = this.i + this.dir, t = this.pts[j];
     if (!t) { this.end(roads); return; }
     const dx = t.x - this.x, dy = t.y - this.y, d = Math.hypot(dx, dy), step = this.speed * dt;
@@ -6134,6 +6183,9 @@ class Traveller {
   }
   end(roads) {   // at the end of a road: rest a while, then go on along another that starts here, or turn back
     this.wait = onBridgeDeck(this.x, this.y) ? 0 : this.rng.range(2, 7);   // never a halt out on a bridge
+    if (this.pts.off && this.dir > 0 && !this.inTown) {   // off the map's edge, on into the next province: after a while another comes in from there
+      this.gone = true; this.wait = this.rng.range(3, 12); this.dir = -1; this.cart = this.rng() < 0.4; this.load = this.rng.int(6); this.row = this.rng.int(18); this.speed = this.cart ? 19 : 24; return;
+    }
     const here = V(this.x, this.y), next = [];
     for (const r of roads) { if (r === this.pts) continue; if (dist(r[0], here) < 90) next.push([r, 0]); else if (dist(r[r.length - 1], here) < 90) next.push([r, 1]); }
     if (this.inTown) {   // through the town: out at a gate straight onto the road there; in the square a rest, then back the way it came
@@ -6266,8 +6318,9 @@ class Villager {
 // ------------------------------------------------------------ app state
 const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 const ui = { t1: document.getElementById("t1"), t2: document.getElementById("t2"), clock: document.getElementById("clock"), info: document.getElementById("info"),
-  back: document.getElementById("back"), hint: document.getElementById("hint"), labels: document.getElementById("labels") };
+  back: document.getElementById("back"), hint: document.getElementById("hint"), labels: document.getElementById("labels"), pw: document.getElementById("pw"), pe: document.getElementById("pe") };
 let world = null, mode = "overview", villageKey = "", sig = "";
+let PROV = 0;   // the province on show (see provSpan)
 const cam = { x: 0, y: 0, zoom: 1, target: 1, ax: 0, ay: 0, awx: 0, awy: 0 };
 const villagers = new Map();   // settlement key -> Villager[]
 const camMemory = {};
@@ -6409,7 +6462,8 @@ function worldSignature(m = mode, k = villageKey) {
   const town = (v) => { const plan = planBuildings(v);   // the centre's terraces grow with the tokens (and with them, in the end, the outer wall)
     const tk = +v.tokens || 0, o = townOpts(v, plan), wall = [WALL_AT, OUTER_AT, OUTER_STONE_AT, FORT_AT].filter((t) => tk >= t).length;   // (the wall stages, parks and boulevards come with tokens too)
     return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(o.density * 40) + ":" + wall + (o.parks || 0) + (o.boulevard ? "b" : "") + o.civics.length + (o.fountains ? "f" : ""); };
-  if (m === "overview") return settlementList().map((v) => `${v.key}:${v.name}:${town(v)}`).join(";");
+  if (m === "overview") { const p = typeof k === "number" ? k : PROV;   // one province: its own towns, and whether a road leads on either way
+    return provTowns(p).map((v) => `${v.key}:${v.name}:${town(v)}`).join(";") + (provCounts().size > 1 ? "|" + p + ":" + [-1, 1].map((d) => provNext(p, d) ?? "").join("/") + ":" + provCounts().size : ""); }
   const v = findVillage(k); return v ? town(v) : "";
 }
 // ---- loading: a scene (world, ground, every sprite) is built in slices, giving the page back between them, and kept.
@@ -6428,7 +6482,7 @@ function loader(show, p, text) {
   loaderEl.style.display = show ? "flex" : "none";
   if (show) { loaderBar.style.width = `${Math.round(p * 100)}%`; if (text) loaderText.textContent = text; }
 }
-const sceneKey = (m, k) => (m === "overview" ? "__overview__" : k);
+const sceneKey = (m, k) => (m === "overview" ? "__overview__" + (typeof k === "number" ? k : PROV) : k);
 let lastSeason = null;
 // ---- graphics memory. The map's pictures are thousands of canvases; when the browser runs short of graphics memory it
 // throws whole canvases away (they come back blank), and the map shows as bare colour with only the lamps lit. So the
@@ -6467,7 +6521,7 @@ async function buildScene(m, k, progress) {
   const mark = (x) => { (window.loadTimes = window.loadTimes || {})[x] = Math.round(performance.now()); };   // for checking load speed
   mark("start");
   let W;
-  if (m === "overview") W = buildOverview(settlementList());
+  if (m === "overview") W = buildOverview(settlementList(), typeof k === "number" ? k : PROV);
   else { const v = findVillage(k); if (!v) return null; W = buildVillage(v); }
   W.objects.sort((a, b) => (a.sort ?? a.y) - (b.sort ?? b.y));
   W.sig = sg; W.mode = m; W.vkey = k;
@@ -6522,6 +6576,17 @@ function snapshot() {
   const c = document.createElement("canvas"); c.width = cv.width; c.height = cv.height; c.getContext("2d").drawImage(cv, 0, 0);
   fade = { c, t: performance.now() };
 }
+// the camera set to show a whole map: its towns, all of them in view (not too far out for a single small one)
+function frameAll(W) {
+  if (W.settlements && W.settlements.length) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s2 of W.settlements) { const r = s2.radius || 200; x0 = Math.min(x0, s2.center.x - r); x1 = Math.max(x1, s2.center.x + r); y0 = Math.min(y0, s2.center.y - r / 2 - 120); y1 = Math.max(y1, s2.center.y + r / 2); }
+    const vs = viewSize(); cam.x = (x0 + x1) / 2; cam.y = (y0 + y1) / 2;
+    cam.zoom = cam.target = Math.max(0.12, zoomFloor(W), Math.min(0.7, vs.x / (x1 - x0 + 240), vs.y / (y1 - y0 + 200)));
+  } else { cam.x = W.w / 2; cam.y = W.h / 2; cam.zoom = cam.target = 0.25; }
+}
+// as far out as a map is shown: never so far that the screen is wider than the map (a province is narrower than the old map was)
+const zoomFloor = (W = world) => (W && W.kind === "overview" ? Math.min(0.25, viewSize().x / (W.w - 180)) : 0);
 // show a scene: the camera carried over so the same spot stays under the cursor (or as it was left)
 function swapTo(W, m, k, how = {}) {
   const from = world, fromMode = mode;
@@ -6530,6 +6595,7 @@ function swapTo(W, m, k, how = {}) {
     const dx = from.origin.x - W.origin.x, dy = from.origin.y - W.origin.y; cam.x += dx; cam.y += dy; cam.awx += dx; cam.awy += dy;
   }
   mode = m;
+  if (m === "overview") PROV = W.prov || 0;
   world = W; sig = W.sig;
   if (W.season && W.season !== lastSeason) {   // a new season on show: the pictures of the old one go
     lastSeason = W.season; A3.purge(W.season, season());
@@ -6551,12 +6617,7 @@ function swapTo(W, m, k, how = {}) {
   if (!from || how.reset) {   // the first scene (or a new kingdom): where the address or the screenshot parameters say, else the whole map or the town asked for
     const st = pendingFocus && W.settlements.find((s2) => s2.key === pendingFocus);
     if (st) { cam.x = st.center.x; cam.y = st.center.y - 30; cam.zoom = cam.target = townZoom(st); }
-    else if (W.settlements && W.settlements.length) {   // the towns, all of them in view (not too far out for a single small one)
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const s2 of W.settlements) { const r = s2.radius || 200; x0 = Math.min(x0, s2.center.x - r); x1 = Math.max(x1, s2.center.x + r); y0 = Math.min(y0, s2.center.y - r / 2 - 120); y1 = Math.max(y1, s2.center.y + r / 2); }
-      const vs = viewSize(); cam.x = (x0 + x1) / 2; cam.y = (y0 + y1) / 2;
-      cam.zoom = cam.target = Math.max(0.12, Math.min(0.7, vs.x / (x1 - x0 + 240), vs.y / (y1 - y0 + 200)));
-    } else { cam.x = W.w / 2; cam.y = W.h / 2; cam.zoom = cam.target = 0.25; }
+    else frameAll(W);
     pendingFocus = "";
     if (params.has("zoom")) cam.zoom = cam.target = parseFloat(params.get("zoom"));
     if (params.has("cx")) { cam.x = parseFloat(params.get("cx")); cam.y = parseFloat(params.get("cy")); }   // fixed camera for screenshots
@@ -6567,7 +6628,7 @@ function swapTo(W, m, k, how = {}) {
 // go to a scene; the one on show stays (and can still be zoomed and panned) until the new one is ready
 async function goTo(m, k, how = {}) {
   const token = ++navToken, first = !world || !!how.overlay;
-  const title = m === "overview" ? "the kingdom" : (findVillage(k) || {}).name || "the village";
+  const title = m === "overview" ? (typeof k === "number" && k ? "the " + provName(k).toLowerCase() : "the kingdom") : (findVillage(k) || {}).name || "the village";
   if (first) { loader(true, 0.03, how.overlay || `Surveying ${title}`); await pause(); await pause(); }
   building = first;
   const W = await sceneFor(m, k, first ? (p, t) => loader(true, p, t) : null);
@@ -6592,14 +6653,16 @@ async function settle() {
 }
 // the scene on show has changed (new data, or the season): build it again in the background and swap it in in place
 async function rebuild(opts = {}) {
-  const token = ++buildToken, m = "overview", k = "";
+  if (!world) PROV = bootProvince();   // the first scene: the province the address names
+  else if (PROV && !provCounts().has(PROV)) PROV = 0;   // (its last town gone: home again)
+  const token = ++buildToken, m = "overview", k = PROV;
   if (!world) return goTo(m, k);
   if (opts.overlay) { loader(true, 0.03, "Changing the season"); await pause(); }
   sceneCache.delete(sceneKey(m, k));
   building = true;
   const W = await sceneFor(m, k, opts.overlay ? (p, t) => loader(true, p, t) : null);
   building = false;
-  if (token !== buildToken || !W) { loader(false); return; }
+  if (token !== buildToken || !W || k !== PROV) { loader(false); return; }   // (or the province was left meanwhile)
   swapTo(W, m, k, { keepCam: true, fade: !!opts.overlay });
   if (opts.overlay) { loader(true, 1, "Lighting the lamps"); await settle(); }   // a new season: every sprite is drawn afresh, so the cover stays until they are
   if (token === buildToken) loader(false);
@@ -6650,8 +6713,27 @@ function flyTo(x, y, z) {
   if (Math.abs(cam.zoom - z) < 0.001) { cam.x = x; cam.y = y; clampCam(); }
 }
 function showOverview() { flyTo(cam.x, cam.y, 0.25); }
+// the province to open on: the one the town in the address stands in, else the one the address names (#p=1&v=key)
+let HASH0 = null;
+const readHash = () => ({ p: parseInt((location.hash.match(/[#&]p=(-?\d+)/) || [])[1] || "0", 10) || 0, v: decodeURIComponent((location.hash.match(/[#&]v=([^&]+)/) || [])[1] || "") });
+function bootProvince() { const h = HASH0 || readHash(), pv = h.v ? provOfTown(h.v) : null; return pv != null ? pv : provCounts().has(h.p) ? h.p : 0; }
+addEventListener("hashchange", () => { const h = readHash(); if (!world) return; if (h.v && findVillage(h.v)) enterVillage(h.v); else if (h.p !== PROV) goProvince(h.p); });
+// ---- from province to province: the arrows at the screen's edges, PageUp and PageDown, or a town asked for by name.
+// The neighbour is built (or brought back) behind the map on show and cross-faded in, its towns all in view
+let provBusy = false;
+async function goProvince(k, focus) {
+  if (k == null || provBusy || !world) return;
+  if (k === PROV) { if (focus) enterVillage(focus); return; }
+  if (!provCounts().has(k)) return;
+  provBusy = true; refreshUI();
+  try { await goTo("overview", k, { place: (W) => { const st = focus && W.settlements.find((s2) => s2.key === focus); cam.ax = viewSize().x / 2; cam.ay = viewSize().y / 2;
+    if (st) { cam.x = st.center.x; cam.y = st.center.y - 30; cam.zoom = cam.target = townZoom(st); } else frameAll(W); cam.awx = cam.x; cam.awy = cam.y; } }); }
+  finally { provBusy = false; trackFocus(true); refreshUI(); }
+}
+const provOfTown = (key) => { const q = placeVillages(settlementList()).get(key); return q ? q.prov : null; };
 function enterVillage(key) {
   const st = world && world.settlements.find((s2) => s2.key === key);
+  if (!st && world && provOfTown(key) != null && provOfTown(key) !== PROV) return goProvince(provOfTown(key), key);   // it stands in another province
   if (!st) { pendingFocus = key; return; }
   flyTo(st.center.x, st.center.y - 30, Math.max(cam.target, townZoom(st)));
 }
@@ -6717,11 +6799,11 @@ window.kvSharpen = async (r) => {
   while (W.patches.size > Math.max(PATCH_KEEP, chunksOver(W, r).length)) { let old = null; for (const P of W.patches.values()) if (!meets(P, r) && (!old || P.used < old.used)) old = P; if (!old) break; W.patches.delete(old.key); }
   return true;
 };
-function trackFocus() {
+function trackFocus(force) {
   const st = cam.zoom >= 0.9 ? townAt(V(cam.x, cam.y), 250) : null, k = st && findVillage(st.key) ? st.key : "";
-  if (k === villageKey) return;
+  if (k === villageKey && force !== true) return;
   villageKey = k;
-  const h0 = k ? "#v=" + encodeURIComponent(k) : "";
+  const h0 = [PROV ? "p=" + PROV : "", k ? "v=" + encodeURIComponent(k) : ""].filter(Boolean).join("&").replace(/^(?=.)/, "#");   // the address remembers the province, and the town
   if ((location.hash || "") !== h0) history.replaceState(null, "", location.pathname + location.search + h0);
   refreshUI();
 }
@@ -6734,7 +6816,7 @@ function refreshUI() {
   if (!villageKey) {
     ui.t1.textContent = /^Kingdom \d+$/.test(curKingdom().name) ? "The Kingdom of Claude" : curKingdom().name;
     const np = (PLACED && PLACED.map && PLACED.map.unplaced) || 0;
-    ui.t2.textContent = `${data.villages.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}${np ? `  ·  ${np} with no room on the map` : ""}`;
+    ui.t2.textContent = `${provCounts().size > 1 ? provName(PROV) + "  ·  " : ""}${data.villages.length} villages  ·  ${live} live session${live === 1 ? "" : "s"}${np ? `  ·  ${np} with no room on the map` : ""}`;
     ui.t2.className = live > 0 ? "live" : "";
     ui.info.style.display = "none"; ui.back.style.display = "none";
     ui.hint.textContent = "Zoom in on a village (or click it) to enter  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
@@ -6758,8 +6840,26 @@ function refreshUI() {
     ui.info.style.display = "block"; ui.back.style.display = "block";
     ui.hint.textContent = "Zoom out (or Esc) for the kingdom map  ·  drag to pan  ·  scroll to zoom  ·  F5 season  ·  F6 time of day";
   }
-  syncLabels();
+  syncLabels(); syncProvinces();
 }
+// the arrows at the left and right of the screen: one shows only when a province that way holds a town, says how many
+// towns lie that way, and lists them (each name goes straight to its town)
+function syncProvinces() {
+  const pl = world ? placeVillages(settlementList()) : null;
+  for (const [el, dir] of [[ui.pw, -1], [ui.pe, 1]]) {
+    if (!el) continue;
+    const to = pl ? provNext(PROV, dir) : null;
+    el.hidden = to == null; if (to == null) continue;
+    const there = settlementList().filter((v) => pl.has(v.key) && (pl.get(v.key).prov - PROV) * dir > 0).sort((a, b) => (pl.get(a.key).p.x - pl.get(b.key).p.x) * dir);
+    const n = there.length, go = el.querySelector(".go"), list = el.querySelector(".towns"), text = `${n} town${n === 1 ? "" : "s"} ${dir > 0 ? "east" : "west"}`;
+    if (go.lastChild.textContent !== text) go.lastChild.textContent = text;
+    go.title = `${provName(to)} (${dir > 0 ? "PageDown" : "PageUp"})`; go.setAttribute("aria-label", `${text}: go to the ${provName(to).toLowerCase()}`);
+    el.classList.toggle("busy", provBusy);
+    const key = there.map((v) => v.key + ":" + v.name).join("|");
+    if (list._key !== key) { list._key = key; list.textContent = ""; for (const v of there.slice(0, 12)) { const b = document.createElement("button"); b.textContent = v.name; b.dataset.key = v.key; list.appendChild(b); } if (n > 12) { const m = document.createElement("span"); m.textContent = `and ${n - 12} more`; list.appendChild(m); } }
+  }
+}
+for (const [el, dir] of [[ui.pw, -1], [ui.pe, 1]]) if (el) el.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; b.blur(); if (b.dataset.key) enterVillage(b.dataset.key); else goProvince(provNext(PROV, dir)); });
 // a long line of the panel, broken over as many rows as it needs
 function wrapRow(k, text, w = 34) {
   const out = []; let line = "";
@@ -6872,14 +6972,15 @@ let wheelLock = 0;
 function stepZoom(dir, sx, sy) {
   const now = performance.now(); if (now - wheelLock < 140) return; wheelLock = now;
   let i = STEPS.indexOf(cam.target); if (i < 0) { i = 0; STEPS.forEach((z, j) => { if (Math.abs(Math.log(z / cam.target)) < Math.abs(Math.log(STEPS[i] / cam.target))) i = j; }); }   // from a zoom set elsewhere: the nearest step
-  i = Math.min(STEPS.length - 1, Math.max(0, i + dir)); if (STEPS[i] === cam.target) return;
+  i = Math.min(STEPS.length - 1, Math.max(0, i + dir)); const z = Math.max(STEPS[i], zoomFloor()); if (z === cam.target) return;
   const wpt = screenToWorld(sx, sy);
-  cam.target = STEPS[i]; cam.ax = sx; cam.ay = sy; cam.awx = wpt.x; cam.awy = wpt.y;
+  cam.target = z; cam.ax = sx; cam.ay = sy; cam.awx = wpt.x; cam.awy = wpt.y;
 }
 const keys = new Set();
 addEventListener("keydown", (e) => {
   if (e.code === "Space" && SIM && SIM.test && !e.repeat && !/INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); testPause(); }
   keys.add(e.key);
+  if ((e.key === "PageUp" || e.key === "PageDown") && !/INPUT|SELECT|TEXTAREA/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); if (!e.repeat) goProvince(provNext(PROV, e.key === "PageUp" ? -1 : 1)); }   // the province to the west, to the east (the arrow keys pan)
   if (e.key === "Escape" && villageKey) showOverview();
   if (e.key === "F5") { e.preventDefault(); setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings)
   if (e.key === "F6") { e.preventDefault(); const t = ["morning", "day", "evening", "night"], i = settings.time === "lock" ? t.indexOf(settings.timeLock) : -1; setSettings(i === t.length - 1 ? { time: "match" } : { time: "lock", timeLock: t[i + 1] }); }
@@ -7196,6 +7297,13 @@ class Tiles {
 }
 
 // the sprite for an object in a season (built on first use, then cached)
+// the words on a signpost at a province's edge, on a little board above it (read once you are close enough)
+function signLabel(g, o) {
+  g.save(); g.font = "7px Palatino, Georgia, serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  const tw = g.measureText(o.label).width + 8, x = o.px, y = o.py - 36;
+  g.fillStyle = "rgba(42,33,24,.9)"; g.strokeStyle = "#8a6a3a"; g.lineWidth = 0.8; g.beginPath(); g.rect(x - tw / 2, y - 5.5, tw, 11); g.fill(); g.stroke();
+  g.fillStyle = "#d9b56a"; g.fillText(o.label, x, y + 0.5); g.restore();
+}
 function spriteFor(o, ss) {
   ss = seasonKey();   // (through a turn of the season: that day's own pictures)
   return o.type === "forest" ? (o.lone ? A3.tree(o.n % 12, ss) : A3.grove(o.n % 10, ss))
@@ -7247,7 +7355,7 @@ function draw(dt, dpr, vs) {
     for (const vg of arr) { vg.update(dt); if (vg.inside) continue; list.push({ type: "villager", vg, y: vg.y, x: vg.x }); }
   }
   if (!world.travellers) world.travellers = travellersFor(world);
-  for (const tr of world.travellers) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
+  for (const tr of world.travellers) { tr.update(dt, world.roads); if (!tr.gone && tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
   // and closer in, a few more on the roads round what is in view: they set out just off screen and walk in
   if (world.kind === "overview" && cam.zoom > 0.45 && world.roads && world.roads.length) {
     world._lt = world._lt || []; world._ltT = (world._ltT || 0) - dt;
@@ -7262,7 +7370,7 @@ function draw(dt, dpr, vs) {
         if (inR(tr) && !inV(tr)) world._lt.push(tr);
       }
     }
-    for (const tr of world._lt) { tr.update(dt, world.roads); if (tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
+    for (const tr of world._lt) { tr.update(dt, world.roads); if (!tr.gone && tr.x > view.x && tr.x < view.x + view.w && tr.y > view.y && tr.y < view.y + view.h) list.push({ type: "traveller", tr, x: tr.x, y: tr.y }); }
   }
   // the wild animals: all of them live all the time (so a hunt goes on out of sight), drawn where in view and close enough
   if (world.kind === "overview" && !window.kvPlain) {
@@ -7334,6 +7442,7 @@ function draw(dt, dpr, vs) {
       const sp = spriteOf(o); if (!sp) continue;
       const [x, y] = at(o, sp);
       drawGreen(ctx, o, sp, x, y);
+      if (o.label && cam.zoom >= 0.45) signLabel(ctx, o);
     } else if (o.type === "lamp") {
       drawLamp(ctx, o, ss);
     } else if (o.type === "campfire") {
@@ -8305,8 +8414,9 @@ async function poll() {
   if (SIM) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
   testInit();
   await Promise.all([A3.loadTextures("assets/gen/").catch(() => false), loadAnimals().catch(() => false)]);   // the painted textures and trees; without them the drawn ones are used
+  HASH0 = readHash();
   await poll();
-  const hk = decodeURIComponent((location.hash.match(/v=([^&]+)/) || [])[1] || "");
+  const hk = HASH0.v;
   if (hk && findVillage(hk)) pendingFocus = hk;
   if (!world) rebuild();
   setInterval(poll, SIM ? 1000 : 3000);

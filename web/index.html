@@ -41,6 +41,18 @@
   #info { top: 14px; right: 16px; font-size: 15px; white-space: pre; font-variant-numeric: tabular-nums; display: none; }
   #back { bottom: 16px; left: 16px; font: inherit; font-size: 16px; color: var(--ink); cursor: pointer; display: none; }
   #back:hover { color: var(--gold); background: rgba(90,68,38,.95); }
+  .prov { position: fixed; top: 50%; transform: translateY(-50%); z-index: 4; }
+  .prov[hidden] { display: none; }
+  #pw { left: 12px; } #pe { right: 12px; }
+  #pw .towns { left: 0; align-items: flex-start; } #pe .towns { right: 0; align-items: flex-end; }
+  .prov button { font: inherit; color: var(--ink); background: var(--parch); border: 1px solid var(--edge); border-radius: 3px; cursor: pointer; }
+  .prov button:hover { color: var(--gold); background: rgba(90,68,38,.95); }
+  .prov .go { border-width: 2px; padding: 8px 10px 9px; font-size: 13px; line-height: 1.25; text-align: center; }
+  .prov .go b { display: block; font-weight: normal; font-size: 26px; line-height: 1; color: var(--gold); margin-bottom: 3px; }
+  .prov.busy .go { opacity: .6; cursor: progress; }
+  .prov .towns { display: none; position: absolute; top: 100%; padding-top: 3px; flex-direction: column; gap: 2px; font-size: 12px; color: #c9b48a; text-shadow: 0 0 3px #000; white-space: nowrap; }   /* (hung below the arrow, so the arrow never moves under the pointer) */
+  .prov:hover .towns, .prov:focus-within .towns { display: flex; }
+  .prov .towns button { font-size: 12px; padding: 1px 7px 2px; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #hint { position: fixed; right: 16px; bottom: 10px; font-size: 13px; color: rgba(255,255,255,.9); text-shadow: 0 0 3px #000, 0 0 3px #000; }
   #labels { position: fixed; inset: 0; pointer-events: none; }
   .tag { position: absolute; transform: translate(-50%, -100%); background: var(--parch); border: 2px solid var(--edge);
@@ -105,6 +117,8 @@
 <div id="title" class="panel"><h1 id="t1">The Kingdom of Claude</h1><div id="t2"></div><div id="clock"></div></div>
 <div id="info" class="panel"></div>
 <button id="back" class="panel">&#9664;&nbsp; Kingdom map</button>
+<div id="pw" class="prov" hidden><button class="go"><b>&#9664;&#xFE0E;</b><span></span></button><div class="towns"></div></div>
+<div id="pe" class="prov" hidden><button class="go"><b>&#9654;&#xFE0E;</b><span></span></button><div class="towns"></div></div>
 <div id="hint"></div>
 <script src="art3d.js"></script>
 <script src="village.js"></script>

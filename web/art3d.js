@@ -2083,7 +2083,7 @@ const A3 = (() => {
     return m;
   }
   const PROP_FULL = new Set(["stall", "well", "reeds", "laundry", "fence", "cart", "fountain", "cross", "statue"]);   // props already drawn at full size
-  const PROP_BIG = { fountain: 1.55, cross: 1.6, statue: 1.75, well: 1.4, maypole: 1.25 };   // the centrepieces of the squares, drawn to hold the eye
+  const PROP_BIG = { fountain: 1.55, cross: 1.6, statue: 1.75, well: 1.4, maypole: 1.25, signpost: 2 };   // the centrepieces of the squares, drawn to hold the eye
   function propModel(kind, seed) {
     const m = new Model(950 + seed), r = (k) => hash(seed * 13 + k, 9);
     if (kind === "woodpile") {           // split logs stacked under a little lean-to
@@ -2248,6 +2248,11 @@ const A3 = (() => {
         const fall = [[top[0] - px, top[1] - py, top[2]], [top[0] + px, top[1] + py, top[2]], [bot[0] + px, bot[1] + py, bot[2]], [bot[0] - px, bot[1] - py, bot[2]]];
         m.face(fall, { k: "water", c: [168, 204, 214], fall: 1 }, [ux * 2, uy * 2, 6], { nosnow: true, noshadow: true, abs: true });
       }
+    } else if (kind === "signpost") {    // a fingerpost at a province's edge: an oak post on a stone, one board pointing the way on
+      m.prism(0, 0, 2.2, 1.9, 0, 1, 8, { k: "stone", c: [150, 142, 128] });
+      m.box(-0.55, 0.55, -0.55, 0.55, 1, 15, { k: "planks", c: [104, 80, 56] }, {});
+      m.box(-0.4, 7, -0.75, -0.55, 10.6, 13.6, { k: "planks", c: [196, 170, 120] }, {}); m.box(7, 8.2, -0.75, -0.55, 11.3, 12.9, { k: "planks", c: [196, 170, 120] }, {}); m.box(8.2, 9.2, -0.75, -0.55, 11.8, 12.4, { k: "planks", c: [196, 170, 120] }, {});
+      m.cone(0, 0, 1, 15, 1.2, 4, { k: "flat", c: [84, 64, 46] });
     } else if (kind === "cross") {       // a market cross on its steps
       m.prism(0, 0, 5.6, 5.6, 0, 1.3, 8, { k: "stone", c: [156, 148, 132] }); m.prism(0, 0, 3.8, 3.8, 1.3, 2.6, 8, { k: "stone", c: [164, 156, 140] });
       m.box(-0.8, 0.8, -0.8, 0.8, 2.6, 16, { k: "stone", c: [170, 162, 146] }, {});
