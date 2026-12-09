@@ -1476,7 +1476,7 @@ const A3 = (() => {
   function wallModel(pa, pb, kind) {
     // built from the segment's start, so every equal segment of a wall shares one sprite
     const m = new Model(Math.round((pb.x - pa.x) * 3 + (pb.y - pa.y))), A = [0, 0], B = UV({ x: pb.x - pa.x, y: pb.y - pa.y }), du = B[0] - A[0], dv = B[1] - A[1], L = Math.hypot(du, dv) || 1;
-    const ex = [du / L, dv / L], nx = [-dv / L, du / L], T = kind === "wood" ? 2.2 : 3.4, Hh = kind === "wood" ? 20 : 24;
+    const ex = [du / L, dv / L], nx = [-dv / L, du / L], T = kind === "wood" ? 2.2 : kind === "fort" ? 4.6 : 3.4, Hh = kind === "wood" ? 20 : kind === "fort" ? 33 : 24;   // (a fortress wall: higher, thicker, darker stone)
     const quad = (s0, s1, o0, o1, z0, z1, mat, top, dec) => {
       const P = (s, o, z) => [A[0] + ex[0] * s + nx[0] * o, A[1] + ex[1] * s + nx[1] * o, z], c = P((s0 + s1) / 2, (o0 + o1) / 2, (z0 + z1) / 2);
       m.face([P(s0, o0, z0), P(s1, o0, z0), P(s1, o0, z1), P(s0, o0, z1)], mat, c, { zb: z0, eave: false, dec });
@@ -1497,7 +1497,7 @@ const A3 = (() => {
       }
     } else {   // stone curtain wall with a walkway and merlons
       // weathered ashlar in a warm grey, a sloping plinth at the foot, a dripstone under the battlements, arrow slits and the odd buttress
-      const sc = mix([150, 142, 126], [158, 146, 122], hash(Math.round(L), 3)), st = { k: "stone", c: sc }, dk = { k: "stone", c: mul(sc, 0.78) };
+      const sc = kind === "fort" ? mix([122, 118, 110], [132, 124, 110], hash(Math.round(L), 3)) : mix([150, 142, 126], [158, 146, 122], hash(Math.round(L), 3)), st = { k: "stone", c: sc }, dk = { k: "stone", c: mul(sc, 0.78) };
       const slits = L > 8 ? [{ k: "slit", s: L / 2 - 0.9, t: Hh - 12, w: 1.8, h: 6.5 }] : [];
       quad(0, L, -T, T, 0, Hh, st, { k: "stone", c: C.dstone }, slits);
       quad(0, L, -T - 2, T + 2, 0, 3.2, dk, { k: "stone", c: mul(sc, 0.72) });            // the plinth, stepped out

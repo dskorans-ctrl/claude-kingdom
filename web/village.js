@@ -391,13 +391,14 @@ function testInit() {
   if (!SIM || !SIM.test) return;
   document.title = "Test · Kingdom Village";
   testEl = document.createElement("div"); testEl.id = "testbar"; testEl.className = "panel";
-  testEl.innerHTML = `<b>Test kingdom</b> <span id="tclock"></span><div class="row"><button id="tgo"></button>${TEST_RATES.map(([r, l]) => `<button data-r="${r}" title="${l === "1×" ? "real time" : "kingdom time per real second"}">${l}</button>`).join("")}<button id="tnew" title="Start again with other projects">New</button></div><div class="tip">Space pauses everything, for pictures</div>`;
+  testEl.innerHTML = `<b>${SIM.review ? "Layout review" : "Test kingdom"}</b> <span id="tclock"></span><div class="row"><button id="tgo"></button>${TEST_RATES.map(([r, l]) => `<button data-r="${r}" title="${l === "1×" ? "real time" : "kingdom time per real second"}">${l}</button>`).join("")}<button id="tend" title="Jump to the end of the year: everything built">⏭ Built</button><button id="tnew" title="${SIM.review ? "Start the layouts again from bare ground" : "Start again with other projects"}">${SIM.review ? "Restart" : "New"}</button></div><div class="tip">Space pauses everything, for pictures</div>`;
   document.body.appendChild(testEl);
   testEl.addEventListener("click", (e) => {
     e.stopPropagation();
     const b = e.target.closest("button"); if (!b) return;
     if (b.id === "tgo") testPause();
-    else if (b.id === "tnew") location.search = "?test&seed=" + ((Date.now() % 9973) + 1);
+    else if (b.id === "tnew") location.search = SIM.review ? "?layouts" : "?test&seed=" + ((Date.now() % 9973) + 1);
+    else if (b.id === "tend") { simSet({ vt: 365 * 86400, running: false }); SIM.frozen = true; SIM.instant = true; builders.clear(); testBar(); poll(); }
     else if (b.dataset.r) { simSet({ rate: +b.dataset.r }); testBar(); }
     b.blur();
   });
@@ -456,10 +457,13 @@ function settlementList() { return data.villages.slice(); }
 // each village gets. &seed picks another person's year; &day starts part way through.
 // ?test (the /test address): a blank test kingdom. Nothing is there until Start; then made-up projects begin one after
 // another and spend tokens, on a clock that runs at a chosen speed and stops with the space bar (for pictures)
-const SIM = params.has("test") || location.pathname === "/test" ? { test: true, seed: parseInt(params.get("seed") || "", 10) || (Date.now() % 9973) + 1, rate: 60, running: false, frozen: false, vt: 0, at: performance.now() }
+const SIM = params.has("test") || params.has("layouts") || location.pathname === "/test" ? { test: true, review: params.has("layouts"), seed: parseInt(params.get("seed") || "", 10) || (params.has("layouts") ? 7 : (Date.now() % 9973) + 1), rate: params.has("layouts") ? 86400 : 60, running: false, frozen: params.has("built"), instant: params.has("built"), vt: params.has("built") ? 365 * 86400 : 0, at: performance.now() }
   : params.has("sim") ? { speed: isNaN(parseFloat(params.get("sim"))) ? 2 : parseFloat(params.get("sim")), seed: parseInt(params.get("seed") || "1", 10), day: parseFloat(params.get("day") || "0"), t0: performance.now() } : null;
 const SIM_NAMES = ["website", "notes", "api", "game", "budget", "blog", "scraper", "dashboard", "chat bot", "recipes", "photos", "garden log", "music", "cli tools", "mobile app", "docs", "tracker", "homework"];
+// the layout review (?layouts): one city of each street plan, all founded on day one and fully built by the year's end
+const REVIEW = [[0, "Market Cross"], [1, "High Street"], [2, "Crescent"], [3, "Winding Lanes"], [4, "Planned Grid"], ["river", "River Town"], ["mountain", "Mountain Town"], ["port", "Port Town"]];
 function simProjects(seed) {
+  if (SIM && SIM.review) return REVIEW.map(([style, name], i) => ({ key: `layout-${i}`, name, style, start: 0, perDay: 7.2e6, life: 400, busy: 1, perSession: 3.6e7 }));
   const r = rngOf(hashInt(seed * 7919 + 13)), n = 12 + r.int(5), out = [];
   for (let i = 0; i < n; i++) {
     const start = i === 0 ? 0 : Math.round(Math.pow(r(), 1.3) * 330), heavy = r();
@@ -474,7 +478,7 @@ function simData(day) {
     if (day < p.start || (SIM.test && day <= p.start)) continue;   // the test kingdom starts blank
     const worked = Math.max(0, Math.min(day, p.start + p.life) - p.start) * p.busy, tokens = Math.round(p.perDay * worked * (1 + worked / 120));
     const active = day < p.start + p.life, sessions = Math.max(1, Math.round(tokens / p.perSession));
-    villages.push({ key: p.key, name: p.name, tokens, sessions, turns: Math.round(tokens / 15000), prompts: Math.round(tokens / 90000), subagent_runs: Math.round(tokens / 1.6e6), subagent_tokens: 0, output_tokens: Math.round(tokens / 40), folders: 1, worktrees: 0,
+    villages.push({ key: p.key, name: p.name, style: p.style, tokens, sessions, turns: Math.round(tokens / 15000), prompts: Math.round(tokens / 90000), subagent_runs: Math.round(tokens / 1.6e6), subagent_tokens: 0, output_tokens: Math.round(tokens / 40), folders: 1, worktrees: 0,
       first_active: base + p.start * 86400, last_active: base + Math.min(day, p.start + p.life) * 86400, live: active && hashInt(p.start * 31 + Math.floor(day)) % 3 === 0 ? 1 : 0, live_subagents: 0, recent_tokens: [] });
   }
   const rows = [];   // a stray session every few days, each a homestead out in the wilds
@@ -558,7 +562,7 @@ function paceVillages(villages, now, growth) {
       B = new Builder(now, pickStats(v)); builders.set(bk, B);
     }
     if (!B) {
-      const fresh = SIM ? true : (+v.first_active || 0) >= since;   // begun since the record started: built from nothing
+      const fresh = SIM ? !SIM.instant : (+v.first_active || 0) >= since;   // (the layout review's jump to the end: all standing at once)   // begun since the record started: built from nothing
       const K = !SIM && curKingdom(), BL = (K && K.baseline && K.baseline[v.key]) || {};   // a later kingdom counts from its founding
       const s = hist && hist[v.key], row = (r) => Object.fromEntries(PACED.map((k, i) => [k, Math.max(0, (+r[i + 1] || 0) - (+BL[k] || 0))]));
       if (s && s.length) { B = new Builder(s[0][0], fresh ? { ...ZERO } : row(s[0])); for (const r of fresh ? s : s.slice(1)) B.advance(r[0], row(r), v); }
@@ -1508,35 +1512,56 @@ function wanderBetween(a, b, rng) {
   return out;
 }
 
+// the street plans a town can have (see layoutTown): row spacing, how far the side streets wave, how far the streets
+// bend away at their ends (cup: all the same way), how far the cross street bends, and the square's size and shape
+const TOWN_STYLES = {
+  0: { name: "market cross", row: 1, amp: 14, per: 1, bend: 1, cross: 1, px: 1, py: 0.55 },
+  1: { name: "high street", row: 1.18, amp: 8, per: 1.3, bend: 0.45, cross: 0.6, px: 1.3, py: 0.42 },
+  2: { name: "crescent", row: 1, amp: 5, per: 1, bend: 1, cross: 0.5, cup: 1.7, px: 1, py: 0.55 },
+  3: { name: "winding lanes", row: 0.92, amp: 34, per: 0.55, bend: 1.4, cross: 1.4, px: 0.9, py: 0.62 },
+  4: { name: "planned grid", row: 0.86, amp: 0, per: 1, bend: 0.12, cross: 0.12, px: 0.85, py: 0.5 },
+  river: { name: "river town", row: 1, amp: 10, per: 1, bend: 0.8, cross: 0.6, px: 0.9, py: 0.55 },
+  mountain: { name: "mountain town", row: 0.8, amp: 6, per: 0.8, bend: 1, cross: 0.4, cup: -2.1, px: 0.8, py: 0.6 },
+  port: { name: "port town", row: 0.95, amp: 8, per: 1.2, bend: 0.5, cross: 0.5, px: 1.15, py: 0.48 },
+};
 function layoutTown(plan, seed, opts) {
   plan.forEach((b, i) => { b.idx = i; });   // the order things were built in (the last is the newest)
   const rng = rngOf(seed), n = plan.length;
   let rows = opts.outskirts || n <= 5 ? [0] : n <= 14 ? [-1, 0, 1] : n <= 26 ? [-2, -1, 0, 1, 2] : [-3, -2, -1, 0, 1, 2, 3];
-  if (opts.river === "town" && rows.length === 3) rows = [-1, 0, 1, 2];   // a row across the river, so it runs through the town
+  // ---- its style: one of five street plans (so no two neighbours look alike), or a river town (the river through its
+  // middle, the high street on one bank), a mountain town (streets curving round the slope above it, tight rows like
+  // terraces) or a port (every street inland of the waterfront, the high street along the quay)
+  const style = opts.style != null && !(opts.style === "river" && opts.river !== "town") ? opts.style : opts.river === "town" ? "river" : (seed >>> 3) % 5;
+  const VA = typeof style === "number" ? TOWN_STYLES[style] : TOWN_STYLES[style] || TOWN_STYLES[0];
+  if (style === "river" && rows.length > 1) { const a = Math.max(...rows); rows = []; for (let k = -(a - 1); k <= a + 2; k++) rows.push(k); }   // the river runs down the middle, between streets 1 and 2
+  if (style === "port" && rows.length > 1) rows = rows.map((k) => k - Math.max(...rows));   // all inland of the waterfront
+  const RW = Math.round(ROW * VA.row);
   // streets are straight near the square and bend more the further out they run
   const sgn = () => (rng() < 0.5 ? -1 : 1);
-  const bl = sgn() * rng.range(0.35, 1), br = sgn() * rng.range(0.35, 1), hl = sgn() * rng.range(0.35, 1), hr = sgn() * rng.range(0.35, 1);
+  let bl = sgn() * rng.range(0.35, 1) * VA.bend, br = sgn() * rng.range(0.35, 1) * VA.bend;
+  const hl = sgn() * rng.range(0.35, 1) * VA.cross, hr = sgn() * rng.range(0.35, 1) * VA.cross;
+  if (VA.cup) { bl = VA.cup * rng.range(0.8, 1.1); br = VA.cup * rng.range(0.8, 1.1); }   // both ends bending the same way: a crescent
   const amp = {}, per = {};
-  for (const k of rows) { amp[k] = k === 0 ? 0 : rng.range(-14, 14); per[k] = rng.range(130, 200); }
+  for (const k of rows) { amp[k] = k === 0 ? 0 : rng.range(-VA.amp, VA.amp); per[k] = rng.range(130, 200) * VA.per; }
   const beyond = (d, s) => Math.max(0, Math.abs(d) - s);
-  const vk = (k, u) => k * ROW + amp[k] * Math.sin(u / per[k]) * Math.min(1, Math.abs(u) / 200) + (u < 0 ? bl : br) * beyond(u, 170) ** 2 / 650;
+  const vk = (k, u) => k * RW + amp[k] * Math.sin(u / per[k]) * Math.min(1, Math.abs(u) / 200) + (u < 0 ? bl : br) * beyond(u, 170) ** 2 / 650;
   const hu = (v) => (v < 0 ? hl : hr) * beyond(v, 150) ** 2 / 600;
   const S = (k, u) => R(ISO(u, vk(k, u)));
   const H = (v) => R(ISO(hu(v), v));
   const P = (key, t) => key === "h" ? H(t) : S(key, t);
-  const streetY = (k, x) => { let u = x + k * ROW; for (let i = 0; i < 4; i++) u = x + vk(k, u); return (u + vk(k, u)) / 2; };
+  const streetY = (k, x) => { let u = x + k * RW; for (let i = 0; i < 4; i++) u = x + vk(k, u); return (u + vk(k, u)) / 2; };
   const cross = {};
-  for (const k of rows) { let u = 0, v = k * ROW; for (let i = 0; i < 6; i++) { u = hu(v); v = vk(k, u); } cross[k] = { u: Math.round(u), v, p: S(k, Math.round(u)) }; }
+  for (const k of rows) { let u = 0, v = k * RW; for (let i = 0; i < 6; i++) { u = hu(v); v = vk(k, u); } cross[k] = { u: Math.round(u), v, p: S(k, Math.round(u)) }; }
   const hsPts = []; for (let v = -1500; v <= 1500; v += 6) hsPts.push(H(v));
-  const plaza = opts.plaza ? { rx: 66 + 6 * Math.min(n, 14), ry: 0 } : null;
-  if (plaza) plaza.ry = Math.round(plaza.rx * 0.55);
+  const plaza = opts.plaza ? { rx: Math.round((66 + 6 * Math.min(n, 14)) * VA.px), ry: 0 } : null;
+  if (plaza) plaza.ry = Math.round(plaza.rx * VA.py);
   const plazaBox = plaza ? { x: -plaza.rx - 6, y: -plaza.ry - 6, w: plaza.rx * 2 + 12, h: plaza.ry * 2 + 12 } : null;
   const inPlaza = (p, k) => plaza && (p.x / plaza.rx) ** 2 + (p.y / plaza.ry) ** 2 < k;
 
   // ---- a river through the town: it runs between the backs of two house rows, and the high street bridges it
   let river = null;
   if (opts.river === "town") {
-    const vb = rows.length === 1 ? 0.65 * ROW : 1.5 * ROW, q = rng.range(0, 6.3), w = Math.round(rng.range(34, 44));
+    const vb = rows.length === 1 ? 0.65 * RW : 1.5 * RW, q = rng.range(0, 6.3), w = Math.round(rng.range(34, 44));
     const bendR = (u) => { const b = beyond(u, 170); return (u < 0 ? bl : br) * (b <= 1030 ? b * b / 650 : 1030 * 1030 / 650 + (b - 1030) * 2060 / 650); };
     const vr = (u) => vb + 10 * Math.sin(u / 170 + q) * Math.min(1, Math.abs(u) / 200) + bendR(u);
     const us = [], pts = [];
@@ -1862,7 +1887,22 @@ function layoutTown(plan, seed, opts) {
     // lots, whichever is the first it has not outgrown, and at last round the whole grown centre. Each stays put until
     // the town outgrows it, and the next takes in all the last did
     const nc = lots.filter((l) => l.core).length, M = [6, 10, 15, 20].find((m) => m >= nc) || gcore.length;
-    if (M < gcore.length) { const sel = gcore.slice(0, M); ({ poly } = ring(sel.map((l) => l.foot), sel, rngOf(seed ^ (M * 7919)), M, false)); }
+    if (M < gcore.length) {
+      // round every central house that actually stands (they are not always the grown town's first M), then the next
+      // of the grown town's lots up to M: so no standing house is ever cut by its own wall
+      const stand = new Set(lots.filter((l) => l.core).map((l) => l.foot)), sel = gcore.filter((l) => stand.has(l.foot));
+      for (const l of gcore) { if (sel.length >= M) break; if (!sel.includes(l)) sel.push(l); }
+      if (sel.length < gcore.length) ({ poly } = ring(sel.map((l) => l.foot), sel, rngOf(seed ^ (M * 7919)), sel.length, false));
+      // and any other standing house the wall line would still cut through is taken inside it
+      for (let it = 0; it < 3 && walled && sel.length < gcore.length; it++) {
+        const cl2 = poly.concat([poly[0]]), cut = lots.filter((l) => !sel.some((q) => q.foot === l.foot) && (() => {
+          const f = l.foot, cs = [V(f.x, f.y), V(f.x + f.w, f.y), V(f.x, f.y + f.h), V(f.x + f.w, f.y + f.h)], n2 = cs.filter((p) => pointInPoly(p, poly)).length;
+          return (n2 > 0 && n2 < 4) || cs.some((p) => polyDist(p, cl2) < 12);
+        })());
+        if (!cut.length) break;
+        sel.push(...cut); ({ poly } = ring(sel.map((l) => l.foot), sel, rngOf(seed ^ (M * 7919)), sel.length, false));
+      }
+    }
     const XY = (u, v) => V(u - v, (u + v) / 2), cl = poly.concat([poly[0]]), inside = (p, gap) => pointInPoly(p, poly) && polyDist(p, cl) > gap;
     terraces.splice(0, terraces.length, ...r.terraces.filter((t) => inside(XY(t.c.u, t.c.v), 22)));
     lanes.splice(0, lanes.length, ...r.lanes.filter((ln) => inside(XY(ln.u, ln.va), 16) && inside(XY(ln.u, ln.vb), 16)));
@@ -1958,7 +1998,7 @@ function layoutTown(plan, seed, opts) {
     line((v) => H(v), "h", -1500, 1500);
   }
 
-  return { lots, terraces, paths, plaza, poly, outer, outerGates, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", gates, exits, river, rows, seed, paved, density: opts.density || 0, parks, avenue };
+  return { lots, terraces, paths, plaza, poly, outer, outerGates, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", outerKind: opts.outerKind || "stone", fort: !!opts.fort, style, gates, exits, river, rows, seed, paved, density: opts.density || 0, parks, avenue };
 }
 
 // Where a river only cuts across the edge of a town's wall (no houses stand beyond it), the wall is pulled back to the
@@ -2106,8 +2146,8 @@ function drawFlames(g, o, t) {
   if (PROP_SPR.flame) {   // painted flames, a few tongues flickering and swaying, added onto what is behind them
     const F = PROP_SPR.flame; g.save(); g.globalCompositeOperation = "lighter";
     for (let i = 0; i < 3; i++) {
-      const f = Math.sin(t * 11 + i * 1.9 + o.seed) * 0.5 + Math.sin(t * 17.3 + i * 2.3) * 0.3, h = (i === 1 ? 10.5 : 7) * (1 + f * 0.18), w = h * F.width / F.height * (1 - f * 0.08);
-      g.globalAlpha = i === 1 ? 0.95 : 0.7;
+      const f = Math.sin(t * 11 + i * 1.9 + o.seed) * 0.5 + Math.sin(t * 17.3 + i * 2.3) * 0.3, h = (i === 1 ? 8.5 : 5.6) * (1 + f * 0.18), w = h * F.width / F.height * (1 - f * 0.08);
+      g.globalAlpha = (i === 1 ? 0.72 : 0.48) * (daylight() > 0.5 ? 0.8 : 1);   // (a small fire: added light, but not a blaze)
       g.save(); g.translate(x + (i - 1) * 2.2, y + 0.6); g.rotate((i - 1) * 0.22 + f * 0.06); if ((i + Math.floor(t * 6)) % 2) g.scale(-1, 1);
       g.drawImage(F, -w / 2, -h, w, h); g.restore();
     }
@@ -2536,14 +2576,14 @@ function emitTown(world, town, cx, cy, key) {
   // channel that no river was bent into gets no bridges over dry ground)
   if (riv && world.kind !== "overview") for (const p of town.paths) if (!p.hidden && p.width >= SW) addBridges(world, [p.pts.map(off)], riv, p.width / 2 + 2, !!p.paved);
   const wallGates = [];
-  const emitWall = (poly, local, gates) => {
+  const emitWall = (poly, local, gates, kind = town.wallKind, fort = false) => {
     const GAP = 26;
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i], b = poly[(i + 1) % poly.length], len = dist(a, b) || 1, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
       const cuts = [];
       for (const gp of gates) if (segDist(gp, a, b) < 9 && !wallGates.some((q) => dist(q.p, gp) < 4)) {
         const t = ((gp.x - a.x) * (b.x - a.x) + (gp.y - a.y) * (b.y - a.y)) / (len * len); cuts.push([t - GAP / len, t + GAP / len]);
-        wallGates.push({ p: at(Math.max(0, Math.min(1, t))), dir: V((b.x - a.x) / len, (b.y - a.y) / len), gap: GAP, kind: town.wallKind });
+        wallGates.push({ p: at(Math.max(0, Math.min(1, t))), dir: V((b.x - a.x) / len, (b.y - a.y) / len), gap: GAP, kind });
       }
       if (riv) for (let j = 0; j < riv.pts.length - 1; j++) {   // water gate: the wall stops at each bank
         const x = segX(a, b, riv.pts[j], riv.pts[j + 1]); if (!x) continue;
@@ -2555,17 +2595,18 @@ function emitTown(world, town, cx, cy, key) {
       if (t0 < 1) pieces.push([t0, 1]);
       for (const [s0, s1] of pieces) {
         const n = Math.max(1, Math.ceil((s1 - s0) * len / 22));
-        for (let j = 0; j < n; j++) { const q0 = at(s0 + (s1 - s0) * j / n), q1 = at(s0 + (s1 - s0) * (j + 1) / n); world.objects.push({ type: "wall", kind: town.wallKind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: key }); }
+        for (let j = 0; j < n; j++) { const q0 = at(s0 + (s1 - s0) * j / n), q1 = at(s0 + (s1 - s0) * (j + 1) / n); world.objects.push({ type: "wall", kind: fort ? "fort" : kind, pa: q0, pb: q1, x: (q0.x + q1.x) / 2, y: Math.max(q0.y, q1.y) - 1, town: key }); }
       }
-      for (const [c0, c1] of cuts) for (const t of [c0, c1]) { const p = at(Math.max(0, Math.min(1, t))); world.objects.push({ type: "tower", kind: town.wallKind, tall: false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
+      for (const [c0, c1] of cuts) for (const t of [c0, c1]) { const p = at(Math.max(0, Math.min(1, t))); world.objects.push({ type: "tower", kind, tall: fort, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
       const pv = local[i];
-      if (!pv.bank || pv.end) world.objects.push({ type: "tower", kind: town.wallKind, tall: !pv.bank, x: a.x, y: a.y + 2 });
+      if (!pv.bank || pv.end) world.objects.push({ type: "tower", kind, tall: !pv.bank || fort, x: a.x, y: a.y + 2 });
+      if (fort && len > 150 && !cuts.length) { const p = at(0.5); world.objects.push({ type: "tower", kind, tall: true, x: p.x, y: p.y + 1 }); }   // a fortress wall: great towers all along it
       top = Math.min(top, a.y - WALL_H - 60);
     }
   };
-  if (town.walled) emitWall(poly, town.poly, town.gates.map(off));
+  if (town.walled) emitWall(poly, town.poly, town.gates.map(off), town.wallKind, town.fort);
   const outer = town.outer ? town.outer.map(off) : null;
-  if (outer) emitWall(outer, town.outer, town.outerGates.map(off));
+  if (outer) emitWall(outer, town.outer, town.outerGates.map(off), town.outerKind);
   const exits = {}; for (const e in town.exits) exits[e] = off(town.exits[e]);
   const xs = (outer || poly).map((p) => p.x), ys = (outer || poly).map((p) => p.y);
   const bbox = { x: Math.min(...xs), y: Math.min(...ys) - 60, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) + 60 };
@@ -3089,7 +3130,7 @@ function addWatermills(world, S, waters, roadPts) {
     if (wt.w < 10) continue;
     for (let i = 2; i < wt.pts.length - 2 && total < 8; i++) {
       const c = wt.pts[i], st = S.find((s2) => { const d = Math.hypot(c.x - s2.center.x, (c.y - s2.center.y) * 2); return d > s2.radius + 160 && d < s2.radius + 760; });
-      if (!st || used.has(st.key)) continue;
+      if (!st || used.has(st.key) || !st.v || st.v.outskirts || (+st.v.tokens || 0) < MILL_AT) continue;   // earned with the town's tokens, like its other buildings
       if (S.some((s2) => insideTown(s2, c, 60))) continue;
       const t0 = wt.pts[i - 2], t1 = wt.pts[i + 2], tx = t1.x - t0.x, ty = t1.y - t0.y, tl = Math.hypot(tx, ty) || 1;
       const cu = Math.abs((tx * 1 + ty * 0.5) / tl / Math.hypot(1, 0.5)), cv = Math.abs((tx * -1 + ty * 0.5) / tl / Math.hypot(1, 0.5));
@@ -3633,9 +3674,24 @@ function addRiver(world, pts, wAt) {
 // in from the centre out in a fixed order, and the walls go up on the grown town's line (timber first, then stone,
 // then the outer ring). So the streets, walls and houses never move as the town grows; they are only added to.
 const grownOf = (v) => ({ ...v, tokens: Math.max(+v.tokens || 0, 1e10), sessions: 28, turns: Math.max(v.turns | 0, 1e5), subagent_runs: 240 });
+// what a town means to be: the test kingdom's layout review says outright; otherwise about one town in six is a port
+// and one in six a mountain town, if a plot for it is free (see placeVillages); the rest take one of the five plans
+function styleIntent(v) {
+  if (v.style != null) return v.style;
+  if (v.outskirts) return null;
+  const h = (hashStr(v.key || "") >>> 5) % 6; return h === 0 ? "port" : h === 1 ? "mountain" : null;
+}
+function townStyle(v, river) {
+  const pl = PLACED.map && PLACED.map.get(v.key);
+  if (v.style != null && typeof v.style === "number") return v.style;
+  if (pl && pl.kind && pl.kind !== "river") return pl.kind;
+  if (!pl && (v.style === "port" || v.style === "mountain")) return v.style;   // (sizing the plot before it is placed)
+  return river === "town" ? "river" : undefined;
+}
 function townLayout(v, seed, river) {
   const plan = planBuildings(v), o = townOpts(v, plan);
   if (v.outskirts) return layoutTown(plan, seed, { ...o, river });
+  const style = townStyle(v, river);
   const G = grownOf(v), gp = planBuildings(G), go = townOpts(G, gp);
   const kindOf = (b) => b.kind === "house" || b.kind === "workshop" ? b.kind : b.id;
   const dens = Math.max(o.density || 0, o.walls ? (o.stone ? 0.55 : 0.4) : 0);
@@ -3657,13 +3713,14 @@ function townLayout(v, seed, river) {
       lots: out,
       terraces: tsOut,
       lanes: dens >= 0.4 ? lanes : [],
-      outer: o.walls && o.stone && plan.length >= 30 ? outer : null,
+      outer: o.walls && o.wallStone && (+v.tokens || 0) >= OUTER_AT ? outer : null,   // the outer ring: a big city's, in stone, earned with tokens (never by its house count)
       walled: !!o.walls,
       market: marketStage(out.length + tsOut.length),   // by every building standing, houses and rowhouses alike
       boulevard: o.boulevard, parks: o.parks,   // (laid out for the grown city; shown as the city earns them)
     };
   };
-  return layoutTown(gp, seed, { ...go, river, wallStone: o.wallStone, paved: o.paved, reveal });
+  const tk = +v.tokens || 0;   // walls: timber, then stone, then a timber outer ring, the outer ring in stone, and at last a fortress wall within
+  return layoutTown(gp, seed, { ...go, river, wallStone: o.wallStone, paved: o.paved, reveal, style, outerKind: tk >= OUTER_STONE_AT ? "stone" : "wood", fort: o.wallStone && tk >= FORT_AT });
 }
 // the middle of a town grows with it: a campfire among the first house or two, then a cleared square round it, then a
 // small market, a middle-sized one, a large one, a market round a fountain and at last a garden market. The square's
@@ -3883,9 +3940,9 @@ function buildVillage(v) {
 // What a town builds beyond its streets, from how much work it has seen and where it stands: a keep that grows into a
 // castle, a fortress and a citadel (only the very busiest towns ever have one); a jetty that grows into a harbour and a
 // port, for towns near the sea; a mine that grows into a pithead and smelting works, for towns under the mountains.
-const KEEP_AT = [500e6, 1.5e9, 4e9, 10e9], DOCK_AT = [30e6, 300e6, 1.2e9], MINE_AT = [30e6, 300e6, 1.2e9];
+const OUTER_AT = 1e9, OUTER_STONE_AT = 2.5e9, FORT_AT = 6e9, KEEP_AT = [500e6, 1.5e9, 4e9, 10e9], DOCK_AT = [30e6, 300e6, 1.2e9], MINE_AT = [30e6, 300e6, 1.2e9];
 // out in the woods, earned the same way: a lumber camp, then a hunting lodge (placed by addOutposts, not as landmarks)
-const CAMP_AT = 40e6, LODGE_AT = 100e6;
+const CAMP_AT = 40e6, LODGE_AT = 100e6, MILL_AT = 70e6;   // (a watermill: only for a town with a river close by)
 // and at the town's edge, its farm stock: a pigsty, then a sheepfold, then a dairy (placed by addPens)
 const STY_AT = 25e6, FOLD_AT = 50e6, DAIRY_AT = 70e6;
 // a city near the top grows graceful: its two main streets into the square become boulevards lined with small trees,
@@ -3903,6 +3960,7 @@ function landmarksOf(v) {
   if (t >= STY_AT) out.push({ id: "sty", stage: 1, outside: true });
   if (t >= FOLD_AT) out.push({ id: "fold", stage: 1, outside: true });
   if (t >= DAIRY_AT) out.push({ id: "dairy", stage: 1, outside: true });
+  if (t >= MILL_AT) out.push({ id: "watermill", stage: 1, outside: true });
   const pl = placeVillages(settlementList()).get(v.key);
   if (!pl) return out;
   const L = landscape();
@@ -4270,14 +4328,17 @@ function landSites() {
   for (let iy = 0, y = -LAND.north - 400; y < LAND.coast + 0.1 * E; iy++, y += 110) {
     for (let ix = 0, x = -E + 2500; x < E - 2500; ix++, x += 130) {
       const c = V(x + (iy % 2) * 65, y);
-      if (c.y < landFront(c.x) + 300 || seaF(L.sea, c) > -(R * 1.1 + 420)) continue;
+      // (a port's plot comes down to the shore, a mountain town's up under the peaks: those plots are kept for them)
+      const sf = seaF(L.sea, c), coast = sf > -(R * 1.1 + 420);
+      if (c.y < landFront(c.x) + 120 || sf > -(R * 0.55 + 140)) continue;
       const k = Math.floor(c.x / 1000);
-      let bad = false, river = false;
-      for (let kk = k - 2; kk <= k + 2 && !bad; kk++) for (const pk of pb.get(kk) || []) if (landGd(c, pk) < R * 0.9 + 140 + pk.w * 0.4) { bad = true; break; }
+      let bad = false, river = false, hill = c.y < landFront(c.x) + 300;
+      for (let kk = k - 2; kk <= k + 2 && !bad; kk++) for (const pk of pb.get(kk) || []) { const d = landGd(c, pk); if (d < R * 0.45 + 60 + pk.w * 0.4) { bad = true; break; } if (d < R * 0.9 + 140 + pk.w * 0.4) hill = true; }
+      if (coast && hill) continue;
       for (const t of tb) if (!bad && near(t, c, R + 300) && polyDist(c, t.pts) < R * 0.8 + 60) bad = true;
       for (const r of rv) if (!bad && near(r, c, R * 1.2 + 200)) { const d = polyDist(c, r.pts); if (d < 90) river = true; else if (d < R * 0.85 + 120) bad = true; }
       if (bad) continue;
-      out.push({ p: c, river, cost: Math.hypot(c.x / 2.2, c.y - 150) + fhash(ix, iy) * 90 });
+      out.push({ p: c, river, coast, hill, cost: Math.hypot(c.x / 2.2, c.y - 150) + fhash(ix, iy) * 90 });
     }
   }
   out.sort((a, b) => a.cost - b.cost);
@@ -4298,6 +4359,27 @@ function easeCourse(pts, k = 6, passes = 2) {
       return V(x / (2 * r + 1), y / (2 * r + 1));
     });
     pts = out;
+  }
+  return pts;
+}
+// a course that never doubles back on itself: wherever, within a stretch of about 900 (on the ground), it turns
+// through more than about 125 degrees, the loop is cut through, as a river cuts off its own oxbow, the stretch drawn
+// in towards the straight line across its neck. Its ends, and any point where fixed(p) (a town on its banks), stay put
+function unhairpin(pts, fixed = () => false) {
+  for (let pass = 0; pass < 10; pass++) {
+    const G = pts.map(GP), s = [0];
+    for (let i = 1; i < G.length; i++) s.push(s[i - 1] + Math.hypot(G[i].x - G[i - 1].x, G[i].y - G[i - 1].y));
+    // the widest loop: two points close across the ground but far apart along the water
+    let best = null, gain = 0;
+    for (let i = 1; i < G.length - 3; i++) for (let j = G.length - 2; j > i + 3; j--) {
+      const arc = s[j] - s[i]; if (arc < 650) break;
+      const d = Math.hypot(G[j].x - G[i].x, G[j].y - G[i].y);
+      if (d < 340 && arc > 2.6 * d + 450 && arc - d > gain && !pts.slice(i, j + 1).some(fixed)) { best = [i, j, d]; gain = arc - d; }
+    }
+    if (!best) break;
+    const [i, j, d] = best, n = Math.max(1, Math.round(d / 36)), mid = [];
+    for (let k = 1; k < n; k++) mid.push(V(Math.round(pts[i].x + (pts[j].x - pts[i].x) * k / n), Math.round(pts[i].y + (pts[j].y - pts[i].y) * k / n)));
+    pts = easeCourse(pts.slice(0, i + 1).concat(mid, pts.slice(j)), 3, 1);
   }
   return pts;
 }
@@ -4343,7 +4425,16 @@ function placeVillages(list) {
   let full = false;
   const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
   for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y); taken.push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river) }); }
-  order.forEach((v, i) => { if (full || pin(v)) return; const c = cands.find((q) => free(q.p, reach[i])); if (!c) { full = true; return; } taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river }); });
+  order.forEach((v, i) => {
+    if (full || pin(v)) return;
+    // a port takes a plot on the shore, a mountain town one under the peaks, a river town one on a river, if one is free;
+    // every other town (and those when none is) an ordinary plot, never one kept for a port or a mountain town
+    const want = styleIntent(v), fits = (q) => want === "port" ? q.coast : want === "mountain" ? q.hill : want === "river" ? q.river && !q.coast && !q.hill : false;
+    let c = want ? cands.find((q) => fits(q) && free(q.p, reach[i])) : null, kind = c ? want : null;
+    if (!c) c = cands.find((q) => !q.coast && !q.hill && free(q.p, reach[i]));
+    if (!c) { full = true; return; }
+    taken.push({ p: c.p, r: reach[i] }); map.set(v.key, { p: c.p, river: c.river, kind });
+  });
   map.unplaced = order.filter((v) => !map.has(v.key)).length;   // the land is full: these have no spot (said on the title)
   PLACED = { sig, map };
   return map;
@@ -4560,6 +4651,7 @@ function buildOverview(list) {
     pts = skirt(pts, (k) => 12 + 12 * k / pts.length, new Set(on));
     let [up] = on.length ? unloop(pts, pts.map(() => 0)) : [pts];
     const keep = despike(up, true); up = keep.map((k) => up[k]);
+    up = unhairpin(up, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7));
     finals.push(up);
   }
   const streams = [];
@@ -4596,7 +4688,7 @@ function buildOverview(list) {
       { const b0 = tp[Math.max(0, tp.length - 5)], ge = GP(e), gb = GP(b0), l = Math.hypot(ge.x - gb.x, ge.y - gb.y) || 1, f = SP(V(ge.x + (ge.x - gb.x) / l * 220, ge.y + (ge.y - gb.y) / l * 220));
         let bt = Infinity; for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const x = segX(e, f, c[j], c[j + 1]); if (x && dist(e, x) < bt) { bt = dist(e, x); bq = V(x.x, x.y); } } }
         if (bq) { const dx = bq.x - e.x, dy = bq.y - e.y; tp = tp.concat([V(Math.round(e.x + dx * 0.5), Math.round(e.y + dy * 0.5)), V(Math.round(bq.x), Math.round(bq.y))]); bq = null; bd = 0; } } for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const a2 = c[j], b2 = c[j + 1], dx = b2.x - a2.x, dy = b2.y - a2.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((e.x - a2.x) * dx + (e.y - a2.y) * dy) / l2)), q = V(a2.x + dx * t, a2.y + dy * t), d = dist(q, e); if (d < bd) { bd = d; bq = q; } } } if (bq && bd > 1) tp = tp.concat([V(Math.round(bq.x), Math.round(bq.y))]); }
-    streams.push(tp);
+    streams.push(unhairpin(tp, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7)));
   }
   // Every river and stream rises narrow and widens steadily on its way down to the sea, never narrowing again; below
   // the place where another joins it, it is at least as wide as the one that joined (a little wider)
@@ -4942,7 +5034,7 @@ class Villager {
   arrive() {
     this.bob = 0;
     if (this.carrier) { this.pose = this.at === this.g.site ? 3 : 0; this.wait = this.rng.range(1.5, 3.5); }
-    else if (this.g.doors.includes(this.at)) { const h = hour(); this.inside = true; this.wait = this.rng.range(4, 16) * (h < 6 || h >= 22 ? 3 : 1); }   // in at the door, and out again a while later
+    else if (this.g.doors.includes(this.at)) { const h = hour(); this.inside = true; this.wait = this.rng.range(4, 16) * (h < 5.5 || h >= 23 ? 12 : h >= 22 ? 3 : 1); }   // in at the door, and out again a while later (at night, in for the night)
     else { const sit = this.rng() < 0.35; this.pose = sit ? 2 : 0; this.wait = sit ? this.rng.range(1, 5) : this.rng.range(0.3, 1.5); }
   }
   next() {
@@ -4951,7 +5043,9 @@ class Villager {
     if (this.carrier) goal = this.at === this.g.site ? this.g.yard : this.g.site;
     else {
       const h = hour(), pool = this.g.doors.concat([this.g.yard, 0]); goal = pool[this.rng.int(pool.length)];
-      if (h >= 18 && h < 23 && this.g.tavern != null && this.rng() < 0.45) goal = this.g.tavern;   // of an evening, to the tavern
+      const night = h >= 23 || h < 5.5;
+      if (this.retire || night) goal = this.g.doors.length ? this.g.doors[this.rng.int(this.g.doors.length)] : goal;   // late at night, home and indoors
+      else if (h >= 12 && this.g.tavern != null && this.rng() < (h >= 17 ? 0.5 : 0.16)) goal = this.g.tavern;   // the tavern: open from noon, busy from five
       else if (h >= 9 && h < 17 && this.rng() < 0.25) goal = 0;   // by day, to the square
       if (goal === this.at) goal = 0;
     }
@@ -5321,10 +5415,16 @@ function syncVillagers() {
     if (v.outskirts) { walkers = Math.min(walkers, 4 + live); carriers = 0; }
     // fewer out late at night and in bad weather (the rest are indoors); builders down tools at night
     const h = hour(), wk = weatherKind(), winter = season() === "winter";
-    const out = (h < 6 || h >= 22 ? 0.3 : h < 7 || h >= 20 ? 0.6 : 1) * (wk === "storm" ? 0.3 : wk === "wet" ? (winter ? 0.75 : 0.5) : 1);
-    walkers = Math.max(1, Math.round(walkers * out)); if (h < 6 || h >= 22) carriers = Math.round(carriers * 0.4);
+    // the streets all but empty in the small hours, a few late ones after the tavern shuts, quieter after dark
+    const out = (h < 5 ? 0.06 : h < 6 ? 0.2 : h < 7 ? 0.55 : h >= 23 ? 0.15 : h >= 21 ? 0.45 : h >= 19 ? 0.75 : 1) * (wk === "storm" ? 0.3 : wk === "wet" ? (winter ? 0.75 : 0.5) : 1);
+    walkers = Math.max(h < 5 || h >= 23 ? 0 : 1, Math.round(walkers * out)); if (h < 6 || h >= 22) carriers = Math.round(carriers * (h < 5 ? 0.1 : 0.4));
     const have = villagers.get(st.key) || [], w = have.filter((x) => !x.carrier), c = have.filter((x) => x.carrier);
-    const fit = (arr, want, carrier) => { while (arr.length > want) arr.pop(); while (arr.length < want) arr.push(new Villager(st.graph, carrier, hashStr(st.key) + arr.length * 31 + (carrier ? 7 : 0))); };
+    // fewer wanted: those indoors stay in; those out in the street go home first (and are gone once in), not vanish where they stand
+    const fit = (arr, want, carrier) => {
+      for (let i = arr.length - 1; i >= 0 && arr.length > want; i--) if (arr[i].inside) arr.splice(i, 1);
+      let extra = arr.length - want; for (const x of arr) x.retire = extra-- > 0;
+      while (arr.length < want) arr.push(new Villager(st.graph, carrier, hashStr(st.key) + arr.length * 31 + (carrier ? 7 : 0)));
+    };
     fit(w, walkers, false); fit(c, carriers, true);
     villagers.set(st.key, w.concat(c));
   }
@@ -5447,10 +5547,10 @@ function refreshUI() {
   syncLabels();
 }
 // the next thing a town's tokens will bring, and how far it is from the one before (for the panel)
-const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [STY_AT, "a pigsty"], [FOLD_AT, "a sheepfold"], [DAIRY_AT, "a dairy"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
+const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [STY_AT, "a pigsty"], [FOLD_AT, "a sheepfold"], [DAIRY_AT, "a dairy"], [MILL_AT, "a watermill (by a river)"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
   [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
   [BOULEVARD_AT, "tree-lined boulevards"], ...PARK_AT.map((t, i) => [t, ["a park", "a second park", "a third park", "a fourth park"][i]]),
-  ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
+  [OUTER_AT, "an outer timber wall"], [OUTER_STONE_AT, "the outer wall in stone"], [FORT_AT, "a fortress wall"], ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
 function nextMilestone(tokens) {
   const i = MILESTONES.findIndex(([t]) => t > tokens); if (i < 0) return null;
   const prev = i > 0 ? MILESTONES[i - 1][0] : 0, [at, name] = MILESTONES[i];
@@ -5556,29 +5656,33 @@ function nightLights(g, list, spriteOf, k, tnow, gt, ss) {
       const x = o.x + sp.ox, y = o.y + sp.oy, kk = sp.w / sp.c.width, fl = 0.9 + 0.1 * Math.sin(tnow * 1.3 + o.x * 0.07);
       g.globalAlpha = a * 0.95 * fl; g.fillStyle = "rgb(255,196,112)";
       for (const [rx, ry, n] of sp.lit) g.fillRect(x + rx * kk, y + ry * kk, n * kk, kk);
-      g.globalAlpha = a * (0.5 - 0.15 * wet) * fl;
+      g.globalAlpha = a * (0.3 - 0.08 * wet) * fl;
       const bl = litBlobs(sp);
-      for (const [bx, by, r] of bl) { const R = (4 + r * 2.2) * haze; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
+      for (const [bx, by, r] of bl) { const R = (3 + r * 1.6) * haze; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
       if (snow || sheen) for (const [bx, by, r] of bl) {   // the window's light spilt on the snow (or the wet) below it
         if (y + by < o.y - 30) continue;   // (only the ground-floor windows reach the ground)
-        const gx = x + bx, gy = Math.min(o.y + 2, y + by + 8), Rw = (5 + r * 3) * pool;
-        g.globalAlpha = a * (snow ? 0.5 : 0.2 * sheen) * fl; g.drawImage(gt, gx - Rw, gy - Rw * 0.3, 2 * Rw, Rw * 0.6);
+        const gx = x + bx, gy = Math.min(o.y + 2, y + by + 8), Rw = (4 + r * 2) * pool;
+        g.globalAlpha = a * (snow ? 0.2 : 0.12 * sheen) * fl; g.drawImage(gt, gx - Rw, gy - Rw * 0.22, 2 * Rw, Rw * 0.44);
         if (sheen) streak(gx, gy, 8, 1.2 + r * 0.4, a * 0.3 * sheen);
       }
     } else if (o.type === "lamp") {   // lamplight: halo, shaft and pool
       const hx = o.x, hy = o.y - 14;
-      g.globalAlpha = a * 0.55; g.drawImage(gt, hx - 9 * haze, hy - 9 * haze, 18 * haze, 18 * haze);
-      g.globalAlpha = a * (0.12 + 0.18 * wet); const sh = g.createLinearGradient(0, hy, 0, o.y + 4); sh.addColorStop(0, "rgba(255,200,120,0.9)"); sh.addColorStop(1, "rgba(255,200,120,0.15)");
+      g.globalAlpha = a * 0.38; g.drawImage(gt, hx - 7 * haze, hy - 7 * haze, 14 * haze, 14 * haze);
+      g.globalAlpha = a * (0.05 + 0.1 * wet); const sh = g.createLinearGradient(0, hy, 0, o.y + 4); sh.addColorStop(0, "rgba(255,200,120,0.9)"); sh.addColorStop(1, "rgba(255,200,120,0.15)");
       g.fillStyle = sh; g.beginPath(); g.moveTo(hx - 1.5, hy); g.lineTo(hx + 1.5, hy); g.lineTo(hx + 12, o.y + 3); g.lineTo(hx - 12, o.y + 3); g.closePath(); g.fill();
-      g.globalAlpha = a * 0.7 * gust; g.drawImage(gt, hx - 30 * pool, o.y - 13 * pool, 60 * pool, 30 * pool);
-      if (snow) { g.globalAlpha = a * 0.36 * gust; g.drawImage(gt, hx - 16, o.y - 5, 32, 12); glint(o.x, o.y + 1, 22, 9, Math.round(o.x * 3 + o.y), 26); }   // the snow under it white-gold, glittering
+      g.globalAlpha = a * 0.42 * gust; g.drawImage(gt, hx - 26 * pool, o.y - 10 * pool, 52 * pool, 22 * pool);
+      if (snow) { g.globalAlpha = a * 0.18 * gust; g.drawImage(gt, hx - 14, o.y - 4, 28, 9); glint(o.x, o.y + 1, 22, 9, Math.round(o.x * 3 + o.y), 26); }   // the snow under it white-gold, glittering
       if (sheen) streak(o.x, o.y + 2, 20, 2.4, a * 0.55 * sheen * gust);
     } else if (o.type === "campfire") {   // firelight on the ground all round, flickering
       const f = 1 + 0.08 * Math.sin(tnow * 11 + o.seed) + 0.05 * Math.sin(tnow * 27 + o.seed * 3);
-      g.globalAlpha = a * 0.8; g.drawImage(gt, o.x - 70 * f * pool, o.y - 4 - 35 * f * pool, 140 * f * pool, 70 * f * pool);
+      // the firelight on the ground: not one disc but a few overlapping, shifting pools (the flames lean and leap), dim at the edge
+      for (let j = 0; j < 3; j++) {
+        const ph = tnow * (2.1 + j * 0.7) + o.seed + j * 2.1, dx = Math.sin(ph) * 6 + (j - 1) * 9, dy = Math.cos(ph * 1.3) * 2.5 + (j === 1 ? -2 : 1.5), R = (26 + j * 9) * f * pool;
+        g.globalAlpha = a * (0.32 - j * 0.07); g.drawImage(gt, o.x + dx - R, o.y - 2 + dy - R * 0.42, R * 2, R * 0.84);
+      }
       if (snow) glint(o.x, o.y, 40, 16, o.seed, 40);
       if (sheen) streak(o.x, o.y + 3, 24, 4, a * 0.45 * sheen);
-      g.globalAlpha = a * 0.25 * haze; g.drawImage(gt, o.x - 40 * f, o.y - 50 * f, 80 * f, 80 * f);   // the glow hanging in the smoke above
+      g.globalAlpha = a * 0.1 * haze; g.drawImage(gt, o.x - 26 * f, o.y - 40 * f, 52 * f, 60 * f);   // the glow hanging in the smoke above
     }
   }
   g.globalAlpha = a;
@@ -6044,7 +6148,7 @@ function draw(dt, dpr, vs) {
     ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = Math.min(1, k * 1.3);
     const gt = glowSprite();
     ctx.setTransform(s, 0, 0, s, tx, ty);
-    ctx.globalAlpha = Math.min(1, k * 1.3) * 0.6;   // (the windows and lamps light themselves now: these are the general warmth about the houses)
+    ctx.globalAlpha = Math.min(1, k * 1.3) * 0.32;   // (the windows and lamps light themselves now: these are the general warmth about the houses)
     for (const gl of world.glows) if (gl.x > view.x && gl.x < view.x + view.w && gl.y > view.y && gl.y < view.y + view.h) ctx.drawImage(gt, gl.x - 32 * gl.s, gl.y - 25.6 * gl.s, 64 * gl.s, 51.2 * gl.s);
     if (world.jobs) {   // lamplight from a tavern door over the crowd outside it
       const seen = new Set(); ctx.globalAlpha = Math.min(1, k * 1.3) * 0.9;
@@ -6054,7 +6158,7 @@ function draw(dt, dpr, vs) {
         ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.55); ctx.translate(-x, -y); ctx.fillStyle = rg; ctx.fillRect(x - 34, y - 34, 68, 68); ctx.restore(); }
       ctx.globalAlpha = Math.min(1, k * 1.3) * 0.6;
     }
-    for (const o of list) if (o.type === "campfire") { const f = 1.1 + 0.12 * Math.sin(tnow * 9 + o.seed) + 0.06 * Math.sin(tnow * 23); ctx.drawImage(gt, o.x - 32 * f, o.y - 6 - 25.6 * f, 64 * f, 51.2 * f); }
+    { const ga = ctx.globalAlpha; ctx.globalAlpha = ga * 0.45; for (const o of list) if (o.type === "campfire") { const f = 0.8 + 0.1 * Math.sin(tnow * 9 + o.seed) + 0.05 * Math.sin(tnow * 23); ctx.drawImage(gt, o.x - 32 * f, o.y - 6 - 25.6 * f, 64 * f, 51.2 * f); } ctx.globalAlpha = ga; }
     nightLights(ctx, list, spriteOf, k, tnow, gt, ss);
     if (ss === "summer" && weather.k < 0.3) drawFireflies(ctx, view, tnow, Math.min(1, (k - 0.3) * 2) * (1 - weather.k / 0.3));
     ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -6531,7 +6635,7 @@ function jobsFor(world) {
       const mouth = V(mine.x, mine.y + 6), nn = nearNode(g, mouth);
       for (let k = 0; k < 2 + (st.size > 12 ? 1 : 0); k++) mk("miner", st, { mouth, nn, home: homes[R.int(homes.length)], drop: smithy ? doorOf(smithy) : null, wait: 3 + k * 14 });
     }
-    if (tavern) { const d = g.pts[doorOf(tavern)]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { tav: d, spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
+    if (tavern) { const tn = doorOf(tavern), d = g.pts[tn]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { tav: d, tn, homes, spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
   }
   return J;
 }
@@ -6598,9 +6702,30 @@ function jobsTick(world, J, dt) {
         if (was === 21 && w.pose === 22) for (let k = 0; k < 6; k++) jobFx.push({ x: w.x + (w.flip ? -7 : 7), y: w.y - 4, vx: (R() - 0.5) * 50, vy: -20 - R() * 30, t: 0, life: 0.35 + R() * 0.3, c: "#ffcf6a", s: 0.6, glow: true });
       } else w.pose = w.t % 1.4 < 0.7 ? 23 : 24;
     } else if (w.kind === "reveller") {
-      const on = evening && weather.kind !== "storm" && (w.k < 3 || h >= 19.5);
-      w.hidden = !on; if (!on) { w.wait = 2 + Math.random() * 3; continue; }
-      w.ph += dt; const m = (w.ph + w.k * 1.7) % 9;
+      // the tavern is open from noon to midnight: a few drift in after noon, the crowd comes after five; each walks there
+      // from home, stands about outside drinking and talking, goes in and comes out again now and then, and at
+      // midnight (or when a storm blows up) they all walk home
+      const want = weather.kind !== "storm" && h >= 12 && (w.k < 1 || (w.k < 2 && h >= 14) || h >= 17 + (w.k - 2) * 0.4);
+      const home = () => w.homes[(w.k * 7 + (w.row | 0)) % w.homes.length];
+      if (w.state === "home") {
+        if (!want) { w.hidden = true; w.wait = 5 + Math.random() * 10; continue; }
+        const hn = home(); w.hidden = false; w.x = g.pts[hn].x; w.y = g.pts[hn].y; routeTo(w, hn, w.tn, [V(w.spot.x, w.spot.y)]); w.state = "go"; continue;
+      }
+      if (w.state === "go" || w.state === "out") {   // walking there (or home); the walk is a walk
+        w.pose = Math.floor(w.anim * 5) % 2; w.bob = 0;
+        if (jobGo(w, dt, JOB_SPEED.walk * 0.85)) { if (w.state === "out") { w.hidden = true; w.state = "home"; w.wait = 30 + Math.random() * 60; } else { w.state = "stay"; w.ph = Math.random() * 6; w.inT = 40 + Math.random() * 120; } }
+        continue;
+      }
+      if (w.state === "in") {   // inside a while, then out again (or, if it has shut, straight home)
+        w.inT -= dt; if (w.inT > 0 && want) continue;
+        w.hidden = false; w.x = w.tav.x; w.y = w.tav.y;
+        if (!want) { routeTo(w, w.tn, home()); w.state = "out"; } else { w.path = [V(w.spot.x, w.spot.y)]; w.state = "go"; }
+        continue;
+      }
+      if (!want) { w.path = [V(w.tav.x, w.tav.y)].concat(w.st.graph.route(w.tn, home()).slice(1)); w.state = "out"; continue; }   // closing time
+      w.inT -= dt;
+      if (w.inT < 0) { w.path = [V(w.tav.x, w.tav.y)]; if (jobGo(w, dt, JOB_SPEED.walk * 0.8)) { w.hidden = true; w.state = "in"; w.inT = 20 + Math.random() * 50; } w.pose = Math.floor(w.anim * 5) % 2; continue; }
+      w.hidden = false; w.ph += dt; const m = (w.ph + w.k * 1.7) % 9;
       w.x = w.spot.x + (m > 6 ? Math.sin(w.ph * 3) * 2.5 : 0); w.y = w.spot.y;
       w.pose = m < 2 ? 20 : m < 6 ? (w.k % 3 === 0 ? 2 : 6) : (Math.floor(w.ph * 4) % 2);   // drinking, sitting or chatting, and a dance
       if (m > 6) w.flip = Math.floor(w.ph * 2) % 2 === 0; else w.flip = (w.k % 2) === 0;
