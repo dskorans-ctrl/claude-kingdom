@@ -4999,18 +4999,34 @@ function urbanize(world, S) {
   const wards = world.wards || [];
   if (!walled.length && !wards.length) return;
   const greenK = new Set(["garden", "pen"]);
-  const keepTree = new Map();   // town -> trees kept (by the square)
+  const keepTree = new Map(), keepBush = new Map();   // town -> trees and bushes kept
+  // a walled town keeps some of its trees: those standing clear of its streets and houses, more in a young town with room
+  // to spare than in a packed one (about one per 25,000 of open ground), and a few bushes in the lee of the wall
+  const room = new Map();
+  for (const st of walled) {
+    const P = st.inner; let A = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; A += a.x * b.y - b.x * a.y; } A = Math.abs(A) / 2;
+    const boxes = world.objects.filter((o) => o.type === "building" && pointInPoly(V(o.x, o.y), P)).map(footBox);
+    const built = boxes.reduce((t, b) => t + b.area * 2, 0), open = Math.max(0, A - built * 2.2);
+    const lanes = []; for (const pth of world.ground.paths) { const pts = pth[0]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; if (!pointInPoly(a, P) && !pointInPoly(b, P)) continue; const n = Math.max(1, Math.ceil(dist(a, b) / 10)); for (let j = 0; j <= n; j++) lanes.push([V(a.x + (b.x - a.x) * j / n, a.y + (b.y - a.y) * j / n), pth[1] / 2]); } }
+    const clear = (p, pad) => { const c = UVOF(p); return !boxes.some((b) => c.u > b.u0 - pad && c.u < b.u1 + pad && c.v > b.v0 - pad && c.v < b.v1 + pad) && !lanes.some(([q, hw]) => Math.abs(q.x - p.x) < hw + pad * 1.6 && Math.abs(q.y - p.y) < (hw + pad * 1.6) / 2 && dist(q, p) < hw + pad * 1.6); };
+    room.set(st.key, { cap: Math.max(2, Math.round(open / 25000)), clear, ring: P.concat([P[0]]) });
+  }
   world.objects = world.objects.filter((o) => {
     if (o.type === "building" || o.type === "wall" || o.type === "tower" || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill") return true;
     const p = V(o.x, o.y);
     if (o.court || o.street || o.park) return true;   // (a city's own trees: its boulevards and its parks)
     if (wards.some((w) => inWard(w, p, 4))) return false;   // the ward is the keep's own: nothing of the town's in it
     const st = walled.find((s2) => pointInPoly(p, s2.inner)); if (!st || o.square) return true;   // (the garden market's beds stay)
-    if (o.type === "bush") return false;
+    const rm = room.get(st.key);
+    if (o.type === "bush") {   // (a few, close in under the wall, out of everyone's way)
+      const k = keepBush.get(st.key) || 0;
+      if (rm && k < rm.cap && polyDist(p, rm.ring) < 70 && rm.clear(p, 10)) { keepBush.set(st.key, k + 1); return true; }
+      return false;
+    }
     if (o.type === "prop" && o.yard && greenK.has(o.kind)) return false;
     if (o.type === "forest") {
-      const k = keepTree.get(st.key) || 0, d = dist(p, st.center);
-      if (k < 2 && d < 150) { keepTree.set(st.key, k + 1); return true; }
+      const k = keepTree.get(st.key) || 0;
+      if (rm && k < rm.cap && polyDist(p, rm.ring) > 24 && rm.clear(p, 14)) { keepTree.set(st.key, k + 1); return true; }
       return false;
     }
     return true;
