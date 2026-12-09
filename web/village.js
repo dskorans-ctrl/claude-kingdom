@@ -231,7 +231,10 @@ function sunTurn(h = hour()) {
 }
 function ambient() {
   const k = daylight(), day = [255, 255, 255], dusk = [255, 199, 158];
-  const night = season() === "winter" ? [82, 97, 158] : [64, 79, 133];
+  // night: moonlit blue, its own shade each season (snow throws the moonlight back; a summer night is warmer and
+  // softer, an autumn one dim and smoky, spring's cool and clear), and a storm shuts the moon out
+  const ss = season(), wk = Math.max(0, weather.k), base = { winter: [86, 100, 160], summer: [80, 94, 138], autumn: [78, 80, 122], spring: [70, 92, 144] }[ss] || [64, 79, 133];
+  const night = base.map((v) => Math.round(v * (1 - 0.32 * wk)));
   const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
   if (k >= 1) return day; if (k <= 0) return night;
   return k > 0.5 ? mix(dusk, day, (k - 0.5) * 2) : mix(night, dusk, k * 2);
@@ -3003,7 +3006,7 @@ function buildingRects(world) {
 // Water mills: here and there a little way out from a town, a mill house on the river bank with its wheel down in the
 // stream, where the river runs square to the house (along one of the two ground axes) and the bank is clear
 function addWatermills(world, S, waters, roadPts) {
-  let total = 0; const used = new Set();
+  let total = 0, fall = null; const used = new Set();
   const segX2 = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
   const pd = (q) => Math.min(...waters.map((wt) => polyDist(q, wt.pts) - wt.w / 2));
   for (const wt of waters) {
@@ -3015,6 +3018,11 @@ function addWatermills(world, S, waters, roadPts) {
       const t0 = wt.pts[i - 2], t1 = wt.pts[i + 2], tx = t1.x - t0.x, ty = t1.y - t0.y, tl = Math.hypot(tx, ty) || 1;
       const cu = Math.abs((tx * 1 + ty * 0.5) / tl / Math.hypot(1, 0.5)), cv = Math.abs((tx * -1 + ty * 0.5) / tl / Math.hypot(1, 0.5));
       const axis = cu > 0.96 ? "u" : cv > 0.96 ? "v" : null; if (!axis) continue;
+      const build = (o, hb, lane, st2 = st) => {
+        world.objects.push(o); world.blockers.push(hb); used.add(st2.key); total++;
+        world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - o.x, (r.y - o.y) * 2) < 56));   // no rushes or boulders in the mill race
+        if (lane) world.ground.addPath(lane, 9); o.lane = !!lane;
+      };
       for (const side of [1, -1]) {
         const da = axis === "u" ? (tx + ty * 0.5) : (-tx + ty * 0.5);   // which way the river runs along the wheel's plane
         const o = { type: "watermill", x: c.x, y: c.y, axis, side, phase: (i * 7) % 10 / 10, flow: da >= 0 ? 1 : -1 };
@@ -3030,27 +3038,32 @@ function addWatermills(world, S, waters, roadPts) {
         const ctr = WM_XY(o, 0, -12);
         if (world.objects.some((ob) => { const d = Math.hypot(ob.x - ctr.x, (ob.y - ctr.y) * 2); return (ob.type === "building" && d < 80) || (ob.type === "bridge" && d < 160) || ((ob.type === "forest" || ob.type === "bush") && d < 40) || ob.type === "watermill" && d < 400; })) continue;
         o.x = Math.round(o.x); o.y = Math.round(o.y); o.sort = o.y + 2;
-        world.objects.push(o); world.blockers.push(hb); used.add(st.key); total++;
-        world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - o.x, (r.y - o.y) * 2) < 56));   // no rushes or boulders in the mill race
         // a cart track up from the mill door to the nearest road
         //   (the nearest road it can reach without fording the river or climbing a mountain: tried nearest first, out to
-        //   a long way off, the lane bowed a little to either side if the straight one will not do)
+        //   a long way off, the lane bowed a little to either side if the straight one will not do). A mill whose bank
+        //   has no road it can reach is built on the other bank instead, if it fits there
         const door = WM_XY(o, 0, -24), cand = [];
         for (let qi = 0; qi < roadPts.length; qi += 2) { const q = roadPts[qi], d = Math.hypot(q.x - door.x, (q.y - door.y) * 2); if (d < 1100) cand.push([d, q]); }
         cand.sort((a, b) => a[0] - b[0]);
         const wet2 = (lane) => waters.some((w2) => w2.pts.some((q, j) => j > 0 && lane.some((p0, li) => li > 0 && segX2(lane[li - 1], p0, w2.pts[j - 1], q))));
-        let laid = false;
-        for (let ci = 0; ci < cand.length && ci < 400 && !laid; ci += Math.max(1, ci >> 3)) {
+        let lane = null;
+        for (let ci = 0; ci < cand.length && ci < 400 && !lane; ci += Math.max(1, ci >> 3)) {
           const best = cand[ci][1], dx = best.x - door.x, dy = best.y - door.y;
           for (const bow of [0, 0.18, -0.18, 0.35, -0.35]) {
-            const lane = [door, V(Math.round(door.x + dx * 0.5 - dy * 2 * bow), Math.round(door.y + dy * 0.5 + dx * bow / 2 + 4)), best];
-            if (laneUp(world, lane) || wet2(lane)) continue;
-            world.ground.addPath(lane, 9); laid = true; break;
+            const ln = [door, V(Math.round(door.x + dx * 0.5 - dy * 2 * bow), Math.round(door.y + dy * 0.5 + dx * bow / 2 + 4)), best];
+            if (laneUp(world, ln) || wet2(ln)) continue;
+            lane = ln; break;
           }
         }
+        if (!lane) { if (!fall) fall = { o, hb, st }; continue; }   // (and failing both banks, further along the river)
+        build(o, hb, lane);
         break;
       }
     }
+  }  // a town with no mill whose lane could reach a road still gets its mill, track or none, if a spot was found
+  if (fall && !used.has(fall.st.key) && total < 8 && !world.objects.some((ob) => ob.type === "watermill" && Math.hypot(ob.x - fall.o.x, (ob.y - fall.o.y) * 2) < 400)) {
+    world.objects.push(fall.o); world.blockers.push(fall.hb);
+    world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - fall.o.x, (r.y - fall.o.y) * 2) < 56));
   }
 }
 // ---- out in the woods, earned with a town's tokens like its other buildings: a lumber camp (a cabin at the edge of the
@@ -4931,7 +4944,7 @@ function drawWeather(ctx, ss, dt, dpr) {
   const wk = weather.k, W = cv.width, H = cv.height, winter = ss === "winter";
   if (wk > 0.02) {   // the sky closes over: greyer and darker, most in a storm
     ctx.globalCompositeOperation = "multiply";
-    const g = winter ? [255 - 40 * wk, 255 - 34 * wk, 255 - 22 * wk] : [255 - 92 * wk, 255 - 86 * wk, 255 - 70 * wk];
+    const dk = 0.35 + 0.65 * daylight(), g = (winter ? [255 - 40 * wk, 255 - 34 * wk, 255 - 22 * wk] : [255 - 92 * wk, 255 - 86 * wk, 255 - 70 * wk]).map((v) => 255 - (255 - v) * dk);   // (at night the dark is the night's: the lamps still shine through)
     ctx.fillStyle = `rgb(${g.map(Math.round)})`; ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = "source-over";
   }
@@ -4939,14 +4952,15 @@ function drawWeather(ctx, ss, dt, dpr) {
     const n = Math.round(70 + 330 * Math.min(1, wk * 2) + 300 * Math.max(0, wk * 2 - 1)), wind = 0.15 + 1.6 * Math.max(0, wk * 2 - 1), sp = 1 + 1.5 * Math.max(0, wk * 2 - 1);
     if (wk > 0.55) {   // the whiteout, and gusts: broad veils of blown snow sweeping across
       const b = (wk - 0.5) * 2, t = performance.now() / 1000;
-      ctx.fillStyle = `rgba(232,238,246,${0.16 * b})`; ctx.fillRect(0, 0, W, H);
+      const nt = daylight() < 0.5, vc = nt ? ambient().map((v) => Math.round(v * 0.8 + 12)).join(",") : "232,238,246";   // (at night the blown snow is moonlit blue-grey, not white)
+      ctx.fillStyle = `rgba(${vc},${0.16 * b * (nt ? 0.6 : 1)})`; ctx.fillRect(0, 0, W, H);
       for (let i = 0; i < 5; i++) {
         const gx = ((t * (0.05 + i * 0.013) + i * 0.37) % 1.6 - 0.3) * W, gy = (0.15 + 0.19 * i + 0.05 * Math.sin(t * 0.3 + i)) * H, r = (0.25 + 0.06 * i) * Math.max(W, H);
-        const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, r); gr.addColorStop(0, `rgba(240,244,250,${0.3 * b})`); gr.addColorStop(1, "rgba(240,244,250,0)");
+        const gr = ctx.createRadialGradient(gx, gy, 0, gx, gy, r); gr.addColorStop(0, `rgba(${vc},${0.3 * b * (nt ? 0.6 : 1)})`); gr.addColorStop(1, `rgba(${vc},0)`);
         ctx.save(); ctx.translate(gx, gy); ctx.scale(1.8, 0.55); ctx.translate(-gx, -gy); ctx.fillStyle = gr; ctx.fillRect(gx - r, gy - r, 2 * r, 2 * r); ctx.restore();
       }
     }
-    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    { const dl = daylight(), am = ambient(); ctx.fillStyle = dl > 0.9 ? "rgba(255,255,255,0.88)" : `rgba(${am.map((v) => Math.round(v + (255 - v) * 0.55)).join(",")},0.85)`; }   // (flakes in the dark catch only the moonlight)
     for (let i = 0; i < n; i++) {
       const f = flakes[i]; f.y += f.v * sp * dt; f.x += (f.v * wind + 0.004 * Math.sin(f.ph += dt * 1.7)) * dt;
       if (f.y > 1) { f.y -= 1; f.x = Math.random(); }
@@ -5433,29 +5447,131 @@ function litBlobs(sp) {   // the lit panes gathered into windows: [x, y, size] i
   for (const [x, y, n] of sp.lit) { const key = Math.floor(x * k / 5) + "," + Math.floor(y * k / 7); const c = cells.get(key) || { x: 0, y: 0, n: 0 }; c.x += (x + n / 2) * k * n; c.y += y * k * n; c.n += n; cells.set(key, c); }
   return (sp.litB = [...cells.values()].map((c) => [c.x / c.n, c.y / c.n, Math.sqrt(c.n) * k]));
 }
-function nightLights(g, list, spriteOf, k, tnow, gt) {
-  const a = Math.min(1, k * 1.3), wet = Math.max(0, weather.k), haze = 1 + 0.8 * wet;
+function nightLights(g, list, spriteOf, k, tnow, gt, ss) {
+  const a = Math.min(1, k * 1.3), wet = Math.max(0, weather.k), haze = 1 + 0.3 * wet, snow = ss === "winter";
+  // on snow the light carries: wider, paler pools, a little glitter in them; on rain-wet ground each light throws a
+  // long wavering streak down towards the viewer, as on a wet street
+  const pool = snow ? 1.35 : 1, sheen = !snow && wet > 0.3 ? Math.min(1, (wet - 0.3) * 2) : 0;
+  const gust = wet > 0.8 ? 0.82 + 0.18 * Math.sin(tnow * 13.1) * Math.sin(tnow * 4.7) : 1;   // in a storm the lamps gutter in the wind
+  const glint = (x, y, rx, ry, sd, n) => {   // a few twinkling points of light on the snow about x, y
+    g.fillStyle = "rgb(255,236,200)";
+    for (let i = 0; i < n; i++) {
+      const h = hashInt(sd * 31 + i * 7919), u = (h % 1000) / 1000 * 2 - 1, v = ((h >> 10) % 1000) / 1000 * 2 - 1;
+      if (u * u + v * v > 1) continue;
+      const tw = Math.max(0, Math.sin(tnow * (1.3 + (h % 7) * 0.4) + h)); if (tw < 0.55) continue;
+      g.globalAlpha = Math.min(1, a * (tw - 0.55) * 3 * (1 - u * u - v * v)); g.fillRect(x + u * rx - 0.45, y + v * ry - 0.45, 0.9, 0.9);
+    }
+  };
+  const streak = (x, y, len, wd, al) => {   // a reflection on wet ground: soft, broken, wavering
+    for (let j = 0; j < 5; j++) {
+      const t = j / 5, yy = y + t * len, w = wd * (1 - t * 0.5) * (0.8 + 0.3 * Math.sin(tnow * 3 + j * 2.1 + x));
+      g.globalAlpha = al * (1 - t) * 0.6; g.drawImage(gt, x - w + Math.sin(tnow * 2.3 + j + x) * 0.8, yy - 1.4, 2 * w, 2.8 + len / 6);
+    }
+  };
   for (const o of list) {
     if (o.type === "building" && !o.cons) {   // windows: the panes themselves, then a soft bloom
       const sp = spriteOf(o); if (!sp || !sp.lit || !sp.c.width) continue;
       const x = o.x + sp.ox, y = o.y + sp.oy, kk = sp.w / sp.c.width, fl = 0.9 + 0.1 * Math.sin(tnow * 1.3 + o.x * 0.07);
       g.globalAlpha = a * 0.95 * fl; g.fillStyle = "rgb(255,196,112)";
       for (const [rx, ry, n] of sp.lit) g.fillRect(x + rx * kk, y + ry * kk, n * kk, kk);
-      g.globalAlpha = a * 0.5 * fl;
-      for (const [bx, by, r] of litBlobs(sp)) { const R = (4 + r * 2.2) * haze; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
+      g.globalAlpha = a * (0.5 - 0.15 * wet) * fl;
+      const bl = litBlobs(sp);
+      for (const [bx, by, r] of bl) { const R = (4 + r * 2.2) * haze; g.drawImage(gt, x + bx - R, y + by - R, 2 * R, 2 * R); }
+      if (snow || sheen) for (const [bx, by, r] of bl) {   // the window's light spilt on the snow (or the wet) below it
+        if (y + by < o.y - 30) continue;   // (only the ground-floor windows reach the ground)
+        const gx = x + bx, gy = Math.min(o.y + 2, y + by + 8), Rw = (5 + r * 3) * pool;
+        g.globalAlpha = a * (snow ? 0.5 : 0.2 * sheen) * fl; g.drawImage(gt, gx - Rw, gy - Rw * 0.3, 2 * Rw, Rw * 0.6);
+        if (sheen) streak(gx, gy, 8, 1.2 + r * 0.4, a * 0.3 * sheen);
+      }
     } else if (o.type === "lamp") {   // lamplight: halo, shaft and pool
       const hx = o.x, hy = o.y - 14;
       g.globalAlpha = a * 0.55; g.drawImage(gt, hx - 9 * haze, hy - 9 * haze, 18 * haze, 18 * haze);
       g.globalAlpha = a * (0.12 + 0.18 * wet); const sh = g.createLinearGradient(0, hy, 0, o.y + 4); sh.addColorStop(0, "rgba(255,200,120,0.9)"); sh.addColorStop(1, "rgba(255,200,120,0.15)");
       g.fillStyle = sh; g.beginPath(); g.moveTo(hx - 1.5, hy); g.lineTo(hx + 1.5, hy); g.lineTo(hx + 12, o.y + 3); g.lineTo(hx - 12, o.y + 3); g.closePath(); g.fill();
-      g.globalAlpha = a * 0.7; g.drawImage(gt, hx - 30, o.y - 13, 60, 30);
+      g.globalAlpha = a * 0.7 * gust; g.drawImage(gt, hx - 30 * pool, o.y - 13 * pool, 60 * pool, 30 * pool);
+      if (snow) { g.globalAlpha = a * 0.36 * gust; g.drawImage(gt, hx - 16, o.y - 5, 32, 12); glint(o.x, o.y + 1, 22, 9, Math.round(o.x * 3 + o.y), 26); }   // the snow under it white-gold, glittering
+      if (sheen) streak(o.x, o.y + 2, 20, 2.4, a * 0.55 * sheen * gust);
     } else if (o.type === "campfire") {   // firelight on the ground all round, flickering
       const f = 1 + 0.08 * Math.sin(tnow * 11 + o.seed) + 0.05 * Math.sin(tnow * 27 + o.seed * 3);
-      g.globalAlpha = a * 0.8; g.drawImage(gt, o.x - 70 * f, o.y - 4 - 35 * f, 140 * f, 70 * f);
+      g.globalAlpha = a * 0.8; g.drawImage(gt, o.x - 70 * f * pool, o.y - 4 - 35 * f * pool, 140 * f * pool, 70 * f * pool);
+      if (snow) glint(o.x, o.y, 40, 16, o.seed, 40);
+      if (sheen) streak(o.x, o.y + 3, 24, 4, a * 0.45 * sheen);
       g.globalAlpha = a * 0.25 * haze; g.drawImage(gt, o.x - 40 * f, o.y - 50 * f, 80 * f, 80 * f);   // the glow hanging in the smoke above
     }
   }
   g.globalAlpha = a;
+}
+// ---- fireflies: on a summer night with no storm about, they blink low over the fields and their uncut margins and here
+// and there over the open meadow, never in town or over the water. Each wanders a little and lights for a second or so
+// every few seconds, a cold yellow-green
+let flyTex = null;
+function drawFireflies(g, view, tnow, a) {
+  if (a <= 0.02 || !world.fauna) return;
+  if (!flyTex) {
+    const c = document.createElement("canvas"); c.width = c.height = 32; const x = c.getContext("2d"), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gr.addColorStop(0, "rgba(246,255,170,1)"); gr.addColorStop(0.18, "rgba(214,255,110,0.65)"); gr.addColorStop(0.5, "rgba(170,230,80,0.16)"); gr.addColorStop(1, "rgba(150,220,70,0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 32, 32); flyTex = c;
+  }
+  const F = world.fauna, inV = (x, y) => x > view.x - 10 && x < view.x + view.w + 10 && y > view.y - 10 && y < view.y + view.h + 10;
+  const one = (x, y, h) => {
+    const per = 3 + (h % 5), ph = ((tnow + (h % 997) * 0.37) % per) / per, on = ph < 0.5 ? Math.sin(ph / 0.5 * Math.PI) : 0;
+    if (on < 0.05) return;
+    const w = tnow * (0.25 + (h % 7) * 0.05) + h, px = x + Math.sin(w) * 7 + Math.sin(w * 2.3) * 2, py = y + Math.cos(w * 0.8) * 3.5 - 3 - Math.abs(Math.sin(w * 1.7)) * 3;
+    g.globalAlpha = a * on; g.drawImage(flyTex, px - 5, py - 5, 10, 10); g.globalAlpha = a * on * 0.25; g.drawImage(flyTex, px - 11, py - 11, 22, 22);
+  };
+  g.globalCompositeOperation = "lighter";
+  for (const q of world.ground.fields || []) {   // over the fields: thickest along the margins, where the grass is long
+    const xs = q.map((p) => p.x), ys = q.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (x1 < view.x || x0 > view.x + view.w || y1 < view.y || y0 > view.y + view.h) continue;
+    const n = Math.min(90, Math.round((x1 - x0) * (y1 - y0) / 1100)), sd = Math.round(q[0].x * 7 + q[0].y * 13);
+    for (let i = 0; i < n; i++) {
+      const h = hashInt(sd + i * 7919), u = (h % 1000) / 1000, v0 = ((h >>> 10) % 1000) / 1000, v = i % 3 ? v0 : (v0 < 0.5 ? v0 * 0.12 : 1 - (1 - v0) * 0.12);   // (a third on the margin)
+      const ax = q[0].x + (q[1].x - q[0].x) * u, ay = q[0].y + (q[1].y - q[0].y) * u, bx = q[3].x + (q[2].x - q[3].x) * u, by = q[3].y + (q[2].y - q[3].y) * u;
+      const x = ax + (bx - ax) * v, y = ay + (by - ay) * v; if (inV(x, y)) one(x, y, h);
+    }
+  }
+  const C = 140, i0 = Math.floor(view.x / C), i1 = Math.floor((view.x + view.w) / C), j0 = Math.floor(view.y / C), j1 = Math.floor((view.y + view.h) / C);
+  if ((i1 - i0) * (j1 - j0) < 900) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {   // the open meadow: a few here and there
+    const h0 = hashInt(i * 92821 + j * 68917); if (h0 % 2) continue;
+    const cx = i * C + (h0 % C), cy = j * C + ((h0 >>> 8) % C), p = { x: cx, y: cy };
+    if (F.town(p, 30) || F.wet(p)) continue;
+    for (let n = 0; n < 3 + (h0 >>> 16) % 5; n++) { const h = hashInt(h0 + n * 131); one(cx + (h % 60) - 30, cy + ((h >>> 8) % 30) - 15, h); }
+  }
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+}
+// ---- fog: some mornings a mist lies over the land at dawn and burns off by mid-morning. Most often in autumn, often in
+// spring, now and then in winter, seldom in summer; never in a storm. The same mornings on every screen (from the date).
+// Drifting banks in the world (so they stay put as you pan) over a thin veil, drawn before the light, so dawn tints it
+//   ?fog=0..1 holds it
+let fogTex = null;
+function fogNow(ss) {
+  if (params.has("fog")) return +params.get("fog");
+  if (weather.kind === "storm") return 0;
+  const h = hour(), p = { autumn: 0.55, spring: 0.4, winter: 0.3, summer: 0.12 }[ss] || 0;
+  if ((hashStr("fog" + localDay()) % 1000) / 1000 >= p) return 0;
+  return h < 4.5 || h > 10 ? 0 : h < 5.5 ? h - 4.5 : h < 7.5 ? 1 : 1 - smooth(7.5, 10, h);
+}
+function drawFog(g, view, tnow, ss) {
+  const f = window.kvPlain ? 0 : fogNow(ss); if (f <= 0.01) return;
+  if (!fogTex) {
+    const c = document.createElement("canvas"); c.width = c.height = 128; const x = c.getContext("2d"), gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.45, "rgba(255,255,255,0.6)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128); fogTex = c;
+  }
+  const col = ss === "winter" ? [226, 230, 238] : ss === "autumn" ? [222, 220, 214] : [224, 228, 230];
+  // the banks: three to a cell, of all sizes, slowly drifting east
+  const C = 520, i0 = Math.floor(view.x / C) - 1, i1 = Math.floor((view.x + view.w) / C) + 1, j0 = Math.floor(view.y / C) - 1, j1 = Math.floor((view.y + view.h) / C) + 1;
+  g.save();
+  if ((i1 - i0) * (j1 - j0) < 700) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let n = 0; n < 3; n++) {
+    const h = hashInt(i * 7393 + j * 15671 + n * 101), dr = ((tnow * (3 + h % 4) + (h % C)) % C);
+    const x = i * C + dr, y = j * C + ((h >>> 9) % C), rx = 260 + (h >>> 3) % 320, ry = rx * (0.28 + ((h >>> 12) % 10) / 50);
+    g.globalAlpha = f * (0.14 + ((h >>> 5) % 10) / 40); g.drawImage(fogTex, x - rx, y - ry, rx * 2, ry * 2);
+  }
+  g.restore();
+  // the veil over it all, in screen space
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = "source-over"; g.fillStyle = `rgba(${col},${0.34 * f})`; g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  g.restore();
 }
 function glowSprite() {
   if (glowTex) return glowTex;
@@ -5818,6 +5934,7 @@ function draw(dt, dpr, vs) {
   if (world.jobs) drawJobFx(ctx, world.jobs);
   drawLeaves(ctx, dt, view, ss);
   drawBirds(ctx, dt, view, ss);
+  drawFog(ctx, view, tnow, ss);
   // 3. light: a warm, hazy day; amber at dusk; blue at night with lamplight
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const amb = ambient();
@@ -5834,6 +5951,15 @@ function draw(dt, dpr, vs) {
       lg.addColorStop(0, "rgba(255,236,196,0.16)"); lg.addColorStop(0.55, "rgba(128,128,128,0)"); lg.addColorStop(1, "rgba(70,90,120,0.16)");
       ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = lg; ctx.fillRect(0, 0, W, Hh);
     }
+  }
+  if (day < 0.5 && !window.kvPlain) {   // moonlight from the north-west: a cool sheen up there, the far corner in deeper shadow (dimmed by cloud)
+    const W = cv.width, Hh = cv.height, m = (1 - day * 2) * (1 - 0.8 * Math.max(0, weather.k)), lg = ctx.createLinearGradient(0, 0, W, Hh);
+    lg.addColorStop(0, `rgba(190,208,255,${(ss === "winter" ? 0.22 : 0.16) * m})`); lg.addColorStop(0.5, "rgba(128,128,128,0)"); lg.addColorStop(1, `rgba(10,14,34,${0.22 * m})`);
+    ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = lg; ctx.fillRect(0, 0, W, Hh);
+    // the shadows lifted into the night's own colour, so the dark reads as moonlit blue and not as mud: a balmy blue-green
+    // in summer, a dusky violet in autumn, a clear blue in spring (snow does it by itself)
+    const mc = { summer: "34,52,70", autumn: "52,42,66", spring: "30,46,80", winter: "20,26,48" }[ss];
+    if (mc) { ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(${mc},${(ss === "winter" ? 0.35 : 0.62) * (1 - day * 2) * (1 - 0.5 * Math.max(0, weather.k))})`; ctx.fillRect(0, 0, W, Hh); }
   }
   ctx.globalCompositeOperation = "source-over";
   { const vg = ctx.createRadialGradient(cv.width / 2, cv.height / 2, Math.min(cv.width, cv.height) * 0.55, cv.width / 2, cv.height / 2, Math.hypot(cv.width, cv.height) * 0.56);
@@ -5854,7 +5980,8 @@ function draw(dt, dpr, vs) {
       ctx.globalAlpha = Math.min(1, k * 1.3) * 0.6;
     }
     for (const o of list) if (o.type === "campfire") { const f = 1.1 + 0.12 * Math.sin(tnow * 9 + o.seed) + 0.06 * Math.sin(tnow * 23); ctx.drawImage(gt, o.x - 32 * f, o.y - 6 - 25.6 * f, 64 * f, 51.2 * f); }
-    nightLights(ctx, list, spriteOf, k, tnow, gt);
+    nightLights(ctx, list, spriteOf, k, tnow, gt, ss);
+    if (ss === "summer" && weather.k < 0.3) drawFireflies(ctx, view, tnow, Math.min(1, (k - 0.3) * 2) * (1 - weather.k / 0.3));
     ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
   // light sources themselves stay bright: lantern glass and the fires
@@ -5866,7 +5993,7 @@ function draw(dt, dpr, vs) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = "source-over";
   const vg = ctx.createRadialGradient(cv.width / 2, cv.height / 2, Math.min(cv.width, cv.height) * 0.35, cv.width / 2, cv.height / 2, Math.max(cv.width, cv.height) * 0.75);
-  vg.addColorStop(0, "rgba(20,16,10,0)"); vg.addColorStop(1, `rgba(20,16,10,${0.28 + 0.15 * k})`);
+  { const vt = k > 0.5 ? "8,10,24" : "20,16,10"; vg.addColorStop(0, `rgba(${vt},0)`); vg.addColorStop(1, `rgba(${vt},${0.28 + 0.12 * k})`); }   // (by night the corners fall away into blue, not brown)
   // the picture service (kvPlain) takes the map in pieces laid side by side: nothing tied to the screen, which would
   // band where they meet (the corners darkened, the falling snow)
   if (!window.kvPlain) { ctx.fillStyle = vg; ctx.fillRect(0, 0, cv.width, cv.height); }
