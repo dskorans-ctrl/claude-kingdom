@@ -1026,7 +1026,7 @@ const A3 = (() => {
     curtain(m, E - T, E + T, -E, E, z0, zt, st, { u: [sl(20, z0 + 15), sl(60.5, z0 + 15)] });
     curtain(m, -E, E, -E - T, -E + T, z0, zt, st); curtain(m, -E - T, -E + T, -E, E, z0, zt, st);
     // the towers
-    crownTower(m, -E, -E, 11.5, 4, 111, st, 17, 1.15);
+    crownTower(m, -E, -E, 11.5, 4, 96, st, 17, 1.15);
     crownTower(m, -E, E, 10.5, 4, 106, st, 15, 1);
     crownTower(m, E, -E, 10.5, 4, 111, st, 15, 1);
     crownTower(m, E + 1, -2, 8, 5, 80, st2, 12, 0.9);
