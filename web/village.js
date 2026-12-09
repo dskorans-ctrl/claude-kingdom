@@ -163,6 +163,34 @@ const STAGED = new Set(["church", "keep", "dock", "mine"]), stageOf = (o) => STA
 // a bakery's oven) widen its footprint without moving its anchor, so this is the anchor's own offset, not (U+V)/4
 const ftY = (mt) => mt.cy != null ? mt.cy : (mt.U + mt.V) / 4;
 function spriteMeta(b) { return A3.meta(b.id, stageOf(b)); }
+// ---- a building's lot: the ground kept for it, measured from where it stands ([a0, a1] along its street, [d0, d1] back
+// from it; see footBox). A house's lot holds every house that will stand there as the town grows (hut, then cottage,
+// then town house, each in the lot's own cut), so the rows beside it are laid clear of all of them and no later house
+// has to be shoved aside to fit
+const NVAR = 12, LOT_SMALL = [-34, 11, -29, 4];
+const relBox = (id, stage, variant) => { const mt = A3.meta(id, stage, variant), cy = ftY(mt); return [-cy - mt.U / 2, -cy + mt.U / 2, -cy - mt.V / 2, -cy + mt.V / 2]; };
+const boxJoin = (a, b) => (a ? [Math.min(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.max(a[3], b[3])] : b.slice());
+function lotBoxes(b, variant) {
+  const house = b.kind === "house" || b.kind === "workshop", st = stageOf(b);
+  let must = null; for (let q = STAGED.has(b.id) ? 0 : st; q <= st; q++) must = boxJoin(must, relBox(b.id, q, variant));
+  let box = house ? boxJoin(must, LOT_SMALL) : must;
+  const ti = house ? TOWNHOUSES.indexOf(b.id) : -1; if (ti >= 0) box = boxJoin(box, relBox(COTTAGES[ti], 0, variant));   // (the cottage it is before it is a town house)
+  return { must, box };
+}
+// a lot's box on the ground, (u, v) about the town's middle: [u0, u1, v0, v1]
+const lotUV = (base, face, r) => { const c = UVOF(base); return face === "u" ? [c.u + r[2], c.u + r[3], c.v + r[0], c.v + r[1]] : [c.u + r[0], c.u + r[1], c.v + r[2], c.v + r[3]]; };
+// the cut of a house that fits its lot: the lot's own if it does, else the next that does (else the one that spills least)
+function lotVariant(l, b) {
+  if (l.var == null || !l.box) return l.var ?? null;   // (a first house by the fire stands off its lot for now)
+  let best = l.var, over = Infinity;
+  for (let q = 0; q < NVAR; q++) {
+    const v = (l.var + q) % NVAR, r = lotUV(l.base, l.k === "h" ? "u" : "v", relBox(b.id, stageOf(b), v));
+    const o = Math.max(l.box[0] - r[0], r[1] - l.box[1], l.box[2] - r[2], r[3] - l.box[3], 0);
+    if (o < 0.5) return v;
+    if (o < over) { over = o; best = v; }
+  }
+  return best;
+}
 
 // ------------------------------------------------------------ clock
 const params = new URLSearchParams(location.search);
@@ -1634,8 +1662,29 @@ function layoutTown(plan, seed, opts) {
         if (plazaBox && !c.plaza && rectsHit(f, plazaBox)) continue;
         if (feet.some((q) => rectsHit(grow(f, 5), q))) continue;
         if (ok && !ok(f)) continue;
-        used.add(c); feet.push(f);
-        lots.push({ b, m, base, side: c.side, k: c.k, u: c.u, s: c.s, plaza: !!c.plaza, foot: f, core: !!core });
+        used.add(c); feet.push(f);   // (the place as first found is what the next ones are set against, and what the wall is drawn round)
+        // its cut (of the dozen each house comes in) is the lot's own, so the house looks the same whatever else is founded;
+        // the next cut along instead where this one would stand in a neighbour's walls
+        const face = c.k === "h" ? "u" : "v", v0 = hashInt((seed ^ 0x4c07) + Math.round(base.x) * 7919 + Math.round(base.y)) % NVAR;
+        const into = (r) => Math.max(-9, ...lots.map((o) => Math.min(Math.min(o.must[1], r[1]) - Math.max(o.must[0], r[0]), Math.min(o.must[3], r[3]) - Math.max(o.must[2], r[2]))));
+        let vr = v0, lb = lotBoxes(b, vr), must = lotUV(base, face, lb.must), hit = into(must);
+        for (let q = 1; q < NVAR && hit > -1.5; q++) {
+          const v2 = (v0 + q) % NVAR, l2 = lotBoxes(b, v2), m2 = lotUV(base, face, l2.must), h2 = into(m2);
+          if (h2 < hit - 0.01) { vr = v2; lb = l2; must = m2; hit = h2; }
+        }
+        // one still in a neighbour's walls whatever its cut (two big buildings side by side on the square) is set the few
+        // paces along that clear them, here on the plan, so it stands there from the day it is built and is never shoved
+        if (hit > -1.5) {
+          const tryAt = (du, dv) => {
+            const bs = V(Math.round(base.x + du - dv), Math.round(base.y + (du + dv) / 2)), ff = foot(bs), mm = lotUV(bs, face, lb.must);
+            if (into(mm) > -1.5 || !(c.plaza ? clearOf({ x: ff.x, y: ff.y, w: ff.w, h: ff.h - 3 }, null, true) : clearOf(ff, c.k, false))) return null;
+            return feet.some((q) => q !== f && rectsHit(grow(ff, 5), q)) || (ok && !ok(ff)) ? null : { bs, mm };
+          };
+          let to = null;
+          for (let r = 2; r <= 44 && !to; r += 2) for (const [du, dv] of [[r, 0], [-r, 0], [0, r], [0, -r]]) if ((to = tryAt(du, dv))) break;
+          if (to) { base = to.bs; must = to.mm; }
+        }
+        lots.push({ b, m, base, side: c.side, k: c.k, u: c.u, s: c.s, plaza: !!c.plaza, foot: f, core: !!core, var: vr, box: lotUV(base, face, lb.box), must });
         break;
       }
     }
@@ -1701,6 +1750,17 @@ function layoutTown(plan, seed, opts) {
     place(order.slice(coreN), makeCands([0, "h"]), clear);
   }
 
+  // two lots that would share ground: each gives up its side of the overlap, down to the house it is laid out for
+  for (let i = 0; i < lots.length; i++) for (let j = i + 1; j < lots.length; j++) {
+    const A = lots[i].box, B = lots[j].box, G = 2, ou = Math.min(A[1], B[1]) - Math.max(A[0], B[0]) + G, ov = Math.min(A[3], B[3]) - Math.max(A[2], B[2]) + G;
+    if (ou <= 0 || ov <= 0) continue;
+    const x = ou < ov ? 0 : 2, lo = A[x] + A[x + 1] <= B[x] + B[x + 1] ? lots[i] : lots[j], hi = lo === lots[i] ? lots[j] : lots[i];
+    const mid = (lo.box[x + 1] + hi.box[x]) / 2;
+    let e = Math.max(mid - G / 2, lo.must[x + 1]), f = Math.min(mid + G / 2, hi.must[x]);
+    f = Math.max(f, Math.min(hi.must[x], e + G)); e = Math.min(e, Math.max(lo.must[x + 1], f - G));
+    lo.box[x + 1] = Math.min(lo.box[x + 1], e); hi.box[x] = Math.max(hi.box[x], f);
+  }
+
   // ---- infill: as tokens grow, the centre fills with terraces of rowhouses along every street, and in the
   // biggest towns lanes cut across between the streets, so the interior becomes blocks lined with houses
   const terraces = [], lanes = [], parks = [];
@@ -1710,10 +1770,7 @@ function layoutTown(plan, seed, opts) {
     const XY = (u, v) => V(u - v, (u + v) / 2);
     const closed = poly.concat([poly[0]]);
     const occ = [];   // uv rectangles [u0, u1, v0, v1]
-    for (const l of lots) {
-      const m = l.m, U0 = m.U, V0 = m.V, U = l.k === "h" ? V0 : U0, Vd = l.k === "h" ? U0 : V0, c = toUV(V(l.base.x, l.base.y - (U0 + V0) / 4));
-      occ.push([c.u - U / 2, c.u + U / 2, c.v - Vd / 2, c.v + Vd / 2]);
-    }
+    for (const l of lots) occ.push(l.box.slice());   // each lot whole: every house that will stand on it (see lotBoxes)
     const ub = bands.map((b) => ({ key: b.key, hw: b.hw * 1.12, uv: b.pts.map(toUV) }));
     for (const l of lots) { const a = toUV(V(l.base.x, l.base.y + 3)), z = toUV(l.plaza ? V(0, 0) : P(l.k, l.u)), pts = []; for (let t = 0; t <= 1; t += 0.1) pts.push({ u: a.u + (z.u - a.u) * t, v: a.v + (z.v - a.v) * t }); ub.push({ key: "door", hw: 5, uv: pts }); }
     // how far out the infill reaches: a share of the walled centre that grows with the tokens
@@ -1894,7 +1951,7 @@ function layoutTown(plan, seed, opts) {
       sims.forEach((q, i) => {
         if (plaza.stage >= 2) { q.l.rebuilt = i; return; }   // the square has its ground now: this one stands again on its own plot
         if (lots.some((o) => o !== q.l && !sims.some((z) => z.l === o) && rectsHit(grow(q.ft, 4), o.foot))) return;
-        Object.assign(q.l, { base: q.base, foot: q.ft, k: q.k, side: q.side, plaza: true, byFire: true });
+        Object.assign(q.l, { base: q.base, foot: q.ft, k: q.k, side: q.side, plaza: true, byFire: true, box: null });
       });
     }
     // the town's edge (its wall, once it has one) comes in stages: round the grown town's first 6, 10, 15 or 20 central
@@ -2569,7 +2626,7 @@ function emitTown(world, town, cx, cy, key) {
   let idx = 0;
   for (const l of town.lots) {
     const b = l.b, m = l.m, pos = off(l.base);
-    const bo = { type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key, rebuilt: l.rebuilt, graph: g, door: l._door };
+    const bo = { type: "building", id: b.id, stage: b.stage || 0, x: pos.x, y: pos.y, m, variant: lotVariant(l, b) ?? hashInt(Math.round(pos.x) * 7919 + Math.round(pos.y)) % 12, face: l.k === "h" ? "u" : "v", idx: b.idx ?? -1, town: key, rebuilt: l.rebuilt, graph: g, door: l._door };
     world.objects.push(bo);
     const tv = findVillage(key) || {};
     if (b.id === "tent" && ((+tv.tokens || 0) >= 1.5e6 || tv.live > 0)) world.objects.push({ type: "campfire", x: Math.round(pos.x + (l.k === "h" ? -14 : 14)), y: Math.round(pos.y + 9), seed: hashInt(Math.round(pos.x)) % 1000, seats: 2 });
@@ -3456,13 +3513,14 @@ function settleBuildings(world, waters) {
     const q = { x: A.x + dx * t, y: A.y + dy * t }, d = Math.hypot(p.x - q.x, p.y - q.y) - wt.w / 2; if (!best || d < best.d) best = { d, q }; } return best; };
   const drown = new Set();
   for (const o of blds) {
-    const b0 = box(o); if (b0.fixed) continue;
+    const b0 = box(o); if (b0.fixed && o.id !== "row") continue;
     const U = b0.u1 - b0.u0, Vd = b0.v1 - b0.v0;
     const worst = () => { let w = null; for (const [fu, fv] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
       const du = fu * U / 2, dv = fv * Vd / 2, p = V(o.x + du - dv, o.y - b0.cy + (du + dv) / 2), n = near(p);
       if (n && n.d < 5 && (!w || n.d < w.n.d)) w = { p, n }; } return w; };
     const clash = () => { const a = box(o); return blds.some((x) => x !== o && !drown.has(x) && (() => { const c = box(x); return Math.min(a.u1, c.u1) - Math.max(a.u0, c.u0) > 0 && Math.min(a.v1, c.v1) - Math.max(a.v0, c.v0) > 0; })()); };
     let w = worst(); if (!w) continue;
+    if (b0.fixed) { drown.add(o); continue; }   // a rowhouse does not move: one a stream runs under (a water the town was not laid out round) is left unbuilt
     const x0 = o.x, y0 = o.y;
     for (let k = 0; k < 24 && w; k++) {
       const cp = V(o.x, o.y - b0.cy), cn = near(cp) || w.n;   // away from the river on the side the house's middle is on
@@ -4809,15 +4867,18 @@ function buildOverview(list) {
     const on = rtowns.filter((i) => polyDist(at[i], pts) < 200).sort((a, b) => nearestIdx(pts, at[a]) - nearestIdx(pts, at[b]));
     for (const i of on) {
       const zone = (p) => landGd(p, at[i]) < radii[i] + 260, a = pts.findIndex(zone);
-      if (a < 1) continue;
+      if (a < 0) continue;
+      // (a river that rises right by the town, its first reach already on the town's ground, still takes the channel:
+      // from its spring if that lies clear of the houses, else it rises at the channel's head)
+      const rises = a === 0;
       let b = a; for (let j = a; j < pts.length; j++) if (zone(pts[j])) b = j;
       if (b >= pts.length - 1) continue;
-      const seg = townSeg(i, pts[a - 1]), ld = leadIn(seg), lo = leadIn(seg.slice().reverse());
+      const seg = townSeg(i, pts[Math.max(0, a - 1)]), ld = leadIn(seg), lo = leadIn(seg.slice().reverse());
       // join the old course only where it lies out ahead of the channel's mouth, so the river never hooks back round
       // the town; upstream likewise from behind the way in. With nothing ahead it makes its own way to the sea.
       const ahead = (p, from, to) => { const A = GP(from), B = GP(to), P = GP(p), l = Math.hypot(B.x - A.x, B.y - A.y) || 1; return ((P.x - B.x) * (B.x - A.x) + (P.y - B.y) * (B.y - A.y)) / l; };
       const far = (p, q) => Math.hypot(GP(p).x - GP(q).x, GP(p).y - GP(q).y) > 1100;   // room for an easy turn
-      let ia = a - 1; while (ia > 0 && (ahead(pts[ia], seg[0], ld) < 250 || !far(pts[ia], seg[0]))) ia--;
+      let ia = Math.max(0, a - 1); while (ia > 0 && (ahead(pts[ia], seg[0], ld) < 250 || !far(pts[ia], seg[0]))) ia--;
       let ib = b + 1; while (ib < pts.length - 1 && (ahead(pts[ib], seg[seg.length - 1], lo) < 250 || !far(pts[ib], seg[seg.length - 1]))) ib++;
       const entry = pts[ia];
       let exit = pts[ib], rest = pts.slice(ib + 1);
@@ -4838,7 +4899,7 @@ function buildOverview(list) {
         }
         return out;
       };
-      const tIn = dirAt(pts[Math.max(0, ia - 1)], pts[ia]), tCh = dirAt(seg[0], seg[1]), tOut = dirAt(seg[seg.length - 2], seg[seg.length - 1]);
+      const tIn = rises && ia === 0 ? dirAt(pts[0], pts[1]) : dirAt(pts[Math.max(0, ia - 1)], pts[ia]), tCh = dirAt(seg[0], seg[1]), tOut = dirAt(seg[seg.length - 2], seg[seg.length - 1]);
       const tBack = rest.length ? dirAt(exit, pts[Math.min(pts.length - 1, ib + 1)]) : (() => { const g = V(L.sea.n.x, L.sea.n.y * 2), l = Math.hypot(g.x, g.y); return V(g.x / l, g.y / l); })();
       const hits0 = (P) => P.some((p) => at.some((c, j) => j !== i && landGd(p, c) < radii[j] + 60));
       // nor through the town itself on its way to the channel's mouth (its square would be under water)
@@ -4855,7 +4916,8 @@ function buildOverview(list) {
         const j = ib + k * 10; if (j > pts.length - 2) break;
         const c = leg(seg[seg.length - 1], tOut, pts[j], dirAt(pts[j], pts[j + 1])); if (!hitsOut(c)) { ib = j; exit = pts[j]; rest = pts.slice(j + 1); outLeg = c; }
       }
-      if (hitsIn(inLeg)) { const f1 = flowPath(entry, ld, r2, townObst(i).concat([{ c: at[i], r: radii[i] * 0.95 }])), f2 = flowPath(ld, seg[0], r2, []); inLeg = f1.pts.concat(f2.pts.slice(1)); }
+      if (rises && (hitsIn(inLeg) || landGd(entry, at[i]) < radii[i] + 60)) inLeg = [seg[0]];
+      else if (hitsIn(inLeg)) { const f1 = flowPath(entry, ld, r2, townObst(i).concat([{ c: at[i], r: radii[i] * 0.95 }])), f2 = flowPath(ld, seg[0], r2, []); inLeg = f1.pts.concat(f2.pts.slice(1)); }
       if (hitsOut(outLeg)) { const g1 = flowPath(seg[seg.length - 1], lo, r2, []), g2 = flowPath(lo, exit, r2, townObst(i).concat([{ c: at[i], r: radii[i] * 0.95 }])); outLeg = g1.pts.concat(g2.pts.slice(1)); }
       const head = pts.slice(0, ia).concat(inLeg);
       let tail = outLeg.slice(1).concat(rest);
