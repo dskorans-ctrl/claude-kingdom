@@ -714,7 +714,15 @@ class Ground {
   addPlaza(c, rx, ry, sty, stage) { this.plazas.push(stage != null ? [c, rx, ry, sty ?? null, stage] : sty == null ? [c, rx, ry] : [c, rx, ry, sty]); }
   addPaved(poly, sty = 0) { this.paved.push(poly); this.pavedSty = this.pavedSty || []; this.pavedSty.push(sty); }   // the inside of a walled town (setts, or sty 3 beaten earth) wherever nothing else is
   addField(poly) { this.fields.push(poly); }
-  addLawn(poly) { (this.lawns = this.lawns || []).push(poly); }   // a park inside a town: grass, wherever the paving would be
+  addLawn(poly) { (this.lawns = this.lawns || []).push(poly); }
+  // a port's quays: land won from the sea and walled in stone, paved over (in the map's own coordinates)
+  addQuay(poly) { (this.quays = this.quays || []).push(poly); this.addPaved(poly, 0); }
+  inQuay(X, Y) {
+    if (!this.quays) return -1;
+    const qb = this._qb || (this._qb = this.quays.map((q) => ({ q, c: q.concat([q[0]]), x0: Math.min(...q.map((p) => p.x)), x1: Math.max(...q.map((p) => p.x)), y0: Math.min(...q.map((p) => p.y)), y1: Math.max(...q.map((p) => p.y)) })));
+    for (const b of qb) if (X > b.x0 && X < b.x1 && Y > b.y0 && Y < b.y1 && pointInPoly(V(X, Y), b.q)) return polyDist(V(X, Y), b.c);
+    return -1;
+  }   // a park inside a town: grass, wherever the paving would be
   addWater(pts, width) { this.water.push([pts, width]); }
   addRock(c, rx, ry) { this.rock.push([c, rx, ry]); }   // bare scree around mountains
   addWear(c, rx, ry) { this.wear.push([c, rx, ry]); }   // trodden earth round a house
@@ -855,7 +863,7 @@ class Ground {
     const sea = this.sea ? [r(this.sea.P0.x), r(this.sea.P0.y), this.sea.n.x.toFixed(5), this.sea.n.y.toFixed(5), this.sea.a.toFixed(5), this.sea.b.toFixed(5), this.sea.c.toFixed(5), this.sea.bay || 0].join(",") : "";
     const parts = [this.w, this.h, this.cell, this.seed, sea, this.ox || 0, this.oy || 0,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
-      this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b, k, st]) => P([c]) + "|" + r(a) + "|" + r(b) + (k != null ? "|" + k : "") + (st != null ? "~" + st : "")).join(";")).join("/"), this.paved.map(P).join(";") + "|" + (this.pavedSty || []).join(""), (this.lawns || []).map(P).join(";")];
+      this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b, k, st]) => P([c]) + "|" + r(a) + "|" + r(b) + (k != null ? "|" + k : "") + (st != null ? "~" + st : "")).join(";")).join("/"), this.paved.map(P).join(";") + "|" + (this.pavedSty || []).join(""), (this.lawns || []).map(P).join(";"), (this.quays || []).map(P).join(";")];
     return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex35" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
@@ -904,6 +912,7 @@ class Ground {
     g.paved = pv.map(([q]) => TT(q)); g.pavedSty = pv.map(([, k]) => k);
     g.fields = this.fields.filter((q) => near(q, 40)).map(TT);
     g.lawns = (this.lawns || []).filter((q) => near(q, 20)).map(TT);
+    g.quays = this.quays;   // (tested in the map's own coordinates, as the sea is)
     g.rock = this.rock.filter(blob).map(([c, a, b]) => [T(c), a, b]); g.wear = this.wear.filter(blob).map(([c, a, b]) => [T(c), a, b]);
     if (this.sea) { g.sea = { ...this.sea, P0: T(this.sea.P0) }; g.seaW = this.sea; }
     return g;
@@ -1273,7 +1282,11 @@ class Ground {
           col = lerp(col, TXD && !winter ? lerp(dirtAt(X, Y, ramp(D, 0.55)), SANDY, 0.25) : ramp(D, 0.5), ek); if (!winter) { dirK = Math.max(dirK, ek * 0.9); if (ek > 0.05 && ek < 0.6) col = mulc(col, 0.9 + 0.1 * ek / 0.6); } }   // trodden earth spilling from the square, the grass worn thin and dark at its edge   // trodden earth spilling from the square
       }
       // rivers (they widen into a mouth as they reach the sea)
-      const f = sea ? seaF(sea, V(X, Y)) : -1e9;
+      let f = sea ? seaF(sea, V(X, Y)) : -1e9;
+      if (f > -40 && this.quays) {   // a quay: dry land, its stone edge dark where it meets the water
+        const qd = this.inQuay(X, Y);
+        if (qd >= 0) { const f0 = f; f = -200; if (f0 > -8 && qd < 5) col = lerp(winter ? [120, 122, 126] : [92, 86, 76], [58, 54, 50], 1 - qd / 5); }
+      }
       const we0 = (we[i] < 16 && f > -140 ? we[i] - Math.min(1, (f + 140) / 140) * Math.min(14, wr[i] * 0.6) : we[i]) - (we[i] < 26 ? (vn(X / 170 + 2, Y / 120 + 5) - 0.45) * Math.min(5, wr[i] * 0.22) : 0)   // the river swells a little into pools and narrows into runs
         - (we[i] < 22 ? (vn(ws[i] / 60 + (wx[i] > 0 ? 31 : 0), 4.3) - 0.5) * Math.min(7, wr[i] * 0.35) : 0);   // and each bank wanders on its own in long smooth curves, so the two are never parallel
       if (we0 < 16) {
@@ -4524,11 +4537,21 @@ function buildOverview(list) {
     st.name = v.name; st.v = v; st.radius = radii[i]; world.settlements.push(st);
     // a town on the shore builds nothing out in the sea: its walls stop at the water's edge (open to the harbour) and no house stands in it
     const wetAt = (q, m) => seaF(L.sea, V(at[i].x + q.x - c.x, at[i].y + q.y - c.y)) > -m;
+    let quay = null;
     if (seaF(L.sea, at[i]) > -(radii[i] + 400)) {
-      const fresh = world.objects.splice(n0).filter((o) => !((o.type === "wall" && (wetAt(o.pa, 6) || wetAt(o.pb, 6))) || ((o.type === "tower" || o.type === "gatehouse") && wetAt(o, 10)) || ((o.type === "building" || o.type === "prop" || o.type === "forest") && wetAt(o, 16))));
+      // a port builds out into the harbour: the town's own ground carried out over the water as quays, up to a stone's
+      // throw from the old shore (its walls still stop at the water's edge, open to the harbour)
+      if ((place.get(v.key) || {}).kind === "port" && st.inner) {
+        const ring = st.inner, pts = [], fAt = (q) => seaF(L.sea, V(at[i].x + q.x - c.x, at[i].y + q.y - c.y)), DEEP = 120;
+        for (let k = 0; k < ring.length; k++) { const a2 = ring[k], b2 = ring[(k + 1) % ring.length], n = Math.max(1, Math.ceil(dist(a2, b2) / 16)); for (let t = 0; t < n; t++) pts.push(V(a2.x + (b2.x - a2.x) * t / n, a2.y + (b2.y - a2.y) * t / n)); }
+        const cen = st.center, Q = pts.map((p) => { let q = p; for (let k = 0; k < 60 && fAt(q) > DEEP; k++) q = V(q.x + (cen.x - q.x) * 0.04, q.y + (cen.y - q.y) * 0.04); return V(Math.round(q.x), Math.round(q.y)); });
+        if (Q.some((q) => fAt(q) > 10)) { quay = Q; world.ground.addQuay(Q); }
+      }
+      const dry = (o) => quay && pointInPoly(V(o.x, o.y), quay);
+      const fresh = world.objects.splice(n0).filter((o) => !((o.type === "wall" && (wetAt(o.pa, 6) || wetAt(o.pb, 6))) || ((o.type === "tower" || o.type === "gatehouse") && wetAt(o, 10)) || ((o.type === "building" || o.type === "prop" || o.type === "forest") && wetAt(o, 16) && !dry(o))));
       world.objects.push(...fresh);
     }
-    for (const l of towns[i].lots) { if (wetAt(V(l.foot.x + c.x + l.foot.w / 2, l.foot.y + c.y + l.foot.h), 16)) continue; world.blockers.push({ x: l.foot.x + c.x, y: l.foot.y + c.y, w: l.foot.w, h: l.foot.h }); }
+    for (const l of towns[i].lots) { const lb = V(l.foot.x + c.x + l.foot.w / 2, l.foot.y + c.y + l.foot.h); if (wetAt(lb, 16) && !(quay && pointInPoly(lb, quay))) continue; world.blockers.push({ x: l.foot.x + c.x, y: l.foot.y + c.y, w: l.foot.w, h: l.foot.h }); }
   });
   const S = world.settlements, gdist = (p, st) => Math.hypot((p.x - st.center.x) / 1.2, (p.y - st.center.y) / 0.72);
 
