@@ -5501,8 +5501,8 @@ function nightLights(g, list, spriteOf, k, tnow, gt, ss) {
   }
   g.globalAlpha = a;
 }
-// ---- fireflies: on a summer night with no storm about, they blink low over the fields and their uncut margins and here
-// and there over the open meadow, never in town or over the water. Each wanders a little and lights for a second or so
+// ---- fireflies: on a summer night with no storm about, they blink low over the wild meadows in drifts, never over the
+// farmers' fields, in town or over the water. Each wanders a little and lights for a second or so
 // every few seconds, a cold yellow-green
 let flyTex = null;
 function drawFireflies(g, view, tnow, a) {
@@ -5520,22 +5520,14 @@ function drawFireflies(g, view, tnow, a) {
     g.globalAlpha = a * on; g.drawImage(flyTex, px - 5, py - 5, 10, 10); g.globalAlpha = a * on * 0.25; g.drawImage(flyTex, px - 11, py - 11, 22, 22);
   };
   g.globalCompositeOperation = "lighter";
-  for (const q of world.ground.fields || []) {   // over the fields: thickest along the margins, where the grass is long
-    const xs = q.map((p) => p.x), ys = q.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    if (x1 < view.x || x0 > view.x + view.w || y1 < view.y || y0 > view.y + view.h) continue;
-    const n = Math.min(90, Math.round((x1 - x0) * (y1 - y0) / 1100)), sd = Math.round(q[0].x * 7 + q[0].y * 13);
-    for (let i = 0; i < n; i++) {
-      const h = hashInt(sd + i * 7919), u = (h % 1000) / 1000, v0 = ((h >>> 10) % 1000) / 1000, v = i % 3 ? v0 : (v0 < 0.5 ? v0 * 0.12 : 1 - (1 - v0) * 0.12);   // (a third on the margin)
-      const ax = q[0].x + (q[1].x - q[0].x) * u, ay = q[0].y + (q[1].y - q[0].y) * u, bx = q[3].x + (q[2].x - q[3].x) * u, by = q[3].y + (q[2].y - q[3].y) * u;
-      const x = ax + (bx - ax) * v, y = ay + (by - ay) * v; if (inV(x, y)) one(x, y, h);
-    }
-  }
-  const C = 140, i0 = Math.floor(view.x / C), i1 = Math.floor((view.x + view.w) / C), j0 = Math.floor(view.y / C), j1 = Math.floor((view.y + view.h) / C);
-  if ((i1 - i0) * (j1 - j0) < 900) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {   // the open meadow: a few here and there
-    const h0 = hashInt(i * 92821 + j * 68917); if (h0 % 2) continue;
+  const inQuad = (p, q) => { let sg = 0; for (let i = 0; i < q.length; i++) { const A = q[i], B = q[(i + 1) % q.length], c = Math.sign((B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x)); if (c && sg && c !== sg) return false; if (c) sg = c; } return true; };
+  const farm = (p) => (world.ground.fields || []).some((q) => inQuad(p, q));
+  const C = 110, i0 = Math.floor(view.x / C), i1 = Math.floor((view.x + view.w) / C), j0 = Math.floor(view.y / C), j1 = Math.floor((view.y + view.h) / C);
+  if ((i1 - i0) * (j1 - j0) < 1400) for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {   // the wild meadows, in drifts: not in the farmers' fields, the towns or the water
+    const h0 = hashInt(i * 92821 + j * 68917); if (h0 % 3 === 0) continue;
     const cx = i * C + (h0 % C), cy = j * C + ((h0 >>> 8) % C), p = { x: cx, y: cy };
-    if (F.town(p, 30) || F.wet(p)) continue;
-    for (let n = 0; n < 3 + (h0 >>> 16) % 5; n++) { const h = hashInt(h0 + n * 131); one(cx + (h % 60) - 30, cy + ((h >>> 8) % 30) - 15, h); }
+    if (F.town(p, 30) || F.wet(p) || farm(p)) continue;
+    for (let n = 0; n < 6 + (h0 >>> 16) % 7; n++) { const h = hashInt(h0 + n * 131), q = { x: cx + (h % 90) - 45, y: cy + ((h >>> 8) % 44) - 22 }; if (!farm(q)) one(q.x, q.y, h); }
   }
   g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
 }
