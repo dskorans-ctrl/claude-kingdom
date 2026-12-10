@@ -1955,10 +1955,11 @@ function meander(start, dir, len, rng) {
   return out;
 }
 // A road between two towns: nearly straight at each end, winding in the middle.
-function wanderBetween(a, b, rng) {
+function wanderBetween(a, b, rng, lane) {   // (lane: a short way wanders in proportion to its length, never in bends tighter than a cart can take)
   const A = GP(a), B = GP(b), d = dist(A, B), n = Math.max(4, Math.round(d / 36)), out = [];
   const perp = V(-(B.y - A.y) / (d || 1), (B.x - A.x) / (d || 1));
-  const f1 = rng.range(1, 2.2), f2 = rng.range(2.5, 4.5), p1 = rng.range(0, 6.3), p2 = rng.range(0, 6.3), amp = Math.min(260, d * 0.13);
+  let f1 = rng.range(1, 2.2), f2 = rng.range(2.5, 4.5); const p1 = rng.range(0, 6.3), p2 = rng.range(0, 6.3), amp = Math.min(260, d * 0.13);
+  if (lane) { f1 = Math.min(f1, 0.6 + d / 900); f2 = Math.min(f2, 0.6 + d / 700); }
   for (let i = 0; i <= n; i++) {
     const t = i / n, env = Math.pow(Math.sin(Math.PI * t), 0.9);
     const off = amp * env * (0.75 * Math.sin(Math.PI * t * f1 + p1) + 0.35 * Math.sin(Math.PI * t * f2 + p2));
@@ -4438,7 +4439,7 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
   const outside = (K ? K.sroad.filter((_, i) => i % 2 === 0) : roadPts).filter((p) => !Z.some((st) => insideTown(st, p, -60)));
   const nearestOn = (list, q, lo, hi) => { let best = null, bd = hi; for (const p of list) { const d = dist(GP(p), GP(q)); if (d > lo && d < bd) { bd = d; best = p; } } return best && [best, bd]; };
   const tracks = [], foot = [], turns = [];
-  const cart = (a, b) => { const pts = wanderBetween(a, b, at(b, 1)); if (!lineOk(pts)) return null; world.ground.addPath(pts, 14, false, 1); roadPts.push(...dense(pts)); tracks.push(pts); return pts; };
+  const cart = (a, b) => { const pts = wanderBetween(a, b, at(b, 1), true); if (!lineOk(pts)) return null; world.ground.addPath(pts, 14, false, 1); roadPts.push(...dense(pts)); tracks.push(pts); return pts; };
   const path = (a, b) => { const pts = wanderBetween(a, b, at(b, 2)); if (!lineOk(pts, 1, 8)) return null; world.ground.addPath(pts, 7, false, 1); foot.push(...dense(pts)); return pts; };
   // 1. a cart track to every field that no road or track already reaches
   for (const f of world.ground.fields) {
@@ -4756,6 +4757,8 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     // the painted track is the road rounded off (see addPath), so its points are not the road's own: find it by where it crosses this water
     const crosses = (arr, k) => { for (let jj = Math.max(0, j - 3); jj < Math.min(water.pts.length - 1, j + 4); jj++) { const y = segX(arr[k], arr[k + 1], water.pts[jj], water.pts[jj + 1]); if (y && Math.abs(y.x - x.x) < 50 && Math.abs(y.y - x.y) < 28) return true; } return false; };
     for (const arr of arrs) for (let k = 0; k < arr.length - 1; k++) if ((same(arr[k], p0) && same(arr[k + 1], p1)) || (arr !== pts && crosses(arr, k))) {
+      // (a track that goes over the other way is taken the bridge's way round while it is bent, and turned back after)
+      let rev = false; if (arr !== pts) { const d = GP(V(arr[k + 1].x - arr[k].x, arr[k + 1].y - arr[k].y)); if (d.x * n.x + d.y * n.y < 0) { arr.reverse(); k = arr.length - 2 - k; rev = true; } }
       let lo = k, hi = k + 1;   // every point of the road too close to the crossing gives way to the run onto the bridge
       while (lo > 0 && !far(arr[lo]) && !arr[lo].brEnd) lo--;
       while (hi < arr.length - 1 && !far(arr[hi]) && !arr[hi].brEnd) hi++;
@@ -4803,7 +4806,7 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
       run.push(tagged(V(B.x, B.y), outB));
       if (W) run.push(...sweep(gB, n, GP(W), tW, W.brEnd ? 0.5 : 1.3, W.brEnd ? 0.5 : 0.9).map((p) => tagged(p)));
       const dense = run.map((p) => { const r = V(Math.round(p.x), Math.round(p.y)); if (p.br) r.br = true; if (p.brEnd) r.brEnd = p.brEnd; return r; });
-      arr.splice(s0, s1 - s0, ...dense);
+      arr.splice(s0, s1 - s0, ...dense); if (rev) arr.reverse();
       if (bridgeRP) bridgeRP.push(...dense);
       if (arr === pts) W0 = W;
       break;
@@ -6320,6 +6323,7 @@ function buildOverview(list, prov = 0) {
   const around = (tp, list) => { const B = boxOf(tp.slice()); return list.filter((c) => { const C = boxOf(c); return C[0] < B[1] + 420 && C[1] > B[0] - 420 && C[2] < B[3] + 420 && C[3] > B[2] - 420; }); };
   finals.forEach((R, fi) => {
     const nth = isNorth(R[Math.min(R.length - 1, 12)]), sg = nth ? -1 : 1, foot = (x) => (nth ? landBack(x) - 70 : landFront(x) + 70);
+    if (!nth) return;   // (the southern rivers gather theirs below, round the towns)
     if (R.length < 60 || sg * (R[0].y - foot(R[0].x)) > 500) return;   // (it rises out in the open country)
     for (const side of [-1, 1]) {
       const r = rngOf(hashInt(Math.round(R[0].x) * 13 + side * 7 + 4242)); if (r() > 0.85) continue;
@@ -6333,14 +6337,83 @@ function buildOverview(list, prov = 0) {
       heads.push({ pts: smoothCourse(easeCourse(f.pts), f.pts.map(() => 0))[0] });
     }
   });
+  // The southern rivers gather their streams the same way, but theirs is settled country: each stream is found a way down
+  // over the open ground, from a spring under the mountain front or on a hill to a place on the river below it. It keeps
+  // clear of every town's walls and of other water, runs through the gaps between the towns' grounds where there are
+  // any, and never climbs. Each river is brought up to three streams or so, counting those it has.
+  {
+    const curr = towns.map((t, i) => (t.poly && t.poly.length > 2 ? t.poly.map((q) => V(q.x + at[i].x, q.y + at[i].y)).concat([V(t.poly[0].x + at[i].x, t.poly[0].y + at[i].y)]) : null));
+    const hillPk = L.ranges.flatMap((rg) => rg.peaks).concat(HAND ? HAND.hills.map(([x, y, w, crest]) => ({ x, y, w, crest: !!crest })) : []), rockPk = L.peaks.concat(HAND ? HAND.hills.map(([x, y, w]) => ({ x, y, w })) : []);
+    const CX = 64, CY = 32, had = finals.map(() => 0);
+    for (const T of LW.tribs) { const e = T.pts[T.pts.length - 1]; let bi = -1, bd = 420; finals.forEach((c, i) => { if (Math.abs(c[0].x - e.x) > 6000) return; const d = polyDist(e, c); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0) had[bi]++; }
+    finals.forEach((R, fi) => {
+      if (R.length < 60 || isNorth(R[Math.min(R.length - 1, 12)])) return;
+      const r = rngOf(hashInt(Math.round(R[0].x) * 17 + 977)), cand = [];
+      for (const side of [-1, 1]) for (const d of [650, 1250, 1900]) { const x = Math.round(R[0].x + side * (d + r.range(-200, 200))); cand.push({ p: V(x, Math.round(landFront(x) + 70)), o: r() }); }
+      const xs = boxOf(R);
+      for (const pk of hillPk) if (pk.crest && pk.x > xs[0] - 2200 && pk.x < xs[1] + 2200 && pk.y > xs[2] && pk.y < xs[3] - 500) cand.push({ p: V(pk.x + Math.round(r.range(-40, 40)), pk.y + 18), o: r() * 0.7, hill: 1 });
+      for (const fr of [0.14, 0.26, 0.38, 0.5, 0.62]) for (const side of [-1, 1]) { const q = R[Math.floor(R.length * fr)]; cand.push({ p: V(Math.round(q.x + side * r.range(520, 1050)), Math.round(q.y - r.range(60, 260))), o: 0.25 + r() }); }   // (and springs out in the open country beside it)
+      cand.sort((a, b) => a.o - b.o);
+      let need = 3 + (r() < 0.35 ? 1 : 0) - had[fi];
+      for (let ci = 0, tries = 0; ci < cand.length && need > 0 && tries < 14; ci++) {
+        const src = cand[ci].p; let kLo = 0; while (kLo < R.length && R[kLo].y < src.y + 320) kLo++;
+        while (kLo < R.length && Math.abs(R[kLo].x - src.x) > 1700) kLo++;
+        let kHi = kLo; while (kHi < R.length - 12 && R[kHi].y < src.y + 1500 && Math.abs(R[kHi].x - src.x) <= 1700 && seaG(L.sea, R[kHi]) < -200) kHi++;
+        if (kLo < 4 || kHi - kLo < 6 || polyDist(src, R) < 380) continue;
+        let xa = src.x, xb = src.x; for (let k = kLo; k <= kHi; k++) { if (R[k].x < xa) xa = R[k].x; if (R[k].x > xb) xb = R[k].x; }
+        tries++;
+        const x0 = xa - 640, y0 = src.y - 96, nx = Math.ceil((xb - xa + 1280) / CX), ny = Math.ceil((R[kHi].y - y0 + 160) / CY), N = nx * ny;
+        if (!(nx > 3 && ny > 3 && N < 40000)) continue;
+        const cost = new Float32Array(N).fill(-1), goal = new Int16Array(N).fill(-1), wet = new Uint8Array(N);
+        const cell = (p) => { const cx = Math.floor((p.x - x0) / CX), cy = Math.floor((p.y - y0) / CY); return cx < 0 || cy < 0 || cx >= nx || cy >= ny ? -1 : cy * nx + cx; };
+        const B = [x0, x0 + nx * CX, y0, y0 + ny * CY];
+        for (const c of finals.concat(heads.map((h) => h.pts), LW.tribs.map((t) => t.pts))) {
+          const C = boxOf(c); if (C[0] > B[1] + 200 || C[1] < B[0] - 200 || C[2] > B[3] + 200 || C[3] < B[2] - 200) continue;
+          for (let k = 0; k < c.length; k++) {
+            const q = c[k]; if (c === R && k >= kLo - 4) { if (k <= kHi) { const g = cell(q); if (g >= 0) goal[g] = k; } if (k <= kHi + 4) continue; }
+            const cx = Math.floor((q.x - x0) / CX), cy = Math.floor((q.y - y0) / CY);
+            for (let dy = -5; dy <= 5; dy++) for (let dx = -3; dx <= 3; dx++) { const X = cx + dx, Y = cy + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && dx * dx * 4 + dy * dy <= 30) wet[Y * nx + X] = 1; }
+          }
+        }
+        const rocks = rockPk.filter((pk) => pk.x > B[0] - 500 && pk.x < B[1] + 500 && pk.y > B[2] - 500 && pk.y < B[3] + 500);
+        const costAt = (g) => {
+          if (cost[g] >= 0) return cost[g];
+          const q = V(x0 + (g % nx + 0.5) * CX, y0 + (Math.floor(g / nx) + 0.5) * CY); let v = 1 + 0.9 * fhash(g % nx + fi * 131, Math.floor(g / nx) + ci * 57);
+          if (goal[g] < 0 && wet[g]) v = 1e9;
+          else if (seaG(L.sea, q) > -160) v = 1e9;
+          else {
+            if (dist(q, src) > 300) for (const pk of rocks) if (Math.hypot(q.x - pk.x, 2 * q.y - (2 * pk.y - pk.w * 0.3)) < pk.w * 0.75) { v = 1e9; break; }
+            if (v < 1e9) { const ts = townsBy(q, 300); if (ts.length) { if (ts.some((i) => { const Q = curr[i]; return Q ? pointInPoly(q, Q) || polyDist(q, Q) < 130 : landGd(q, at[i]) < radii[i] * 0.6; })) v = 1e9; else { const pn = penAt(q, ts); if (pn > 0) v += 4 + pn * 0.05; } } }
+          }
+          return (cost[g] = v);
+        };
+        const s0 = cell(src); if (s0 < 0 || costAt(s0) >= 1e9) continue;
+        const dd = new Float64Array(N).fill(1e12), from = new Int32Array(N).fill(-1), heap = [[0, s0]]; dd[s0] = 0; let end = -1;
+        while (heap.length) {
+          let bi = 0; for (let i = 1; i < heap.length; i++) if (heap[i][0] < heap[bi][0]) bi = i;
+          const [d, g] = heap[bi]; heap[bi] = heap[heap.length - 1]; heap.pop();
+          if (d > dd[g]) continue; if (goal[g] >= 0) { end = g; break; }
+          const gx = g % nx, gy = (g - gx) / nx;
+          for (let dy = 0; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const X = gx + dx, Y = gy + dy; if (X < 0 || X >= nx || Y >= ny) continue; const h = Y * nx + X, c = costAt(h); if (c >= 1e9) continue; const nd = d + c * (dy ? (dx ? 1.3 : 1) : 1.7); if (nd < dd[h]) { dd[h] = nd; from[h] = g; heap.push([nd, h]); } }
+        }
+        if (end < 0) continue;
+        const path = []; for (let g = end; g >= 0; g = from[g]) path.push(g); path.reverse();
+        if (path.length < 12 || path.length > 150) continue;
+        let pts = [src].concat(path.slice(1, -1).map((g) => V(Math.round(x0 + (g % nx + 0.5) * CX), Math.round(y0 + (Math.floor(g / nx) + 0.5) * CY))), [R[goal[end]]]);
+        { let i = 0; while (i < pts.length - 8 && rocks.some((pk) => Math.hypot(pts[i].x - pk.x, 2 * pts[i].y - (2 * pk.y - pk.w * 0.3)) < pk.w * 0.68)) i++; pts = pts.slice(i); }
+        const sp = smoothCourse(pts, pts.map(() => 0), 3)[0]; sp._bb = null;
+        heads.push({ pts: sp, routed: 1 }); need--;
+      }
+    });
+  }
   for (const T of heads.concat(LW.tribs)) {
     let tp = T.pts;
     const end = tp[tp.length - 1];
-    if (bentNear.some((i) => landGd(end, at[i]) < radii[i] + 520)) continue;   // its river was moved over to run through a town
+    if (!T.routed && bentNear.some((i) => landGd(end, at[i]) < radii[i] + 520)) continue;   // its river was moved over to run through a town
     // it ends where it first meets a river (never running on past or doubling back along it)
     let touch = -1;
     { const nf = around(tp, finals); for (let k = Math.floor(tp.length * 0.3); k < tp.length && touch < 0; k++) if (nf.some((c) => polyDist(tp[k], c) < 18)) touch = k; }
-    if (touch >= 0) tp = tp.slice(0, touch + 1);
+    if (touch >= 0 || T.routed) tp = touch >= 0 ? tp.slice(0, touch + 1) : tp;
     else {   // its river now runs elsewhere: the stream runs on to meet it, from a little way back up
       tp = tp.slice(0, Math.max(10, Math.floor(tp.length * 0.8)));
       const end = tp[tp.length - 1];
@@ -6351,7 +6424,7 @@ function buildOverview(list, prov = 0) {
       if (!f.ok) continue;
       tp = smoothCourse(tp.concat(f.pts.slice(1)), tp.concat(f.pts.slice(1)).map(() => 0))[0];
     }
-    tp = ease(tp, 110);
+    if (!T.routed) tp = ease(tp, 110);
     // a stream ends where it first comes near a river: it never runs on alongside it, nor leaves a river and comes back
     // to it (a loop round an island of land), and one that starts on a river is no stream at all
     const nb = around(tp, finals.concat(streams));
@@ -6360,7 +6433,7 @@ function buildOverview(list, prov = 0) {
     // and it rises well away from any other water, so it never looks like a branch leaving a river
     { const gap = (q) => Math.min(...nb.map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
     if (tp.length < 10) continue;
-    tp = despike(skirt(tp, () => 10, new Set()));
+    tp = T.routed ? despike(tp) : despike(skirt(tp, () => 10, new Set()));
     // and runs right into it: on to the middle of the river it joins, so the two channels meet with no gap
     // (worn to easy bends, then turned down the valley to run into the water it meets)
     { let C = tp.map((p) => V(p.x, p.y)); const n = C.length, near = C.map((p) => townsBy(p, 500)), pen0 = C.map((p, k) => (near[k].length ? penAt(p, near[k]) : 0));
@@ -6398,6 +6471,9 @@ function buildOverview(list, prov = 0) {
     if (last && last.pts[last.pts.length - 1] === wt.pts[0]) { for (const p of wt.pts.slice(1)) { last.pts.push(p); last.w.push(wt.w); } }
     else courses.push({ pts: wt.pts.slice(), w: wt.pts.map(() => wt.w) });
   }
+  // (each course's bounds, so a road is only measured against the water it comes near)
+  for (const C of courses) { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of C.pts) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; } C.bb = [x0 - 120, x1 + 120, y0 - 120, y1 + 120]; }
+  const segNear = (a, b, C) => Math.max(a.x, b.x) >= C.bb[0] && Math.min(a.x, b.x) <= C.bb[1] && Math.max(a.y, b.y) >= C.bb[2] && Math.min(a.y, b.y) <= C.bb[3];
   // A road that crosses a river and then crosses straight back follows the near bank instead.
   const bankRoad = (pts, rw) => {
     for (let guard = 0; guard < 8; guard++) {
@@ -6405,7 +6481,7 @@ function buildOverview(list, prov = 0) {
       let run = 0;
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i], b = pts[i + 1];
-        courses.forEach((C, ci) => { for (let j = 0; j < C.pts.length - 1; j++) { const x = segX(a, b, C.pts[j], C.pts[j + 1]); if (x) xs.push({ i, j, ci, x, along: run + dist(a, x) }); } });
+        courses.forEach((C, ci) => { if (!segNear(a, b, C)) return; for (let j = 0; j < C.pts.length - 1; j++) { const x = segX(a, b, C.pts[j], C.pts[j + 1]); if (x) xs.push({ i, j, ci, x, along: run + dist(a, x) }); } });
         run += dist(a, b);
       }
       xs.sort((a, b) => a.along - b.along);
@@ -6439,12 +6515,12 @@ function buildOverview(list, prov = 0) {
     for (let i = 1; i < pts0.length; i++) { const a = pts0[i - 1], b = pts0[i], n = Math.max(1, Math.round(dist(a, b) / 16)); for (let k = 1; k <= n; k++) pts.push(V(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n)); }
     for (let it = 0; it < 4; it++) {
       const lock = new Uint8Array(pts.length); lock[0] = lock[pts.length - 1] = 1;
-      for (let i = 0; i < pts.length - 1; i++) for (const C of courses) for (let j = 0; j < C.pts.length - 1; j++) if (segX(pts[i], pts[i + 1], C.pts[j], C.pts[j + 1])) for (let k = Math.max(0, i - 2); k <= Math.min(pts.length - 1, i + 3); k++) lock[k] = 1;   // the bridge itself
+      for (let i = 0; i < pts.length - 1; i++) for (const C of courses) if (segNear(pts[i], pts[i + 1], C)) for (let j = 0; j < C.pts.length - 1; j++) if (segX(pts[i], pts[i + 1], C.pts[j], C.pts[j + 1])) for (let k = Math.max(0, i - 2); k <= Math.min(pts.length - 1, i + 3); k++) lock[k] = 1;   // the bridge itself
       let moved = false;
       for (let i = 1; i < pts.length - 1; i++) {
         if (lock[i]) continue;
         for (const C of courses) {
-          const p = pts[i]; if (Math.abs(p.x - C.pts[0].x) > 1e4) continue;
+          const p = pts[i]; if (Math.abs(p.x - C.pts[0].x) > 1e4 || !segNear(p, p, C)) continue;
           const { d, q, w } = nearestOn(p, C), need = w / 2 + rw / 2 + 12;
           if (d < need && d > 0.01) { pts[i] = V(q.x + (p.x - q.x) / d * need, q.y + (p.y - q.y) / d * need); moved = true; }
         }
@@ -6455,21 +6531,170 @@ function buildOverview(list, prov = 0) {
     return pts.map((p) => V(Math.round(p.x), Math.round(p.y)));
   };
 
-  // ---- roads: minimum spanning tree, gate to gate; paved between two cities
+  // ---- the lie of the land for the roads: a coarse chart of the map (sea, rock, water, each town's ground, the roads
+  // laid so far) on which every road between two places is found its way. A road runs over the open ground in easy
+  // curves, keeps off the mountains and out of other towns' grounds, crosses water as seldom as it can (and by a bridge
+  // that is already there if one is near), and where an older road is going its way it joins that road at a fork and
+  // leaves it at another, instead of running alongside.
+  const RG = (() => {
+    const CW = 80, CH = 40, gx0 = -240, gy0 = -120, nx = Math.ceil((w + 480) / CW), ny = Math.ceil((hgt + 240) / CH), N = nx * ny;
+    const blk = new Uint8Array(N), town = new Int16Array(N), road = new Int16Array(N), nearRd = new Uint8Array(N), base = new Float32Array(N);
+    const cellOf = (p) => { const cx = Math.floor((p.x - gx0) / CW), cy = Math.floor((p.y - gy0) / CH); return cx < 0 || cy < 0 || cx >= nx || cy >= ny ? -1 : cy * nx + cx; };
+    const mid = (g) => V(gx0 + (g % nx + 0.5) * CW, gy0 + (Math.floor(g / nx) + 0.5) * CH);
+    const lat = (i, j) => fhash(i * 7 + 3, j * 13 + 5), sm = (t) => t * t * (3 - 2 * t);
+    for (let g = 0; g < N; g++) {
+      const q = mid(g), u = q.x / 640, v = q.y / 320, i = Math.floor(u), j = Math.floor(v), a = sm(u - i), b = sm(v - j);
+      base[g] = 1 + 1.3 * ((lat(i, j) * (1 - a) + lat(i + 1, j) * a) * (1 - b) + (lat(i, j + 1) * (1 - a) + lat(i + 1, j + 1) * a) * b);
+      if (seaG(L.sea, V(q.x + O.x, q.y + O.y)) > -70) blk[g] |= 1;
+    }
+    for (const rg of ranges) for (const pk of rg.peaks) { const R = pk.w * 0.8, bit = rg.wall ? 2 : 64;   // (the mountain wall is no way through; a road may climb over the hills, though it would rather go round)
+      for (let cy = Math.floor((pk.y - pk.w * 0.15 - R / 2 - gy0) / CH); cy <= Math.floor((pk.y - pk.w * 0.15 + R / 2 - gy0) / CH); cy++) for (let cx = Math.floor((pk.x - R - gx0) / CW); cx <= Math.floor((pk.x + R - gx0) / CW); cx++) { if (cx < 0 || cy < 0 || cx >= nx || cy >= ny) continue; const q = mid(cy * nx + cx); if (Math.hypot(q.x - pk.x, 2 * q.y - (2 * pk.y - pk.w * 0.3)) < R) blk[cy * nx + cx] |= bit; } }
+    for (const C of courses) for (let j = 0; j < C.pts.length - 1; j++) { const a = C.pts[j], b = C.pts[j + 1], m = Math.max(1, Math.ceil(dist(a, b) / 14)); for (let k = 0; k <= m; k++) { const g = cellOf(V(a.x + (b.x - a.x) * k / m, a.y + (b.y - a.y) * k / m)); if (g >= 0) { blk[g] |= 4; if (g % nx < nx - 1) blk[g + 1] |= 4; } } }
+    for (let g = 0; g < N; g++) if (blk[g] & 4) { const x = g % nx, y = (g - x) / nx; for (let dy = -3; dy <= 3; dy++) for (let dx = -2; dx <= 2; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && !(blk[Y * nx + X] & 4)) blk[Y * nx + X] |= 8; } }   // (the banks)
+    S.forEach((st, i) => {
+      const Q = ringOf[i] ? ringOf[i].map((q) => V(q.x - O.x, q.y - O.y)) : null, c = st.center, rr = radii[i] * 1.2 + 160, tp = towns[i].poly, P = tp && tp.length > 2 ? tp.concat([tp[0]]).map((q) => V(q.x + c.x, q.y + c.y)) : null;
+      let keep = 80; if (P) for (const e in st.gexits) keep = Math.max(keep, Math.min(80, polyDist(st.gexits[e], P) + 40));   // (a town's ground runs out as far as its gates' roads do: no road doubles back between a gate and the wall)
+      for (let cy = Math.floor((c.y - rr * 0.6 - gy0) / CH); cy <= Math.floor((c.y + rr * 0.6 - gy0) / CH); cy++) for (let cx = Math.floor((c.x - rr - gx0) / CW); cx <= Math.floor((c.x + rr - gx0) / CW); cx++) {
+        if (cx < 0 || cy < 0 || cx >= nx || cy >= ny) continue; const g = cy * nx + cx, q = mid(g);
+        if (Q && (pointInPoly(q, Q) || polyDist(q, Q) < 40)) blk[g] |= 16;
+        if (P ? pointInPoly(q, P) || polyDist(q, P) < keep : gdist(q, st) < st.radius * 0.6) town[g] = i + 1;
+      }
+    });
+    for (let g = 0; g < N; g++) if (!(blk[g] & 3) && !town[g]) { const x = g % nx, y = (g - x) / nx; let e = 0; for (let dy = -1; dy <= 1 && !e; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && ((blk[Y * nx + X] & 3) || town[Y * nx + X])) { e = 1; break; } } if (e) blk[g] |= 32; }
+    const mark = (pts, id) => { for (let j = 0; j < pts.length - 1; j++) { const a = pts[j], b = pts[j + 1], m = Math.max(1, Math.ceil(dist(a, b) / 18)); for (let k = 0; k <= m; k++) { const g = cellOf(V(a.x + (b.x - a.x) * k / m, a.y + (b.y - a.y) * k / m)); if (g < 0) continue; if (!road[g]) road[g] = id + 1; const x = g % nx, y = (g - x) / nx; for (let dy = -3; dy <= 3; dy++) for (let dx = -2; dx <= 2; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny) nearRd[Y * nx + X] = 1; } } } };
+    // the way from one of the starts to one of the ends, as a run of cells
+    const find = (starts, ends, a, b, sPen, ePen, gates, wide) => {
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const g of starts.concat(ends)) { const x = g % nx, y = (g - x) / nx; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      x0 = Math.max(0, x0 - 28); x1 = Math.min(nx - 1, x1 + 28); y0 = Math.max(0, y0 - 40); y1 = Math.min(ny - 1, y1 + 40);
+      const open = new Uint8Array(N); for (const g of starts.concat(ends)) { const x = g % nx, y = (g - x) / nx, ry = wide && ends.includes(g) ? 7 : 1, rx = ry > 1 ? 3 : 1; for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny) open[Y * nx + X] = 1; } }   // (just outside a gate the way is open)
+      // (and the ground between a gate's road-end and the wall behind it is shut: no road doubles back past its own town's gate)
+      for (const [p, d] of gates || []) { const cx = Math.floor((p.x - gx0) / CW), cy = Math.floor((p.y - gy0) / CH), G = GP(p); for (let Y = Math.max(0, cy - 9); Y <= Math.min(ny - 1, cy + 9); Y++) for (let X = Math.max(0, cx - 5); X <= Math.min(nx - 1, cx + 5); X++) { const q = GP(mid(Y * nx + X)), ex = q.x - G.x, ey = q.y - G.y; if (ex * d.x + ey * d.y < -30 && Math.hypot(ex, ey) < 380) open[Y * nx + X] = 2; } }
+      const dd = new Float64Array(N).fill(1e12), from = new Int32Array(N).fill(-1), isEnd = new Uint8Array(N); for (const g of ends) isEnd[g] = 1;
+      const hd = [], hg = []; const push = (d, g) => { let i = hd.length; hd.push(d); hg.push(g); while (i > 0) { const p = (i - 1) >> 1; if (hd[p] <= d) break; hd[i] = hd[p]; hg[i] = hg[p]; i = p; } hd[i] = d; hg[i] = g; };
+      const pop = () => { const d0 = hd[0], g0 = hg[0], d = hd.pop(), g = hg.pop(), n = hd.length; if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && hd[c + 1] < hd[c]) c++; if (hd[c] >= d) break; hd[i] = hd[c]; hg[i] = hg[c]; i = c; } hd[i] = d; hg[i] = g; } return [d0, g0]; };
+      starts.forEach((g, i) => { dd[g] = sPen[i]; push(sPen[i], g); }); const eP = new Map(); ends.forEach((g, i) => eP.set(g, ePen[i]));
+      let end = -1, bestD = Infinity;
+      while (hd.length) {
+        const [d, g] = pop(); if (d > dd[g]) continue; if (d >= bestD) break; if (isEnd[g]) { if (d + eP.get(g) < bestD) { bestD = d + eP.get(g); end = g; } continue; }
+        const gx = g % nx, gy = (g - gx) / nx;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue; const X = gx + dx, Y = gy + dy; if (X < x0 || X > x1 || Y < y0 || Y > y1) continue;
+          const h = Y * nx + X, bl = blk[h], tw = town[h];
+          if (!isEnd[h]) { if (bl & 1 || (bl & 2 && open[h] !== 1)) continue; if (open[h] === 2 || (tw && !open[h])) continue; }
+          let c = road[h] ? 0.42 : base[h] + (nearRd[h] ? 2.2 : 0) + (bl & 8 ? 4 : 0) + (bl & 16 && tw !== a + 1 && tw !== b + 1 ? 2.5 : 0) + (bl & 32 ? 1.6 : 0) + (bl & 64 ? 7 : 0);
+          if (bl & 4 && !road[h]) c += 42;
+          const nd = d + c * (dx && dy ? 1.414 : 1); if (nd < dd[h]) { dd[h] = nd; from[h] = g; push(nd, h); }
+        }
+      }
+      if (end < 0) return null;
+      const path = []; for (let g = end; g >= 0; g = from[g]) path.push(g); return path.reverse();
+    };
+    const wet = (q) => { const g = cellOf(q); return g >= 0 && !!(blk[g] & 12); };
+    const free = (q) => { const g = cellOf(q); return g < 0 || (!(blk[g] & 3) && !town[g]); };
+    return { cellOf, mid, mark, find, road, blk, free, wet };
+  })();
+  // no turn left in a road that a wagon would have to slow for: as it looks on the map, not more than a sixth of a
+  // circle in a stone's throw (the points up to lo and from hi on stay where they are: a gate's street, a fork)
+  const gentleRoad = (pts, lo0, hi0) => {
+    for (let pass = 0; pass < 40; pass++) {
+      const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + dist(pts[k], pts[k - 1]));
+      const hot = new Uint8Array(pts.length); let any = false;
+      for (let k = 1, lo = 0, hi = 0; k < pts.length - 1; k++) { while (cum[k] - cum[lo + 1] > 60) lo++; while (hi < pts.length - 1 && cum[hi] - cum[k] < 60) hi++; if (lo >= k || hi <= k) continue; const a2 = pts[lo], b2 = pts[k], c2 = pts[hi], t = Math.abs(Math.atan2((b2.x - a2.x) * (c2.y - b2.y) - (b2.y - a2.y) * (c2.x - b2.x), (b2.x - a2.x) * (c2.x - b2.x) + (b2.y - a2.y) * (c2.y - b2.y))); if (t > 0.87) { for (let j = Math.max(lo, lo0 + 1); j <= Math.min(hi, hi0 - 1); j++) { hot[j] = 1; any = true; } } }
+      if (!any) break;
+      for (let it = 0; it < 12; it++) { const Q = pts.slice(); for (let k = 1; k < pts.length - 1; k++) if (hot[k]) Q[k] = V((pts[k - 1].x + 2 * pts[k].x + pts[k + 1].x) / 4, (pts[k - 1].y + 2 * pts[k].y + pts[k + 1].y) / 4); pts = Q; }
+    }
+    return pts;
+  };
+  const roadSplits = [];
+  // the road from a to b (or to a place off the map), as the new stretches it needs: each from a gate or a fork to a gate or a fork
+  // Each gate's own street out to where its road ends (see approach), in close points: a road may leave it, or come
+  // into it, at any place along it, as a lane forks off a street. Only as much of it is laid as the roads use.
+  const apDense = new Map(), apLaid = new Map();
+  const apOf = (i, e) => {
+    const key = i + ":" + e; if (apDense.has(key)) return apDense.get(key);
+    const ap = S[i].approach && S[i].approach[e], g = S[i].gexits[e], src = ap && ap.length > 1 && dist(ap[0], ap[ap.length - 1]) > 1 ? ap : [g], out = [src[0]];
+    for (let q = 1; q < src.length; q++) { const u0 = src[q - 1], u1 = src[q], m = Math.max(1, Math.round(dist(u0, u1) / 24)); for (let u = 1; u <= m; u++) out.push(u === m ? u1 : V(Math.round(u0.x + (u1.x - u0.x) * u / m), Math.round(u0.y + (u1.y - u0.y) * u / m))); }
+    apDense.set(key, out); apLaid.set(key, []); return out;
+  };
+  const tapStreet = (i, e, k, rw, paved) => {   // the road meets gate e's street at its k-th point: the street is laid that far, or parted there
+    const D = apOf(i, e), Ls = apLaid.get(i + ":" + e), top = Ls.length ? Ls[Ls.length - 1].k1 : 0;
+    if (k > top) { const pts = D.slice(top, k + 1); rcourses.push(pts); world.ground.addPath(pts, rw, paved, 1.5); roadPts.push(...pts); roads.push(pts); roadW.push(rw); RG.mark(pts, roads.length - 1); Ls.push({ rid: roads.length - 1, k0: top, k1: k }); }
+    else { const pc = Ls.find((x) => k > x.k0 && k < x.k1); if (pc) roadSplits.push([pc.rid, D[k]]); }
+    return D[k];
+  };
+  const routeRoad = (a, b, ext, RWC, rw, paved, spur) => {   // (spur: from that one gate of town a to the nearest road already laid)
+    const Sb = ext || S[b], bi = ext ? -9 : b, starts = [], ends = [], gateA = new Map(), gateB = new Map(), sPen = [], ePen = [];
+    const along = (D, k) => { let t = 0; for (let q = 1; q <= k; q++) t += dist(D[q - 1], D[q]); return t / 80 * 0.42; };
+    for (const e in S[a].gexits) { if (spur && e !== spur) continue; const D = apOf(a, e); for (let k = spur ? D.length - 1 : 0; k < D.length; k++) { const g = RG.cellOf(D[k]); if (g < 0 || (!spur && D.length > 1 && RG.wet(D[k]))) continue; if (!gateA.has(g)) { starts.push(g); sPen.push(along(D, k)); } else if (gateA.get(g)[0] !== e) continue; gateA.set(g, [e, k]); } }
+    if (spur) { const g0 = starts[0]; if (g0 == null) return null; const c = RG.mid(g0); for (let dy = -40; dy <= 40; dy++) for (let dx = -20; dx <= 20; dx++) { if (Math.abs(dx) < 4 && Math.abs(dy) < 8) continue; const g = RG.cellOf(V(c.x + dx * 80, c.y + dy * 40)); if (g >= 0 && RG.road[g] && !gateA.has(g)) { ends.push(g); ePen.push(0); } } }
+    else if (ext) for (const e in Sb.gexits) { const g = RG.cellOf(Sb.gexits[e]); if (g >= 0 && !gateB.has(g) && !gateA.has(g)) { gateB.set(g, [e, 0]); ends.push(g); ePen.push(0); } }
+    else for (const e in Sb.gexits) { const D = apOf(b, e); for (let k = 0; k < D.length; k++) { const g = RG.cellOf(D[k]); if (g < 0 || gateA.has(g) || (D.length > 1 && RG.wet(D[k]))) continue; if (!gateB.has(g)) { ends.push(g); ePen.push(along(D, k)); } else if (gateB.get(g)[0] !== e) continue; gateB.set(g, [e, k]); } }
+    if (!starts.length || !ends.length) return null;
+    const path = RG.find(starts, ends, a, bi, sPen, ePen, null, !!ext); if (!path || path.length < 2) return null;
+    const n = path.length, sh = path.map((g) => RG.road[g]), [ea, ka] = gateA.get(path[0]), [eb, kb] = gateB.get(path[n - 1]) || [null, 0], gb = eb != null ? Sb.gexits[eb] : null, pieces = [];
+    // (the way a road sets off from a street, or comes into it: along the street where it is going that way, a fork, and square off it otherwise)
+    const yDir = (D, k, go) => { if (D.length < 2) return null; const o = unit(D[Math.max(0, k - 1)], D[Math.max(1, k)]), d = o.x * go.x + o.y * go.y; if (Math.abs(d) < 0.25) return null; const sg = Math.sign(d), x = o.x * sg + go.x, y = o.y * sg + go.y, l = Math.hypot(x, y) || 1; return V(x / l, y / l); };
+    const herm = (P0, T0, P1, T1) => { const A = GP(P0), B = GP(P1), L = Math.hypot(B.x - A.x, B.y - A.y), m = Math.max(3, Math.round(L / 26)), out = []; for (let i = 1; i < m; i++) { const u = i / m, u2 = u * u, u3 = u2 * u, h0 = 2 * u3 - 3 * u2 + 1, h1 = u3 - 2 * u2 + u, h2 = -2 * u3 + 3 * u2, h3 = u3 - u2; out.push(SP(V(h0 * A.x + h1 * T0.x * L + h2 * B.x + h3 * T1.x * L, h0 * A.y + h1 * T0.y * L + h2 * B.y + h3 * T1.y * L))); } return out; };
+    const unit = (A, B) => { const a2 = GP(A), b2 = GP(B), l = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1; return V((b2.x - a2.x) / l, (b2.y - a2.y) / l); };
+    const fork = (rid, by, toward, away) => {   // where a stretch meets road rid near cell `by`: the place on that road, and the way along it (toward a cell, or away from one)
+      const R = roads[rid]; let j = 0, bd = Infinity; const c = RG.mid(by); for (let k = 0; k < R.length; k++) { const d = dist(R[k], c); if (d < bd) { bd = d; j = k; } }
+      // (a fork close by another fork of that road, or by its end, is made at that place: one meeting of the ways, not two a few paces apart)
+      { let bd2 = 130; const snap = (k) => { const d = dist(R[k], R[j]); if (k !== j && d < bd2) { bd2 = d; return true; } return false; }; let j2 = j; for (const [rid2, p2] of roadSplits) if (rid2 === rid) { const k = R.indexOf(p2); if (k >= 0 && snap(k)) j2 = k; } j = j2; }
+      if (RG.wet(R[j])) for (let d = 1; d < 30; d++) { if (j - d >= 0 && !RG.wet(R[j - d])) { j -= d; break; } if (j + d < R.length && !RG.wet(R[j + d])) { j += d; break; } }   // (not at a bridge's end)
+      const ref = RG.mid(toward != null ? toward : away), lo = R[Math.max(0, j - 5)], hi = R[Math.min(R.length - 1, j + 5)];
+      const fwd = (dist(hi, ref) < dist(lo, ref)) === (toward != null) ? hi : lo;
+      return { j, R, rid, p: R[j], t: dist(fwd, R[j]) > 1 ? unit(R[j], fwd) : null };
+    };
+    for (let i = 0; i < n;) {
+      if (sh[i] && !(i === 0 && !sh[1])) { i++; continue; }
+      let i0 = i, i1 = i; while (i1 + 1 < n && !sh[i1 + 1]) i1++;
+      i = i1 + 1;
+      const atGateA = i0 === 0 || (i0 === 1 && sh[0] && false), atGateB = i1 === n - 1;
+      const cells = path.slice(i0, i1 + 1).map(RG.mid); let head = [], tail = [], f0 = null, f1 = null;
+      if (i0 === 0) { const P1 = cells[Math.min(cells.length - 1, 2)], p = tapStreet(a, ea, ka, rw, paved); f0 = { p, t: yDir(apOf(a, ea), ka, unit(p, P1)), own: 1 }; }
+      else { let k = i0 - 1; while (k > 0 && sh[k - 1] === sh[i0 - 1] && i0 - k < 5) k--; f0 = fork(sh[i0 - 1] - 1, path[i0 - 1], null, path[k]); if (k === i0 - 1) f0.t = null; }
+      if (atGateB && ext) { cells.pop(); tail = [gb]; }
+      else if (atGateB) { const P0 = cells[Math.max(0, cells.length - 3)], p = tapStreet(b, eb, kb, rw, paved); f1 = { p, t: yDir(apOf(b, eb), kb, unit(P0, p)), own: 1 }; }
+      else { let k = i1 + 1; while (k < n - 1 && sh[k + 1] === sh[i1 + 1] && k - i1 < 5) k++; f1 = fork(sh[i1 + 1] - 1, path[i1 + 1], path[k], null); if (k === i1 + 1) f1.t = null; }
+      if (cells.length < (f0 && f1 ? 4 : 2)) { if (!(i0 === 0 && atGateB)) continue; }
+      if (f0) { const k = Math.min(cells.length - 1, 2), P1 = cells[k], nx2 = cells[Math.min(cells.length - 1, k + 1)], T1 = k + 1 < cells.length ? unit(P1, nx2) : unit(f0.p, P1); head = [f0.p].concat(herm(f0.p, f0.t || unit(f0.p, P1), P1, T1)); cells.splice(0, k); }
+      if (f1) { const k = Math.max(0, cells.length - 3), P0 = cells[k], pv = cells[Math.max(0, k - 1)], T0 = k > 0 ? unit(pv, P0) : unit(P0, f1.p); tail = herm(P0, T0, f1.p, f1.t || unit(P0, f1.p)).concat([f1.p]); cells.length = k + 1; }
+      let pts = head.concat(cells, tail);
+      // worn to easy curves (its ends, and the forks' first and last stretches, as they are)
+      { const lockA = head.length, lockB = pts.length - tail.length; let C = smoothCourse(pts.slice(lockA > 0 ? lockA - 1 : 0, lockB + 1), pts.map(() => 0), 2)[0];
+        for (let it = 0; it < 50; it++) { const Q = C.slice(); for (let k = 1; k < C.length - 1; k++) { const q = V((C[k - 1].x + 2 * C[k].x + C[k + 1].x) / 4, (C[k - 1].y + 2 * C[k].y + C[k + 1].y) / 4); if (RG.free(q) && (!RG.wet(q) || RG.wet(C[k]))) Q[k] = q; } C = Q; }
+        pts = pts.slice(0, Math.max(0, lockA - 1)).concat(C, pts.slice(lockB + 1)); }
+      pts = bankRoad(pts.map((q) => V(Math.round(q.x), Math.round(q.y))), RWC);   // (over a river and straight back again: it keeps to the near bank instead)
+      pts = gentleRoad(pts, 0, pts.length - 1);
+      pts = pts.map((q) => V(Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10));
+      if (f0) pts[0] = f0.p; if (f1) pts[pts.length - 1] = f1.p;
+      pieces.push({ pts, f0: f0 && !f0.own ? f0 : null, f1: f1 && !f1.own ? f1 : null });
+    }
+    return pieces;
+  };
+
+  // ---- roads: each town to its natural neighbours, gate to gate; paved between two cities
   const inTree = [0], roadPts = [], roads = [], rcourses = [], roadW = [], pairs = [];
   S.forEach((st, i) => { for (const p of towns[i].paths) if (!p.hidden) roadPts.push(...p.pts.map((q) => V(q.x + st.center.x, q.y + st.center.y))); });
-  for (const side of [false, true]) {   // each side of the mountains has its own tree of roads; the passes join the two
-    const idx = S.map((st, i) => i).filter((i) => north[i] === side); if (!idx.length) continue;
-    inTree.length = 0; inTree.push(idx[0]);
-    while (inTree.length < idx.length) {
-      let best = [Infinity];
-      for (const a of inTree) for (const b of idx) if (!inTree.includes(b)) for (const ea in S[a].gexits) for (const eb in S[b].gexits) {
-        const d = dist(S[a].gexits[ea], S[b].gexits[eb]); if (d < best[0]) best = [d, a, b, ea, eb];
-      }
-      const [, a, b] = best; inTree.push(b); pairs.push([a, b]);
-      addRoad(a, b, false);
-    }
+  for (const side of [false, true]) {   // each side of the mountains has its own web of roads; the passes join the two
+    const idx = S.map((st, i) => i).filter((i) => north[i] === side); if (idx.length < 2) continue;
+    // each town to its natural neighbours: two towns have a road between them unless a third lies nearer to both (so
+    // every town is reached, by the short ways, with a loop here and there); then the towns along the shore, one to the next
+    const gd2 = (a, b) => { let m = Infinity; for (const ea in S[a].gexits) for (const eb in S[b].gexits) m = Math.min(m, dist(S[a].gexits[ea], S[b].gexits[eb])); return m; };
+    const D = new Map(), dOf = (a, b) => { const k = a < b ? a * 4096 + b : b * 4096 + a; if (!D.has(k)) D.set(k, gd2(a, b)); return D.get(k); }, want = [];
+    for (let x = 0; x < idx.length; x++) for (let y = x + 1; y < idx.length; y++) { const a = idx[x], b = idx[y], d = dOf(a, b); if (!idx.some((c) => c !== a && c !== b && Math.max(dOf(a, c), dOf(b, c)) < d)) want.push([d, a, b]); }
+    const shore = idx.filter((i) => !list[i].outskirts && seaG(L.sea, at[i]) > -1700).sort((a, b) => S[a].center.x - S[b].center.x);
+    for (let k = 0; k + 1 < shore.length; k++) { const a = shore[k], b = shore[k + 1]; if (dOf(a, b) < 5200 && !want.some(([, p, q]) => (p === a && q === b) || (p === b && q === a))) want.push([dOf(a, b), a, b]); }
+    want.sort((u, v) => u[0] - v[0]);
+    for (const [, a, b] of want) { pairs.push([a, b]); addRoad(a, b, false); }
   }
+  // a gate whose street goes out over water and that no road has come to: its own short road, out to the nearest road
+  // (no bridge stands at a town's gate with nowhere to go)
+  S.forEach((st, i) => { if (list[i].outskirts) return; for (const e in st.gexits) {
+    const g = st.gexits[e], D = apOf(i, e); if (apLaid.get(i + ":" + e).length || roads.some((r) => dist(r[0], g) < 90 || dist(r[r.length - 1], g) < 90)) continue;
+    const x = st.exits && st.exits[e]; if (!x || !courses.some((C) => { if (!segNear(st.center, x, C)) return false; for (let j = 0; j < C.pts.length - 1; j++) if (segX(st.center, x, C.pts[j], C.pts[j + 1])) return true; return false; })) continue;   // (its own street goes out over a bridge)
+    addRoad(i, i, false, null, null, e);
+  } });
   // No sharp corners in a road: wherever it turns too hard (a fork's stem meeting the way on, a tight wiggle in a short
   // road), the bend is eased out into a curve. Only the hard bends move; the ends stay where they are.
   function easeRoad(pts0, rw) {
@@ -6528,8 +6753,18 @@ function buildOverview(list, prov = 0) {
   }
   // a road between two towns: the nearest pair of gates first; if that would cross another road, other wiggles and
   // other gates are tried. A road that has to exist (the tree) takes the fewest crossings; an extra one is dropped.
-  function addRoad(a, b, optional, ext, via) {   // (ext: not a town at the far end but the map's edge, see the seam roads; via: points the road runs through on its way, a pass)
+  function addRoad(a, b, optional, ext, via, spur) {   // (ext: not a town at the far end but the map's edge, see the seam roads; via: points the road runs through on its way, a pass)
     const Sb = ext || S[b], bigB = !ext && big[b], keyB = ext ? ext.key : list[b].key;
+    if (!via) {
+      const rw = big[a] && bigB ? 30 : 26, pieces = routeRoad(a, b, ext, 30, rw, big[a] && bigB, spur); if (!pieces) return false;
+      for (const pc of pieces) {
+        const course = pc.pts;
+        const pts = course;
+        if (pc.f0) roadSplits.push([pc.f0.rid, pc.f0.p]); if (pc.f1) roadSplits.push([pc.f1.rid, pc.f1.p]);
+        rcourses.push(course); world.ground.addPath(pts, rw, big[a] && bigB, 1.5); roadPts.push(...pts); roads.push(pts); roadW.push(rw); RG.mark(course, roads.length - 1);
+      }
+      return pieces.length > 0;
+    }
     const outw = (st, p) => { const d = GP(V(p.x - st.center.x, p.y - st.center.y)), l = Math.hypot(d.x, d.y) || 1; return SP(V(GP(p).x + d.x / l * 110, GP(p).y + d.y / l * 110)); };
     // a gate that already has a road out of it: the new road forks off that road a little way out, instead of
     // leaving the gate beside it and braiding across it
@@ -6576,19 +6811,8 @@ function buildOverview(list, prov = 0) {
     const course = best.pts, lead = (st, e, g, end) => (Math.hypot(end.x - g.x, end.y - g.y) < 1 ? st.approach[e].slice(0, -1) : []);
     const pts = lead(S[a], best.ea, best.ga, course[0]).concat(course, ext ? [] : lead(Sb, best.eb, best.gb, course[course.length - 1]).reverse());
     rcourses.push(course); if (via) course.pass = true;
-    world.ground.addPath(pts, rw, big[a] && bigB, 1.5); if (via) world.ground.paths[world.ground.paths.length - 1].pass = true; roadPts.push(...pts); roads.push(pts); roadW.push(rw);
+    world.ground.addPath(pts, rw, big[a] && bigB, 1.5); if (via) world.ground.paths[world.ground.paths.length - 1].pass = true; roadPts.push(...pts); roads.push(pts); roadW.push(rw); RG.mark(pts, roads.length - 1);
     return true;
-  }
-  // near neighbours get a road of their own, even where the tree joins them the long way round
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
-    if (list[a].outskirts || list[b].outskirts || north[a] !== north[b] || pairs.some(([p, q]) => (p === a && q === b) || (p === b && q === a))) continue;
-    let best = [Infinity];
-    for (const ea in S[a].gexits) for (const eb in S[b].gexits) { const d = dist(S[a].gexits[ea], S[b].gexits[eb]); if (d < best[0]) best = [d, ea, eb]; }
-    const [d, ea, eb] = best, pa = S[a].gexits[ea], pb = S[b].gexits[eb];
-    if (d > 1500) continue;
-    let clear = true;   // not through a third town
-    for (let k = 0; k <= 20 && clear; k++) { const p = V(pa.x + (pb.x - pa.x) * k / 20, pa.y + (pb.y - pa.y) * k / 20); if (S.some((st, i) => i !== a && i !== b && gdist(p, st) < st.radius + 120)) clear = false; }
-    if (clear && addRoad(a, b, true)) pairs.push([a, b]);
   }
   // ---- the roads on to the next provinces: from the town nearest the seam out to the map's edge and off it, a signpost
   // by the road there pointing the way on. Travellers leave by it and arrive by it (see Traveller.end)
@@ -6603,7 +6827,12 @@ function buildOverview(list, prov = 0) {
     for (const ps of L.passes) {
       if (ps.x < O.x + 500 || ps.x > O.x + w - 500 || !so.length) continue;
       const via = ps.pts.map(loc), a = nearest(so, via[0]), b = no.length ? nearest(no, via[via.length - 1]) : null;
-      if (b != null) addRoad(a, b, false, null, via);
+      const legs = (t, M, k) => { const n0 = roads.length; for (const e in S[t].gexits) { const D = apOf(t, e); let k = 0; D.forEach((q, i) => { if (dist(q, M) < dist(D[k], M)) k = i; }); if (dist(D[k], M) < 90) { if (k > 0) tapStreet(t, e, k, 26, false); return true; } }   // (a pass that comes down at a town's gate: its road is the gate's own street)
+        if (!addRoad(t, 0, false, { key: "mouth:" + ps.x + k, center: M, gexits: { e: M }, approach: { e: [M] } })) return false; for (let i = n0; i < roads.length; i++) { roads[i].pass = true; rcourses[i].pass = true; } for (const pth of world.ground.paths.slice(-(roads.length - n0))) pth.pass = true; return true; };
+      const mid = () => { const pts = via.slice(); pts.pass = true; rcourses.push(pts); world.ground.addPath(pts, 26, false, 1.5); world.ground.paths[world.ground.paths.length - 1].pass = true; roadPts.push(...pts); roads.push(pts); roadW.push(26); RG.mark(pts, roads.length - 1); };
+      if (via.length > 3 && legs(a, via[0], "s")) { if (b != null) legs(b, via[via.length - 1], "n"); else ends.push(via[via.length - 1]); mid(); }
+      else if (via.length > 3) { if (b == null) ends.push(via[via.length - 1]); mid(); }
+      else if (b != null) addRoad(a, b, false, null, via);
       else { const E = via[via.length - 1], ext = { key: "pass:" + ps.x, center: E, gexits: { e: E }, approach: { e: [E] } }; addRoad(a, 0, false, ext, via.slice(0, -1)); ends.push(E); }
       world.passes.push({ x: ps.x - O.x, pts: via, road: roads[roads.length - 1] });
     }
@@ -6622,7 +6851,7 @@ function buildOverview(list, prov = 0) {
     let cand = S.map((st, i) => i).filter((i) => !list[i].outskirts && Object.keys(S[i].gexits).length).sort((a, b) => gateD(a) - gateD(b));
     if (cand.some((i) => !north[i])) cand = cand.filter((i) => !north[i]);   // (the seam lies in the south: the road to it starts there)
     const a = cand.find(clearTo) ?? cand[0]; if (a == null) continue;
-    addRoad(a, 0, false, ext);
+    if (!addRoad(a, 0, false, ext)) continue;
     const road = roads[roads.length - 1], edge = dir > 0 ? w : 0; road.off = true;   // (its last point lies off the map)
     let k = road.length - 1; while (k > 1 && Math.abs(road[k].x - edge) < 210) k--;
     const q0 = road[k], q1 = road[k + 1], ql = Math.hypot(q1.x - q0.x, (q1.y - q0.y) * 2) || 1, nx = -(q1.y - q0.y) * 2 / ql, ny = (q1.x - q0.x) / ql, sd = ny < 0 ? -1 : 1;   // on the verge, the near side of the road
@@ -6685,7 +6914,13 @@ function buildOverview(list, prov = 0) {
   for (const i of order) if (S[i].port) portHarbour(world, S[i], list[i], waters, K);   // (a port's harbour lies inside the town: it builds no dock outside)
   for (const i of order) addLandmarks(world, S[i], list[i], roadPts, waters, loc);
   S.forEach((st, i) => { addGardens(world, st, rngOf(hashStr(list[i].key) ^ 0x9a7d), roadPts, waters); planWorks(world, st); });
-  world.roads = roads.filter((r) => r.length > 3); world.courses = scourses;
+  // (a road that others fork off is walked as the stretches between its forks, so a traveller can turn off at each)
+  { const cuts = new Map(); for (const [rid, p] of roadSplits) { const R = roads[rid]; let j = -1; for (let k = 0; k < R.length; k++) if (R[k] === p || (R[k].x === p.x && R[k].y === p.y)) { j = k; break; } if (j < 0) { let bd = 60; for (let k = 0; k < R.length; k++) { const d = dist(R[k], p); if (d < bd) { bd = d; j = k; } } } if (j > 0 && j < R.length - 1) { if (!cuts.has(rid)) cuts.set(rid, new Set()); cuts.get(rid).add(j); } }
+    const out = [];
+    roads.forEach((R, rid) => { if (R.length <= 3) return; const cs = cuts.has(rid) ? [...cuts.get(rid)].sort((u, v) => u - v) : []; if (!cs.length) { out.push(R); return; }
+      let k0 = 0; cs.concat([R.length - 1]).forEach((k, n) => { const part = R.slice(k0, k + 1); if (R.pass) part.pass = true; if (R.off && n === cs.length) part.off = true; if (part.length > 1) out.push(part); k0 = k; }); });
+    world.roads = out; }
+  world.courses = scourses;
   world.onMountain = onOldMountain;
   for (const i of order) townFarms(world, K, S[i], towns[i].lots.length);
   const mills = planMills(world, K, S);
@@ -6831,7 +7066,7 @@ class Traveller {
     const here = V(this.x, this.y), next = [];
     for (const r of roads) { if (r === this.pts) continue; if (dist(r[0], here) < 90) next.push([r, 0]); else if (dist(r[r.length - 1], here) < 90) next.push([r, 1]); }
     if (this.inTown) {   // through the town: out at a gate straight onto the road there; in the square a rest, then back the way it came
-      if (next.length) { const [r, e] = next[this.rng.int(next.length)]; this.inTown = false; this.wait = 0; this.take(r, e); this.x = r[this.i].x; this.y = r[this.i].y; }
+      if (next.length) { const [r, e] = next[this.rng.int(next.length)]; this.inTown = false; this.wait = 0; this.take(r, e); this.i -= this.dir; }   // (walks on to the road's end from where the street left it: no leap)
       else this.dir = -this.dir;
       return;
     }
@@ -6839,7 +7074,7 @@ class Traveller {
     // to the square or right through and out by another road, never stopping at the road's end and turning round
     const via = townWay(here, roads, this.rng);
     if (via) { this.inTown = true; this.wait = 0; this.pts = via; this.i = 0; this.dir = 1; return; }
-    if (next.length && this.rng() < 0.8) { const [r, e] = next[this.rng.int(next.length)]; this.take(r, e); this.x = r[this.i].x; this.y = r[this.i].y; }
+    if (next.length && this.rng() < 0.8) { const [r, e] = next[this.rng.int(next.length)]; this.take(r, e); if (dist(r[this.i], here) > 3) this.i -= this.dir; this.wait = 0; }   // (on along the next road without a halt: no row of carts standing where the ways meet)
     else this.dir = -this.dir;
   }
 }
