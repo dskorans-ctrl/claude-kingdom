@@ -44,7 +44,7 @@ const A3 = (() => {
   // ---------------------------------------------------------------- painted textures and tree sprites (generated art in assets/gen)
   // Each texture is scaled once to the size it is sampled at (about 3 pixels per world unit for walls and roofs,
   // 1 per unit for the ground), so sampling is a plain lookup. Without them the procedural materials below are used.
-  const TEX = { ready: false, t: {}, img: {} };
+  const TEX = { ready: false, t: {}, img: null, imgW: null };
   const TEX_SPEC = { canvas: 256, grass: 256, dirt: 256, cobble: 110, wheat: 96, vegetables: 64, sunflowers: 72,
     roof_tile: 168, slate: 150, thatch: 120, plaster: 180, stone: 144, planks: 120,
     roof_tile_old: 168, plaster_old: 180, thatch_old: 120, brick: 132, siding: 150, rock: 150, spoil: 96 };
@@ -53,19 +53,29 @@ const A3 = (() => {
   const TREE_IMG_W = { broad: ["kv-tree-broadleaf-w-1-3", "kv-tree-broadleaf-w-2-3", "kv-tree-broadleaf-w-3-3"], birch: ["kv-tree-birch-w-1-2", "kv-tree-birch-w-2-2"],   // winter: bare, and the spruces in snow
     spruce: ["kv-tree-spruce-w-1-3", "kv-tree-spruce-w-2-3", "kv-tree-spruce-w-3-3"], bush: ["kv-bush-w-1-2", "kv-bush-w-2-2"] };
   const loadImg = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
-  async function loadTextures(base = "assets/gen/") {
+  // every picture is kept as .webp (a fraction of the bytes) with the same picture as .png beside it, for a browser that will not take the first
+  const loadArt = async (stem) => (await loadImg(stem + ".webp")) || loadImg(stem + ".png");
+  // the trees' paintings come in two sets, in leaf (img) and bare (imgW): only what the season on show wants is fetched, the
+  // other when a season first asks for it (a day of the turn into or out of winter wants both)
+  let artBase = "assets/gen/"; const treeSets = {};
+  const treesOf = (key) => { const SI = sinfo(key); return key === "winter" ? ["imgW"] : SI.day > 0 && SI.land ? ["img", "imgW"] : ["img"]; };
+  const loadTreeSet = (w) => treeSets[w] || (treeSets[w] = Promise.all(Object.entries(w === "imgW" ? TREE_IMG_W : TREE_IMG).map(async ([k, fs]) => [k, (await Promise.all(fs.map((f) => loadArt(artBase + "trees/" + f)))).filter(Boolean)]))
+    .then((sets) => { TEX[w] = Object.fromEntries(sets); return true; }));
+  const treesReady = (key) => !TEX.ready || treesOf(key).every((w) => !!TEX[w]);   // (no painted art at all: the drawn trees need nothing)
+  const loadTrees = (key) => Promise.all(treesOf(key).map(loadTreeSet));
+  async function loadTextures(base = "assets/gen/", season = "summer") {
+    artBase = base;
     await Promise.all(Object.entries(TEX_SPEC).map(async ([k, n]) => {
-      const im = await loadImg(base + k + ".png"); if (!im) return;
+      const im = await loadArt(base + k); if (!im) return;
       const c = document.createElement("canvas"); c.width = n; c.height = n;
       const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, n, n);
       const d = g.getImageData(0, 0, n, n).data; let r = 0, gg = 0, b = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
       const m = d.length / 4; TEX.t[k] = { w: n, h: n, d, mean: [r / m, gg / m, b / m] };
     }));
-    await Promise.all(Object.entries(TREE_IMG).map(async ([k, fs]) => { TEX.img[k] = (await Promise.all(fs.map((f) => loadImg(base + "trees/" + f + ".png")))).filter(Boolean); }));
-    TEX.imgW = {}; await Promise.all(Object.entries(TREE_IMG_W).map(async ([k, fs]) => { TEX.imgW[k] = (await Promise.all(fs.map((f) => loadImg(base + "trees/" + f + ".png")))).filter(Boolean); }));
+    await loadTrees(season);
     TEX.ready = Object.keys(TEX.t).length === Object.keys(TEX_SPEC).length;
-    cache.clear();
+    cache.clear(); hiPx = 0; gen++;
     return TEX.ready;
   }
   const texAt = (k, x, y) => {
@@ -1711,7 +1721,6 @@ const A3 = (() => {
     m.anchor = [0, 0];
     return m;
   }
-  function horseAlone(coat, step) { const m = new Model(1800 + coat[0] + step); horseModel(m, 0, coat, step, false); m.anchor = [0, 0]; return m; }
 
   // ---------------------------------------------------------------- rowhouses
   // one narrow house of a terrace; neighbours share walls, so each differs in height, colour and roof
@@ -2716,7 +2725,25 @@ const A3 = (() => {
   let deadline = Infinity, nowLeft = 2;   // sprites are built a few at a time, so a new view never stalls a frame for long
   // small things seen up close (people, carts, market stalls) are drawn at more pixels per unit, so they stay crisp at street zoom
   const fine = (k, make) => () => { const o = OUT; if (OUT === OUT_HI) OUT = OUT_HI * k; try { return make(); } finally { OUT = o; } };
-  const get = (key, make) => { key = OUT + key; let v = cache.get(key); if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); } return v; };
+  // ---- the sharp pictures (made for close views) are large, and a tour of the towns would keep every one ever made: past
+  // HI_MAX pixels of them, those not drawn for a few seconds are let go, the longest unused first. gen counts every time
+  // pictures are let go, for whoever holds on to one (see spriteFor in village.js)
+  const HI_MAX = 48e6, HI_IDLE = 5000;
+  let gen = 0, hiPx = 0, tnow = 0;
+  const pxOf = (sp) => { let n = 0; for (const v of Object.values(sp)) if (v instanceof HTMLCanvasElement) n += v.width * v.height; return n; };
+  const drop = (k, v) => { if (v && v._px) hiPx -= v._px; free(v); cache.delete(k); };
+  const trim = () => {
+    const old = []; for (const [k, v] of cache) if (v && v._px && v._at < tnow - HI_IDLE) old.push([k, v]);
+    old.sort((a, b) => a[1]._at - b[1]._at);
+    for (const [k, v] of old) { if (hiPx <= HI_MAX * 0.7) break; drop(k, v); }
+    gen++;
+  };
+  const get = (key, make) => {
+    const hi = OUT !== OUT_LO; key = OUT + key; let v = cache.get(key);
+    if (!v) { if (performance.now() > deadline) return null; v = make(); cache.set(key, v); if (v && hi) { v._px = pxOf(v); hiPx += v._px; if (hiPx > HI_MAX) trim(); } }
+    if (v) v._at = tnow;
+    return v;
+  };
   const metaCache = new Map();
   function meta(id, stage, variant = 0) {
     const key = id + (stage || 0) + "|" + variant;
@@ -2737,13 +2764,15 @@ const A3 = (() => {
     detail: (d) => { const was = OUT === OUT_HI ? "hi" : "lo"; if (d) OUT = d === "hi" ? OUT_HI : OUT_LO; return was; },
     has: (key) => cache.has(key),
     meta,
-    frameStart: (ms) => { deadline = performance.now() + ms; nowLeft = 2; },
+    frameStart: (ms) => { tnow = performance.now(); deadline = tnow + ms; nowLeft = 2; },
+    get gen() { return gen; },
+    stats: () => ({ n: cache.size, hiMB: Math.round(hiPx * 4 / 1e6) }),
     // let go of every picture made for another season: kept, they pile up with each change of season until the browser
     // has no room left for new ones, and the map comes up as bare ground and lamps
-    purge: (keep, keep2) => { const re = /(?:spring|summer|autumn|winter)(?:>[a-z]+:\d)?/; for (const k of [...cache.keys()]) { const m = re.exec(k); if (m && m[0] !== keep && m[0] !== keep2) { free(cache.get(k)); cache.delete(k); } } },   // (keep: the season, or the day of a turn; keep2: the people's, who dress for the season by name)
+    purge: (keep, keep2) => { const re = /(?:spring|summer|autumn|winter)(?:>[a-z]+:\d)?/; for (const k of [...cache.keys()]) { const m = re.exec(k); if (m && m[0] !== keep && m[0] !== keep2) drop(k, cache.get(k)); } gen++; },   // (keep: the season, or the day of a turn; keep2: the people's, who dress for the season by name)
     sinfo,
     // every picture drawn again from scratch (the browser threw its canvases away when it ran short of graphics memory)
-    clear: () => cache.clear(),
+    clear: () => { cache.clear(); hiPx = 0; gen++; },
     pending: () => performance.now() > deadline,
     building: (id, stage, variant, face, season, level = 0, wear = 0) => get(`b${id}|${stage}|${variant}|${face}|${season}|${level}|${wear}`, () => {
       let m = building3(modelOf(id, stage, variant), level);
@@ -2758,7 +2787,7 @@ const A3 = (() => {
     grove: (n, season) => get(`g${n}|${season}`, () => grove(n, season)),
     bush: (n, season) => get(`b${n}|${season}`, () => grove(n, season, true)),
     tree: (n, season) => get(`lt${n}|${season}`, () => grove(n, season, false, true)),
-    loadTextures, texAt: (k, x, y) => texAt(k, x, y), texTint: (k, x, y, b) => texTint(k, x, y, b), hasTex: (k) => hasTex(k), texMean: (k) => TEX.t[k] && TEX.t[k].mean,
+    loadTextures, treesReady, loadTrees, texAt: (k, x, y) => texAt(k, x, y), texTint: (k, x, y, b) => texTint(k, x, y, b), hasTex: (k) => hasTex(k), texMean: (k) => TEX.t[k] && TEX.t[k].mean,
     wall: (pa, pb, kind, season, level = 0) => get(`w${(pb.x - pa.x).toFixed(1)},${(pb.y - pa.y).toFixed(1)},${kind},${season}|${level}`, () => { const w = wallModel(pa, pb, kind); w.anchor = [0, 0]; const m = building3(w, level); m.anchor = [0, 0]; const r = render(m, season); return r; }),
     tower: (kind, tall, season) => get(`t${kind}${tall}${season}`, () => render(towerModel(kind, tall), season)),
     yard: (w, d, kind, seed, open, season) => get(`y${w}|${d}|${kind}|${seed}|${open}|${season}`, () => render(yardModel(w, d, kind, seed, open, domOf(season)), season)),

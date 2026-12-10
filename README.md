@@ -109,7 +109,8 @@ seconds, so villages update live while you work in Claude Code.
   morning, day, evening or night; the weather changes by itself or stays clear, wet or stormy.
 - `?zoom=1.3&cx=1354&cy=1000&ui=0` fixes the camera and hides the panels, for repeatable screenshots.
 - **Painted art.** Ground, crops, cobbles, roof tiles, walls, trees and animals use tileable textures and cutouts
-  in `assets/gen/`, in a painted style. Without those files the page falls back to its code-drawn art.
+  in `assets/gen/`, in a painted style (each as a `.webp`, with a `.png` beside it for a browser that cannot read
+  WebP). Without those files the page falls back to its code-drawn art.
 
 Controls: drag to pan, scroll or pinch to zoom, arrow keys to pan, PageUp and PageDown to change province. It is all
 one map: zoom in on a town (or click it) to come into the town itself, and press Esc or **Kingdom map** to zoom back out.

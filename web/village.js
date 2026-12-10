@@ -4,7 +4,6 @@
 
 const CELL = 2;
 const STEPS = [0.125, 0.25, 0.5, 1, 2, 3, 4];
-const LIVE_COLOR = "#8fe07a";
 const PALETTES = {
   summer: { grass: ["#425a24", "#52702c", "#637f34", "#76913c", "#8a9f4a"], dirt: ["#6a5236", "#7d6242", "#93774f", "#a88a60", "#b89a6a"], speck: ["#d8d0b0", "#a88ac0", "#e0c040", "#c86a8a"], field: ["#b0913f", "#c8a64b", "#8c7a33"] },
   autumn: { grass: ["#4a4a25", "#5c5a2a", "#6f6a30", "#857536", "#9a7d3a"], dirt: ["#523829", "#664632", "#7c573b", "#906746", "#a27852"], speck: ["#c0702f", "#d08a3a", "#a8452a"], field: ["#a77a35", "#bf8f42", "#7d5a2a"] },
@@ -42,14 +41,10 @@ function fmtAgo(ts) {
 
 // ------------------------------------------------------------ art
 const images = {};
-let meta = null;
 function img(path) {
   if (!images[path]) { const i = new Image(); i.src = path; images[path] = i; }
   return images[path];
 }
-const bImg = (id, s) => img(`assets/buildings/${s}/${id}.png`);
-const cImg = (st, s) => img(`assets/church/${s}/church_${st}.png`);
-const fImg = (n, s) => img(`assets/forest/${s}/f${n}.png`);
 // Sprites cut from the painting carry a light fringe and their own patch of ground. Clean each
 // one once: drop the outer pixel ring, mute the colours to match the terrain, and build a soft
 // cast shadow from its silhouette (sun in the north-west, shadows fall to the south-east).
@@ -73,10 +68,10 @@ function greenShade(g, list, day, spr, k = 1) {
 // ground they belong to, so close up the lawn shows its tussocks and the corn its drilled rows instead of a smooth wash.
 // Each layer: its texture, the mask that says where it goes, how many world units one texture pixel spans, and its angle
 const DETAIL = [
-  { src: "assets/gen/grass_detail.png", mask: "grassMask", S: 150 / 512, rot: 0, a: 0.85 },
-  { src: "assets/gen/crop_detail.png", mask: "cropMask", S: (6.5 / Math.hypot(1, 0.5)) / 25.5, rot: Math.atan2(-1, 2), a: 0.95 },   // rows 6.5 apart in u+v/2, running along the field
-  { src: "assets/gen/dirt.png", mask: "dirtMask", S: 256 / 1024, sy: 0.5, rot: 0, a: 0.75, neutral: 1.4 },   // grit and pebbles in the bare earth, at screen resolution
-  { src: "assets/gen/cobble.png", mask: "cobMask", S: 84 / 1024, sy: 0.5, rot: 0, a: 1, neutral: 1.25 },   // the setts, each stone drawn at screen resolution over the flat stone tone the ground leaves for them
+  { src: "assets/gen/grass_detail", mask: "grassMask", S: 150 / 512, rot: 0, a: 0.85 },
+  { src: "assets/gen/crop_detail", mask: "cropMask", S: (6.5 / Math.hypot(1, 0.5)) / 25.5, rot: Math.atan2(-1, 2), a: 0.95 },   // rows 6.5 apart in u+v/2, running along the field
+  { src: "assets/gen/dirt", mask: "dirtMask", S: 256 / 1024, sy: 0.5, rot: 0, a: 0.75, neutral: 1.4 },   // grit and pebbles in the bare earth, at screen resolution
+  { src: "assets/gen/cobble", mask: "cobMask", S: 84 / 1024, sy: 0.5, rot: 0, a: 1, neutral: 1.25 },   // the setts, each stone drawn at screen resolution over the flat stone tone the ground leaves for them
 ];
 // a colour texture made into a grey one centred on mid-grey, so laid on with "overlay" it brings light and shade, not colour
 function neutralOf(img, k) {
@@ -86,12 +81,15 @@ function neutralOf(img, k) {
   for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, Math.min(255, 128 + (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 - m) * k)); d[i] = d[i + 1] = d[i + 2] = v; }
   g.putImageData(im, 0, 0); return c;
 }
-const loadDetail = () => { for (const d of DETAIL) { const im = new Image(); d.img = im; d.ok = false; im.onload = () => { if (d.neutral) d.img = neutralOf(im, d.neutral); d.ok = true; liveKey = ""; }; im.src = d.src; } };
+// (each picture as .webp, or the .png beside it if the browser will not take that)
+const loadDetail = () => { for (const d of DETAIL) { const im = new Image(); d.img = im; d.ok = false; im.onload = () => { if (d.neutral) d.img = neutralOf(im, d.neutral); d.ok = true; liveRev++; };
+  im.onerror = () => { if (!im._png) { im._png = true; im.src = d.src + ".png"; } }; im.src = d.src + ".webp"; } };
 loadDetail();
-let detailTmp = null, liveDetail = null, liveKey = "";
+let detailTmp = null, liveRev = 0;
 // paint every ready layer into t (a canvas as big as the target, transform M), masked
+// (the whole map's masks are kept at half the ground's resolution, see Ground.chunkInit: q is their cells to one of the ground's)
 function detailInto(t, M, gr, sx, sy, ex, ey) {
-  const tg = t.getContext("2d"), C = gr.cell;
+  const tg = t.getContext("2d"), C = gr.cell, q = 1 / (gr.maskK || 1);
   tg.setTransform(1, 0, 0, 1, 0, 0); tg.globalCompositeOperation = "source-over"; tg.clearRect(0, 0, t.width, t.height);
   let any = false;
   const u = detailTmp2(t.width, t.height), ug = u.getContext("2d");
@@ -101,7 +99,7 @@ function detailInto(t, M, gr, sx, sy, ex, ey) {
     ug.setTransform(M); const pat = ug.createPattern(d.img, "repeat");
     pat.setTransform(new DOMMatrix().rotateSelf(d.rot * 180 / Math.PI).scaleSelf(d.S, d.S * (d.sy || 1))); ug.fillStyle = pat;
     ug.fillRect(sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
-    ug.globalCompositeOperation = "destination-in"; ug.imageSmoothingEnabled = true; ug.drawImage(mk, sx, sy, ex - sx, ey - sy, sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
+    ug.globalCompositeOperation = "destination-in"; ug.imageSmoothingEnabled = true; ug.drawImage(mk, sx * q, sy * q, (ex - sx) * q, (ey - sy) * q, sx * C, sy * C, (ex - sx) * C, (ey - sy) * C);
     tg.globalAlpha = d.a; tg.drawImage(u, 0, 0); tg.globalAlpha = 1; any = true;
   }
   return any;
@@ -115,18 +113,43 @@ function grassDetail(g, gr, sx, sy, ex, ey, L, px) {
   if (!detailInto(t, g.getTransform(), gr, sx, sy, ex, ey)) return;
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "overlay"; g.globalAlpha = Math.min(0.85, 0.5 + 0.25 * (L - 0.75)); g.drawImage(t, 0, 0); g.restore();
 }
-// over the live village ground: built for the screen once per camera position, laid on each frame
-function grassDetailLive(ctx, gr, seen) {
+// over the live village ground, laid on each frame. It is built in squares of screen pixels that are fixed to the ground
+// (the camera moves in whole pixels), so while the view is panned the squares already made are laid again where they now
+// fall, and only the edge coming into view is built: one square a frame, a row ahead of the view
+const LIVE_T = 384, liveTiles = new Map();
+let liveSig = "", liveGr = null, liveE = 0, liveF = 0;
+function detailForget(gr, r) {   // the ground under these squares was painted again (r: the part of it, in its own units; none: all of it)
+  if (gr !== liveGr) return;
+  for (const [k, t] of liveTiles) if (!r || (t.x0 < r.x + r.w && t.x1 > r.x && t.y0 < r.y + r.h && t.y1 > r.y)) { if (t.c) t.c.width = t.c.height = 0; liveTiles.delete(k); }
+}
+function grassDetailLive(ctx, gr) {
   const M = ctx.getTransform(), L = Math.hypot(M.a, M.b); if (L < 0.75) return;
-  const W = ctx.canvas.width, H = ctx.canvas.height, key = [W, H, M.a.toFixed(4), M.e.toFixed(1), M.f.toFixed(1), gr.cw, !!gr.grassMask, !!gr.cropMask, !!gr.cobMask, !!gr.dirtMask].join(",");
-  const t = liveDetail || (liveDetail = document.createElement("canvas"));
-  if (key !== liveKey) {
-    if (t.width !== W || t.height !== H) { t.width = W; t.height = H; }
-    const C = gr.cell, sx = Math.max(0, Math.floor(seen.x / C) - 2), sy = Math.max(0, Math.floor(seen.y / C) - 2), ex = Math.min(gr.cw, Math.ceil((seen.x + seen.w) / C) + 2), ey = Math.min(gr.ch, Math.ceil((seen.y + seen.h) / C) + 2);
-    if (ex <= sx || ey <= sy || !detailInto(t, M, gr, sx, sy, ex, ey)) return;
-    liveKey = key;
+  const W = ctx.canvas.width, H = ctx.canvas.height, e = Math.round(M.e), f = Math.round(M.f), T = LIVE_T, C = gr.cell, now = performance.now();
+  const sig = [M.a.toFixed(4), gr.cw, gr.ch, liveRev, !!gr.grassMask, !!gr.cropMask, !!gr.cobMask, !!gr.dirtMask].join(",");
+  if (sig !== liveSig || gr !== liveGr) { for (const t of liveTiles.values()) if (t.c) t.c.width = t.c.height = 0; liveTiles.clear(); liveSig = sig; liveGr = gr; liveE = e; liveF = f; }
+  const make = (i, j) => {
+    const x0 = i * T / M.a, y0 = j * T / M.d, x1 = (i + 1) * T / M.a, y1 = (j + 1) * T / M.d, t = { c: null, used: now, x0, y0, x1, y1 };
+    const sx = Math.max(0, Math.floor(x0 / C) - 2), sy = Math.max(0, Math.floor(y0 / C) - 2), ex = Math.min(gr.cw, Math.ceil(x1 / C) + 2), ey = Math.min(gr.ch, Math.ceil(y1 / C) + 2);
+    if (ex > sx && ey > sy) { const c = document.createElement("canvas"); c.width = c.height = T; if (detailInto(c, new DOMMatrix([M.a, 0, 0, M.d, -i * T, -j * T]), gr, sx, sy, ex, ey)) t.c = c; else c.width = c.height = 0; }
+    liveTiles.set(i + "," + j, t); return t;
+  };
+  const i0 = Math.floor(-e / T), i1 = Math.floor((W - 1 - e) / T), j0 = Math.floor(-f / T), j1 = Math.floor((H - 1 - f) / T);
+  let made = 0;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "overlay"; ctx.globalAlpha = Math.min(0.85, 0.5 + 0.25 * (L - 0.75));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    let t = liveTiles.get(i + "," + j); if (!t) { t = make(i, j); made++; }
+    t.used = now; if (t.c) ctx.drawImage(t.c, i * T + e, j * T + f);
   }
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "overlay"; ctx.globalAlpha = Math.min(0.85, 0.5 + 0.25 * (L - 0.75)); ctx.drawImage(t, 0, 0); ctx.restore();
+  ctx.restore();
+  if (!made && (e !== liveE || f !== liveF)) {   // panning: the next square of the row or column the view is moving towards
+    const ahead = [];
+    if (e !== liveE) { const i = e < liveE ? i1 + 1 : i0 - 1; for (let j = j0; j <= j1; j++) ahead.push([i, j]); }
+    if (f !== liveF) { const j = f < liveF ? j1 + 1 : j0 - 1; for (let i = i0; i <= i1; i++) ahead.push([i, j]); }
+    for (const [i, j] of ahead) { const t = liveTiles.get(i + "," + j); if (t) t.used = now; else { make(i, j); break; } }
+  }
+  liveE = e; liveF = f;
+  const max = (i1 - i0 + 3) * (j1 - j0 + 3);   // the screen and a square's margin round it
+  if (liveTiles.size > max) for (const [k, t] of [...liveTiles].sort((a, b) => a[1].used - b[1].used).slice(0, liveTiles.size - max)) { if (t.c) t.c.width = t.c.height = 0; liveTiles.delete(k); }
 }
 function aoSprite() {   // on snow the shade is a cool blue, as shadow on snow is (a brown one reads as dirt)
   const w = season() === "winter";
@@ -193,8 +216,13 @@ function lotVariant(l, b) {
 
 // ------------------------------------------------------------ clock
 const params = new URLSearchParams(location.search);
+// a number from the address, kept within bounds; null if it is not there or is not a number (?zoom=abc)
+const numParam = (k, lo, hi) => { const v = parseFloat(params.get(k)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null; };
+// this device's own keeping: a browser may refuse it (private browsing, storage switched off), and the page carries on without
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* kept for this visit only */ } };
 if (params.get("ui") === "0") document.head.insertAdjacentHTML("beforeend", "<style>body > :not(canvas){visibility:hidden!important}</style>");   // bare frames for screenshots
-const clock = { forcedSeason: params.get("season") || "", forcedHour: params.has("hour") ? parseFloat(params.get("hour")) : -1 };
+const clock = { forcedSeason: params.get("season") || "", forcedHour: numParam("hour", 0, 23.999) ?? -1 };
 // ---- the settings (the gear, top left), kept on this device: how the seasons turn and how the day runs
 //   seasons: "match" (the real month), "daily" (a new season each day), "weekly" (each week) or "lock" (always settings.seasonLock)
 //   time:    "match" (the real clock), "cycle" (a whole day and night every 90 minutes) or "lock" (always settings.timeLock)
@@ -210,8 +238,18 @@ const localDay = () => { const d = new Date(); return Math.floor((d.getTime() - 
 // one's last month a quarter turned, the first of the new month half and half, the second three quarters; from the third
 // it is the new season whole). [from, to, day]: day 0 is a whole season (from === to), 1..3 the days of the turn.
 // ?season=winter>spring&tday=2 holds a day of a turn (tday 0 and 4: the old and the new season whole)
-let spanAt = -1e9, spanV = null;
-function seasonSpan() { const n = performance.now(); if (!spanV || n - spanAt > 400 || SIM) { spanV = seasonSpan0(); spanAt = n; } return spanV; }   // (asked many times a frame)
+// (asked many times a frame: worked out a few times a second, or once a frame in a made-up kingdom, whose calendar runs fast)
+let spanAt = -1e9, spanV = null, spanK = "", spanTick = 0, spanSeen = -1;
+function seasonSpan() {
+  const n = performance.now();
+  if (!spanV || n - spanAt > 400 || (SIM && spanSeen !== spanTick)) {
+    const v = seasonSpan0(), k = v[2] ? `${v[0]}>${v[1]}:${v[2]}` : v[0]; spanAt = n; spanSeen = spanTick;
+    // a season whose trees have not been fetched yet (only the set in use is): the one on show stays a moment longer, until they are here
+    if (spanV && k !== spanK && !A3.treesReady(k)) A3.loadTrees(k).then(() => { spanAt = -1e9; });
+    else { spanV = v; spanK = k; }
+  }
+  return spanV;
+}
 function seasonSpan0() {
   if (clock.forcedSeason) {
     const p = clock.forcedSeason.split(">");
@@ -231,7 +269,7 @@ function seasonSpan0() {
   return next !== cur ? [cur, next, 1] : dt <= 2 && prev !== cur ? [prev, cur, dt + 1] : [cur, cur, 0];
 }
 function season() { const [a, b, d] = seasonSpan(); return d >= 2 ? b : a; }   // the season by name: through a turn, whichever has the upper hand (the new one from the second day)
-function seasonKey() { const [a, b, d] = seasonSpan(); return d ? `${a}>${b}:${d}` : a; }   // what every picture of the land is made and kept under: a season, or a day of a turn ("winter>spring:2")
+function seasonKey() { seasonSpan(); return spanK; }   // what every picture of the land is made and kept under: a season, or a day of a turn ("winter>spring:2")
 const seasonLabel = () => { const [a, b, d] = seasonSpan(), C = (s) => s[0].toUpperCase() + s.slice(1); return d ? (d === 1 ? `${C(a)}, turning to ${b}` : d === 2 ? `${C(a)} turning to ${b}` : `${C(b)}, the last of ${a}`) : C(a); };
 function hour() {
   if (clock.forcedHour >= 0) return clock.forcedHour;
@@ -293,7 +331,7 @@ let data = { villages: [], outskirts: null }, rawData = null;
 // ---- kingdoms: Kingdom 1 counts everything; each later one was founded at a moment and counts only the work since
 // (the server keeps the totals at its founding, numbers only, and they are taken off here)
 let kingdoms = { kingdoms: [{ id: 1, name: "Kingdom 1", created: 0, baseline: null }] };
-let kingdomId = parseInt(params.get("k") || localStorage.getItem("kv-kingdom") || "1", 10) || 1;
+let kingdomId = parseInt(params.get("k") || lsGet("kv-kingdom") || "1", 10) || 1;
 const KCOUNT = ["tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens"];
 const curKingdom = () => kingdoms.kingdoms.find((k) => k.id === kingdomId) || kingdoms.kingdoms[0];
 // what a kingdom counts of a village: the services it has connected, each from its own start ("new": less the totals kept
@@ -381,7 +419,7 @@ async function loadKingdoms() {
   fillKingdoms();
 }
 function setKingdom(id) {
-  kingdomId = id; localStorage.setItem("kv-kingdom", String(id)); fillKingdoms();
+  kingdomId = id; lsSet("kv-kingdom", String(id)); fillKingdoms();
   if (!rawData) return;
   data = paced(applyKingdom(rawData)); qPrev.clear();
   sceneCache.clear(); PROV = 0;
@@ -487,7 +525,7 @@ function fillSettings() {
 }
 function setSettings(ch) {
   const was = seasonKey();
-  Object.assign(settings, ch); spanV = null; clock.forcedSeason = ""; clock.forcedHour = -1;   // a choice here replaces the address's ?season and ?hour
+  Object.assign(settings, ch); spanAt = -1e9; clock.forcedSeason = ""; clock.forcedHour = -1;   // a choice here replaces the address's ?season and ?hour
   saveSettings(); fillSettings(); refreshUI();
   if (world && seasonKey() !== was) rebuild({ overlay: true });
 }
@@ -510,7 +548,13 @@ function outskirtsVillage() {
 }
 // how weathered a town's buildings are, 0 to 3: it grows with the town's age and, faster, with the time since it was last
 // worked. A town in use is kept up; one left alone weathers (it is never ruined: see WEAR in art3d.js)
+let wearFor = null; const wearMemo = new Map();   // (asked for every building in every frame: worked out once for each town, until the next news comes in)
 function wearOf(key) {
+  if (wearFor !== data) { wearFor = data; wearMemo.clear(); }
+  let w = wearMemo.get(key); if (w === undefined) { w = wearOf0(key); wearMemo.set(key, w); }
+  return w;
+}
+function wearOf0(key) {
   const v = key && findVillage(key); if (!v) return 0;
   const now = +data.generated_at || Date.now() / 1000, age = (now - (+v.first_active || now)) / 86400, idle = v.live > 0 ? 0 : (now - (+v.last_active || now)) / 86400;
   const w = 0.3 * smooth(20, 200, age) + 0.75 * smooth(4, 75, idle);
@@ -528,7 +572,7 @@ function settlementList() { return data.villages.slice(); }
 // ?test (the /test address): a blank test kingdom. Nothing is there until Start; then made-up projects begin one after
 // another and spend tokens, on a clock that runs at a chosen speed and stops with the space bar (for pictures)
 const SIM = params.has("test") || params.has("layouts") || location.pathname === "/test" ? { test: true, review: params.has("layouts"), seed: parseInt(params.get("seed") || "", 10) || (params.has("layouts") ? 7 : (Date.now() % 9973) + 1), rate: params.has("layouts") ? 86400 : 60, running: false, frozen: params.has("built"), instant: params.has("built"), vt: params.has("built") ? 365 * 86400 : 0, at: performance.now() }
-  : params.has("sim") ? { speed: isNaN(parseFloat(params.get("sim"))) ? 2 : parseFloat(params.get("sim")), seed: parseInt(params.get("seed") || "1", 10), day: parseFloat(params.get("day") || "0"), t0: performance.now() } : null;
+  : params.has("sim") ? { speed: isNaN(parseFloat(params.get("sim"))) ? 2 : parseFloat(params.get("sim")), seed: parseInt(params.get("seed") || "1", 10) || 1, day: numParam("day", 0, 365) || 0, t0: performance.now() } : null;
 const SIM_NAMES = ["website", "notes", "api", "game", "budget", "blog", "scraper", "dashboard", "chat bot", "recipes", "photos", "garden log", "music", "cli tools", "mobile app", "docs", "tracker", "homework"];
 // the layout review (?layouts): one city of each street plan, all founded on day one and fully built by the year's end
 const REVIEW = [[0, "Market Cross"], [1, "High Street"], [2, "Crescent"], [3, "Winding Lanes"], [4, "Planned Grid"], ["river", "River Town"], ["mountain", "Mountain Town"], ["port", "Port Town"]];
@@ -559,7 +603,7 @@ function simData(day) {
 const simDay = () => SIM.test ? Math.min(365, simSecs() / 86400) : Math.min(365, SIM.day + (performance.now() - SIM.t0) / 1000 * SIM.speed);
 // the test kingdom's own clock, in seconds since it was started: it runs at SIM.rate times real time, and stops while paused
 function simSecs() { return SIM.vt + (SIM.running ? (performance.now() - SIM.at) / 1000 * SIM.rate : 0); }
-function simSet(ch) { SIM.vt = simSecs(); SIM.at = performance.now(); Object.assign(SIM, ch); }
+function simSet(ch) { SIM.vt = simSecs(); SIM.at = performance.now(); Object.assign(SIM, ch); spanTick++; }
 
 // ---- building at a steady pace: however fast the tokens come, a town puts up one thing at a time, each taking
 // BUILD_S of the kingdom's time. More tokens only lengthen its list of things to build. What a town is built from is its
@@ -582,9 +626,32 @@ function townSize(v) {
 const fireN = new Map();
 function fireMoves(v) {
   if (v.outskirts || marketStage(planBuildings(v).length) < 2) return 0;
-  if (!fireN.has(v.key)) { let n = 0; try { const t = townLayout(v, hashStr(v.key), false); n = (t.plaza && t.plaza.fireN) || 0; } catch (e) { n = 0; } fireN.set(v.key, n); }
+  if (!fireN.has(v.key)) {
+    // (laying the whole town out for one number: the number is kept between visits, under everything the layout is made from)
+    const plan = planBuildings(v), o = townOpts(v, plan), G = grownOf(v), gp = planBuildings(G), tk = +v.tokens || 0, plc = PLACED.map && PLACED.map.get(v.key);
+    const sig = hash64(JSON.stringify([plan, o, gp, townOpts(G, gp), townStyle(v, false), !!(plc && townStyle(v, false) === "port" && isNorth(plc.p)), Math.min(1, tk / 3e8), tk >= OUTER_AT, tk >= OUTER_STONE_AT, tk >= FORT_AT]));
+    let n = townKept.get(v.key, "f", sig);
+    if (n == null) { n = 0; try { const t = townLayout(v, hashStr(v.key), false); n = (t.plaza && t.plaza.fireN) || 0; townKept.set(v.key, "f", sig, n); } catch (e) { n = 0; } }
+    fireN.set(v.key, n);
+  }
   return fireN.get(v.key);
 }
+// ---- numbers worked out from a town's whole layout (how far it will reach, how many houses its square takes), kept on
+// this device between visits: each under the town's key (hashed), with a mark of everything it was worked out from, and
+// all of them under a mark of the page's own code (CODE_V, set in boot: with none, nothing is kept or read)
+let CODE_V = "";
+const townKept = (() => {
+  let m = null, due = false;
+  const all = () => { if (!m) { m = {}; try { const c = JSON.parse(lsGet("kv-towns") || "null"); if (c && c.v === CODE_V && c.m && typeof c.m === "object") m = c.m; } catch (e) { /* not kept: worked out again */ } } return m; };
+  return {
+    get(key, what, sig) { if (!CODE_V) return null; const e = all()[hash64(key)], r = e && e[what]; return Array.isArray(r) && r[0] === sig && Number.isFinite(r[1]) ? r[1] : null; },
+    set(key, what, sig, val) {
+      if (!CODE_V) return; const a = all(); if (Object.keys(a).length > 800) for (const k of Object.keys(a)) delete a[k];   // (never a pile of towns long gone)
+      (a[hash64(key)] || (a[hash64(key)] = {}))[what] = [sig, val];
+      if (!due) { due = true; setTimeout(() => { due = false; lsSet("kv-towns", JSON.stringify({ v: CODE_V, m })); }, 1500); }
+    },
+  };
+})();
 class Builder {
   // t: idle since, or this job begun. A job is a new building (up: the totals it brings) or, while debt > 0, a house
   // the square took being built again on its own plot (redone counts those finished)
@@ -696,12 +763,16 @@ class Graph {
 // ------------------------------------------------------------ the browser's own store, for layers that are slow to paint
 // and rarely change (the ground: meadow, sea, rivers and roads). Each is kept under a hash of everything it was drawn from,
 // and of the code that draws it, so a new layout or a code change simply misses and paints afresh.
-const Store = (() => {
-  let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res) => {
-    try { const r = indexedDB.open("kingdom-of-claude", 1); r.onupgradeneeded = () => r.result.createObjectStore("layers"); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }   // never held up by a store that will not open
+// a store that would not open is tried again (not more than once in ten seconds), not given up on for the rest of the visit
+const openStore = (name, upgrade) => {
+  let dbp = null, failed = -1e9;
+  return () => dbp || (performance.now() - failed < 10000 ? Promise.resolve(null) : (dbp = new Promise((res) => {
+    try { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => upgrade(r.result); r.onsuccess = () => { r.result.onclose = () => { dbp = null; }; res(r.result); }; r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }   // never held up by a store that will not open
     catch (e) { res(null); }
-  }));
+  }).then((db) => { if (!db) { dbp = null; failed = performance.now(); } return db; })));
+};
+const Store = (() => {
+  const open = openStore("kingdom-of-claude", (db) => db.createObjectStore("layers"));
   const run = async (mode, fn) => {
     const db = await open(); if (!db) return null;
     return new Promise((res) => {
@@ -711,27 +782,28 @@ const Store = (() => {
     });
   };
   const KEEP = 12;   // the newest few layers; older ones are dropped
+  // when each layer was written is kept in one small record of its own, so thinning the store never reads the pictures back to learn their age
+  const AGES = "__ages";
+  let last = Promise.resolve();
+  const put = async (k, v) => {
+    const now = Date.now();
+    await run("readwrite", (st) => st.put({ ...v, at: now }, k));
+    const keys = ((await run("readonly", (st) => st.getAllKeys())) || []).filter((x) => x !== AGES), rec = await run("readonly", (st) => st.get(AGES));
+    const ages = {}; for (const x of keys) ages[x] = (rec && rec.ages && rec.ages[x]) || 0;   // (a layer from before the record was kept counts as the oldest)
+    ages[k] = now;
+    const old = keys.map((x) => [ages[x], x]).sort((a, b) => a[0] - b[0]).slice(0, Math.max(0, keys.length - KEEP));
+    for (const [, x] of old) delete ages[x];
+    await run("readwrite", (st) => { for (const [, x] of old) st.delete(x); st.put({ ages }, AGES); return null; });
+  };
   return {
     get: (k) => run("readonly", (st) => st.get(k)),
-    async put(k, v) {
-      await run("readwrite", (st) => st.put({ ...v, at: Date.now() }, k));
-      const keys = (await run("readonly", (st) => st.getAllKeys())) || [];
-      if (keys.length <= KEEP) return;
-      const ages = [];
-      for (const key of keys) { const r = await run("readonly", (st) => st.get(key)); ages.push([r ? r.at : 0, key]); }
-      ages.sort((a, b) => a[0] - b[0]);
-      await run("readwrite", (st) => { for (const [, key] of ages.slice(0, ages.length - KEEP)) st.delete(key); return null; });
-    },
+    put: (k, v) => (last = last.then(() => put(k, v)).catch(() => null)),   // (one at a time: each reads and rewrites the record of ages)
   };
 })();
 // the map's ground, square by square (see Ground.chunkInit): many small pictures, each under the hash of what is in it
 const GCH = 960, GCM = 36;   // a square's size and the margin it is painted with, in the map's units (whole cells, and whole steps of the relief)
 const ChunkStore = (() => {
-  let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res) => {
-    try { const r = indexedDB.open("kingdom-of-claude-ground", 1); r.onupgradeneeded = () => { r.result.createObjectStore("chunks").createIndex("at", "at"); }; r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }
-    catch (e) { res(null); }
-  }));
+  const open = openStore("kingdom-of-claude-ground", (db) => { db.createObjectStore("chunks").createIndex("at", "at"); });
   const run = async (mode, fn) => {
     const db = await open(); if (!db) return null;
     return new Promise((res) => {
@@ -990,9 +1062,12 @@ class Ground {
     const C = this.cell, n = GCH / C, rects = [];
     for (let cy = 0; cy < this.ch; cy += n) for (let cx = 0; cx < this.cw; cx += n) rects.push({ x: cx * C, y: cy * C, w: Math.min(n, this.cw - cx) * C, h: Math.min(n, this.ch - cy) * C });
     const pre = { pb: this.paths.map(([pts]) => Ground.bboxOf(pts)), wb: this.water.map(([pts]) => Ground.bboxOf(pts)), wc: this.water.map(([pts]) => { const c = [0]; for (let k = 1; k < pts.length; k++) c.push(c[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y)); return c; }) };
-    const parts = rects.map((r) => this.chunkParts(r, pre)), head = "gc:" + Ground.codeV + (A3.hasTex("grass") ? ":tex35" : "") + ":";
-    const winter = seasonName === "winter", mk = (old, on) => { if (!on) return null; const c = old || document.createElement("canvas"); c.width = this.cw; c.height = this.ch; return c; };
-    this.canvas = mk(this.canvas, true); this.grassMask = mk(this.grassMask, !winter); this.cobMask = mk(this.cobMask, !winter); this.dirtMask = mk(this.dirtMask, !winter); this.cropMask = mk(this.cropMask, seasonName.includes("summer"));
+    const parts = rects.map((r) => this.chunkParts(r, pre)), head = "gc:" + Ground.codeV + (A3.hasTex("grass") ? ":tex36" : "") + ":";
+    // (the four masks, which only say where the fine detail goes, are kept at half the ground's resolution: a quarter of the
+    // memory each, on a map whose every full-size picture is tens of megabytes; see detailInto)
+    const K = this.maskK = 2;
+    const winter = seasonName === "winter", mk = (old, on, k = 1) => { if (!on) return null; const c = old || document.createElement("canvas"); c.width = Math.ceil(this.cw / k); c.height = Math.ceil(this.ch / k); return c; };
+    this.canvas = mk(this.canvas, true); this.grassMask = mk(this.grassMask, !winter, K); this.cobMask = mk(this.cobMask, !winter, K); this.dirtMask = mk(this.dirtMask, !winter, K); this.cropMask = mk(this.cropMask, seasonName.includes("summer"), K);
     this.flow = null; this.flowCanvas = null; this.flowAt = -1;
     return (this._ck = { season: seasonName, rects, parts, hashes: parts.map((p) => head + hash64(p.sig)), keys: parts.map((p) => head + hash64(p.sig) + ":" + seasonName), done: new Uint8Array(rects.length), flows: new Array(rects.length), painted: 0, restored: 0, complete: false });
   }
@@ -1043,8 +1118,9 @@ class Ground {
   // a painted square laid into the map (src: its layers side by side, the picture and then the masks), and its open water kept
   chunkPut(i, src, flow) {
     const ck = this._ck, r = ck.rects[i], C = this.cell, w = r.w / C, h = r.h / C, dx = r.x / C, dy = r.y / C;
-    [this.canvas, this.grassMask, this.cobMask, this.dirtMask, this.cropMask].filter(Boolean).forEach((cv, k) => { const g = cv.getContext("2d"); g.clearRect(dx, dy, w, h); g.drawImage(src, k * w, 0, w, h, dx, dy, w, h); });
+    [this.canvas, this.grassMask, this.cobMask, this.dirtMask, this.cropMask].filter(Boolean).forEach((cv, k) => { const g = cv.getContext("2d"), q = k ? 1 / this.maskK : 1; g.imageSmoothingEnabled = true; g.clearRect(dx * q, dy * q, w * q, h * q); g.drawImage(src, k * w, 0, w, h, dx * q, dy * q, w * q, h * q); });   // (the picture, then the masks at their own scale)
     ck.flows[i] = flow; ck.done[i] = 1;
+    detailForget(this, r);
   }
   // a square just painted (g, with its margin): cut to size, laid in, and put in the store
   chunkTake(i, g) {
@@ -1055,13 +1131,13 @@ class Ground {
     for (let k = 0; k < F.idx.length; k++) { const yy = Math.floor(F.idx[k] / g.cw) - m, xx = F.idx[k] % g.cw - m; if (xx >= 0 && yy >= 0 && xx < w && yy < h) keep.push(k); }
     const flow = { idx: Int32Array.from(keep, (k) => (Math.floor(F.idx[k] / g.cw) - m) * w + (F.idx[k] % g.cw - m)), al: Float32Array.from(keep, (k) => F.al[k]), ac: Float32Array.from(keep, (k) => F.ac[k]), dep: Float32Array.from(keep, (k) => F.dep[k]), sp: Float32Array.from(keep, (k) => F.sp[k]) };
     this.chunkPut(i, strip, flow); ck.painted++;
-    (window.kvChunkLog = window.kvChunkLog || []).push(i);
     if (typeof indexedDB !== "undefined") { const key = ck.keys[i]; strip.toBlob((png) => { if (png) ChunkStore.put(key, { png, flow }); }, "image/png"); }
     emptyCanvases(g);
   }
   // every square in place: the open water of them all gathered row by row for the moving layer
   chunksFinish() {
     const ck = this._ck, C = this.cell, cw = this.cw, ch = this.ch, rowPtr = new Int32Array(ch + 1);
+    if (ck.complete) return;   // (two passes over the same squares may both come to the end: the open water is gathered, and let go of, once)
     ck.rects.forEach((r, i) => { const F = ck.flows[i], w = r.w / C, y0 = r.y / C; for (let k = 0; k < F.idx.length; k++) rowPtr[y0 + Math.floor(F.idx[k] / w) + 1]++; });
     for (let y = 0; y < ch; y++) rowPtr[y + 1] += rowPtr[y];
     const n = rowPtr[ch], at = rowPtr.slice(0, ch), idx = new Int32Array(n), al = new Float32Array(n), ac = new Float32Array(n), dep = new Float32Array(n), sp = new Float32Array(n);
@@ -1109,22 +1185,23 @@ class Ground {
     const parts = [this.w, this.h, this.cell, this.seed, sea, this.ox || 0, this.oy || 0,
       this.paths.map(([pts, w, pv]) => P(pts) + "|" + w + "|" + pv).join(";"), this.water.map(([pts, w]) => P(pts) + "|" + w).join(";"),
       this.fields.map(P).join(";"), [this.plazas, this.rock, this.wear].map((L) => L.map(([c, a, b, k, st]) => P([c]) + "|" + r(a) + "|" + r(b) + (k != null ? "|" + k : "") + (st != null ? "~" + st : "")).join(";")).join("/"), this.paved.map(P).join(";") + "|" + (this.pavedSty || []).join(""), (this.lawns || []).map(P).join(";"), (this.quays || []).map(P).join(";")];
-    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex35" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
+    return "ground:" + Ground.codeV + (A3.hasTex("grass") ? ":tex36" : "") + ":" + hash64(parts.join("#")) + ":" + seasonName;
   }
   // paint from the store if this exact ground was painted before; true if it was
   async restore(seasonName) {
     if (typeof indexedDB === "undefined" || typeof createImageBitmap === "undefined") return false;
     if (this.chunked) return this.chunksRestore(seasonName);
     const key = this.storeKey(seasonName), rec = await Store.get(key);
-    if (!rec || !rec.png || !rec.flow || (seasonName !== "winter" && !rec.mask)) return false;
+    const masked = seasonName !== "winter" && !this.noMasks;   // (a part painted sharp keeps no masks: the detail over it is laid from the map's own, see paintPatch)
+    if (!rec || !rec.png || !rec.flow || (masked && !rec.mask)) return false;
     let bmp, mb = null; try { bmp = await createImageBitmap(rec.png); if (rec.mask) mb = await createImageBitmap(rec.mask); } catch (e) { return false; }
     const cv = this.canvas || (this.canvas = document.createElement("canvas"));
     cv.width = this.cw; cv.height = this.ch; cv.getContext("2d").drawImage(bmp, 0, 0); bmp.close && bmp.close();
     if (mb) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(mb, 0, 0); mb.close && mb.close(); } else this.grassMask = null;
     this.cropMask = null; this.cobMask = null; this.dirtMask = null;
-    if (seasonName !== "winter") for (const [k, f] of [["cob", "cobMask"], ["dirt", "dirtMask"]]) { if (!rec[k]) return false; try { const cb = await createImageBitmap(rec[k]); const mc = this[f] = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
+    if (masked) for (const [k, f] of [["cob", "cobMask"], ["dirt", "dirtMask"]]) { if (!rec[k]) return false; try { const cb = await createImageBitmap(rec[k]); const mc = this[f] = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
     if (rec.crop) { try { const cb = await createImageBitmap(rec.crop); const mc = this.cropMask = document.createElement("canvas"); mc.width = this.cw; mc.height = this.ch; mc.getContext("2d").drawImage(cb, 0, 0); cb.close && cb.close(); } catch (e) { return false; } }
-    else if (seasonName.includes("summer")) return false;
+    else if (masked && seasonName.includes("summer")) return false;
     this.flow = rec.flow; this.flowCanvas = null; this.flowAt = -1; this.season = seasonName;
     return true;
   }
@@ -1732,10 +1809,12 @@ class Ground {
       }
     } }
     ctx.putImageData(im, 0, 0);
-    if (!winter) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(mim, 0, 0); } else this.grassMask = null;
-    if (!winter) { const mc = this.cobMask || (this.cobMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(bim, 0, 0); } else this.cobMask = null;
-    if (!winter) { const mc = this.dirtMask || (this.dirtMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(dim, 0, 0); } else this.dirtMask = null;
-    if (!winter && seasonName.includes("summer")) { const mc = this.cropMask || (this.cropMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(cim, 0, 0); } else this.cropMask = null;
+    const masked = !winter && !this.noMasks;
+    if (masked) { const mc = this.grassMask || (this.grassMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(mim, 0, 0); } else this.grassMask = null;
+    if (masked) { const mc = this.cobMask || (this.cobMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(bim, 0, 0); } else this.cobMask = null;
+    if (masked) { const mc = this.dirtMask || (this.dirtMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(dim, 0, 0); } else this.dirtMask = null;
+    detailForget(this);
+    if (masked && seasonName.includes("summer")) { const mc = this.cropMask || (this.cropMask = document.createElement("canvas")); mc.width = cw; mc.height = ch; mc.getContext("2d").putImageData(cim, 0, 0); } else this.cropMask = null;
     // open water, kept row by row for the moving layer drawn each frame
     const rowPtr = new Int32Array(ch + 1); { let k = 0; for (let y = 0; y <= ch; y++) { while (k < wl.length && wl[k] < y * cw) k++; rowPtr[y] = k; } }
     this.flow = { idx: Int32Array.from(wl), al: Float32Array.from(wal), ac: Float32Array.from(wac), dep: Float32Array.from(wdp), sp: Float32Array.from(wsp), rowPtr, winter };
@@ -1905,11 +1984,8 @@ const ISO = (u, v) => V(u - v, (u + v) / 2);
 const UVOF = (p) => ({ u: p.y + p.x / 2, v: p.y - p.x / 2 });
 const SW = 22;          // street width
 const ROW = 190;        // distance between parallel streets (in v)
-const WALL_MIN = 12;    // buildings needed before a town gets walls
 const OUTER_FULL = 0.15, OUTER_SPILL = 12;   // outer wall once the walled centre is full (built over this share of it: streets, square and lanes take the rest, so 0.17 is packed) and the suburbs have spread over the nearby farmland (this many houses outside; the biggest towns have about 13)
 const WALL_H = 24;
-const STONE = ["#3f3d3a", "#55524c", "#6a665e", "#7f7a70", "#959084"];
-const ROOF = ["#4a2520", "#68342a", "#844435", "#9c5541"];
 const R = (p) => V(Math.round(p.x), Math.round(p.y));
 
 function curve(a, b, rng, bend) {
@@ -2007,7 +2083,6 @@ function layoutTown(plan, seed, opts) {
   let RR = 0;   // a ring road's radius (in u, v), see below
   const ringP = (t) => R(ISO(Math.cos(t / RR) * RR, Math.sin(t / RR) * RR));   // (t: the way along it)
   const P = (key, t) => key === "h" ? H(t) : key === "ring" ? ringP(t) : S(key, t);
-  const streetY = (k, x) => { let u = x + k * RW; for (let i = 0; i < 4; i++) u = x + vk(k, u); return (u + vk(k, u)) / 2; };
   const cross = {};
   for (const k of rows) { let u = 0, v = k * RW; for (let i = 0; i < 6; i++) { u = hu(v); v = vk(k, u); } cross[k] = { u: Math.round(u), v, p: S(k, Math.round(u)) }; }
   const hsPts = []; for (let v = -1500; v <= 1500; v += 6) hsPts.push(H(v));
@@ -2638,7 +2713,6 @@ function bankWall(poly, river, lots) {
 }
 
 // ---- walls and towers, drawn pixel by pixel
-function stoneAt(x, y, seed) { const s = Math.sin(x * 12.9898 + y * 78.233 + seed) * 43758.5453; return s - Math.floor(s); }
 
 // ---- wooden palisades (small towns) and stone walls (cities)
 const WOOD = ["#33220f", "#4d351c", "#664728", "#7d5a34", "#94703f"];
@@ -2669,7 +2743,7 @@ function drawWatermill(g, o, ssn, t) {
   const F = A3.WM_FR, FPS = 14, fc = t * FPS + o.phase * 10, f0 = Math.floor(fc) % F, fl = o.flow || -1;
   const fr = fl > 0 ? (F - f0) % F : f0;
   // (a frame not drawn yet keeps the last one up, so the mill never blinks out while its frames are made)
-  const sk = seasonKey(), sp = A3.watermill(o.axis, o.side, fr, sk) || (o._sp && o._sp.ssn === sk ? o._sp.sp : A3.watermill(o.axis, o.side, 0, sk)); if (!sp) return;
+  const sk = seasonKey(), sp = A3.watermill(o.axis, o.side, fr, sk) || (o._sp && o._sp.ssn === sk && o._sp.sp.c.width ? o._sp.sp : A3.watermill(o.axis, o.side, 0, sk)); if (!sp) return;   // (.width: not a picture since let go)
   o._sp = { sp, ssn: sk };
   g.drawImage(sp.c, o.x + sp.ox, o.y + sp.oy, sp.w, sp.h);
   const WA = 1, WZ = 5.2, R = 12.5, n1 = 1.2, n2 = 5.6, rot = fl * Math.floor(fc) / F * (Math.PI / 6);
@@ -2765,7 +2839,7 @@ function drawFlames(g, o, t) {
 }
 // a wisp of smoke: puffs that rise, drift with the wind, swell and fade
 // the painted smoke puffs (Summer), each in a dark fresh-smoke tone and a pale one, made once
-let smokeTex = null;
+let smokeTex = null, smokeFar = false;   // (smokeFar: seen from far off, see draw)
 function smokeTextures() {
   if (smokeTex !== null) return smokeTex;
   if (!PROP_SPR.smoke1 || !PROP_SPR.smoke2) return null;
@@ -2776,12 +2850,14 @@ function smokeTextures() {
 function drawSmoke(g, x, y, seed, t, k = 1, d = 1) {
   const T = smokeTextures();
   if (T) {   // a rising plume of soft puffs: dark and dense at the chimney, swelling, paling and thinning as they rise and drift downwind
-    const wind = 0.6 + (weather.k > 0 ? weather.k : 0) * 1.6;
-    for (let i = 0; i < 12; i++) {
-      const a = (t * 0.1 + i / 12 + seed * 0.1373) % 1, wob = Math.sin(a * 4 + seed + t * 0.5) * 3.5 * a;
-      const px = x + a * a * 40 * k * wind + a * 7 * k + wob, py = y - a * 64 * k * (1 - 0.25 * Math.min(1, wind - 0.6)), r = (3.2 + a * 13) * k;
+    // (from far off a plume is a few screen pixels: three broader puffs laid straight on, a twelfth of the drawing, read the same)
+    const wind = 0.6 + (weather.k > 0 ? weather.k : 0) * 1.6, n = smokeFar ? 3 : 12;
+    for (let i = 0; i < n; i++) {
+      const a = (t * 0.1 + i / n + seed * 0.1373) % 1, wob = Math.sin(a * 4 + seed + t * 0.5) * 3.5 * a;
+      const px = x + a * a * 40 * k * wind + a * 7 * k + wob, py = y - a * 64 * k * (1 - 0.25 * Math.min(1, wind - 0.6)), r = (3.2 + a * 13) * k * (smokeFar ? 1.5 : 1);
       const al = Math.min(1, 0.95 * d * Math.pow(1 - a, 1.1) * Math.min(1, a * 8));
       const tx = T[(i + Math.round(seed)) & 1], rot = (i * 1.7 + seed) + t * 0.15 * (i % 2 ? 1 : -1);
+      if (smokeFar) { g.globalAlpha = al; g.drawImage(a < 0.45 * d ? tx.mid : tx.light, px - r, py - r, r * 2, r * 2); continue; }
       g.save(); g.translate(px, py); g.rotate(rot);
       const dk = 0.55 + 0.25 * (d - 1);   // a denser plume stays dark for longer
       g.globalAlpha = al; g.drawImage(a < 0.45 * d ? tx.mid : tx.light, -r, -r, r * 2, r * 2);
@@ -4739,6 +4815,7 @@ function forestSpots(world, org, x0, y0, x1, y1, each) {
       each(p, r);
     }
 }
+const FOREST_N = 10;   // the grove pictures there are to choose from
 function forestFill(world, rng, blocked, org) {
   const step = 92;
   // no tree may stand on a wall or lean its crown over one (crowns rise ~110px above the roots, ~75px each side)
@@ -4748,7 +4825,7 @@ function forestFill(world, rng, blocked, org) {
   if (org) {
     forestSpots(world, org, -1e9, -1e9, 1e9, 1e9, (p, r) => {
       if (onWall(p) || blocked(p, r)) return;
-      world.objects.push({ type: "forest", n: r.int(meta.forest.length), x: Math.round(p.x), y: Math.round(p.y), flip: r() < 0.5 });
+      world.objects.push({ type: "forest", n: r.int(FOREST_N), x: Math.round(p.x), y: Math.round(p.y), flip: r() < 0.5 });
     });
     return;
   }
@@ -4757,11 +4834,8 @@ function forestFill(world, rng, blocked, org) {
       const p = V(x + rng.range(-26, 26), y + rng.range(-20, 20));
       if (fvn(p.x / 380 + 11, p.y / 260) < 0.3 || rng() < 0.12) continue;
       if (onWall(p) || blocked(p, rng)) continue;
-      world.objects.push({ type: "forest", n: rng.int(meta.forest.length), x: Math.round(p.x), y: Math.round(p.y), flip: rng() < 0.5 });
+      world.objects.push({ type: "forest", n: rng.int(FOREST_N), x: Math.round(p.x), y: Math.round(p.y), flip: rng() < 0.5 });
     }
-}
-function nearField(world, p) {
-  return world.ground.fields.some((q) => { const xs = q.map((a) => a.x), ys = q.map((a) => a.y); return p.x > Math.min(...xs) - 70 && p.x < Math.max(...xs) + 70 && p.y > Math.min(...ys) - 30 && p.y < Math.max(...ys) + 90; });
 }
 
 // Water running from a to b on the ground plane, wandering, and turning aside from obstacles ({c, r}).
@@ -5136,7 +5210,7 @@ const BOULEVARD_AT = 550e6, PARK_AT = [650e6, 1e9, 2.5e9, 6e9];
 // later still a great city raises buildings of its own among its rowhouses: each on a plot found for it in the grown
 // layout (see layoutTown), where rowhouses stand until its day comes and are then pulled down for it. Last, fountains in its parks
 const CIVICS = [["guildhall", 1.25e9, "a guild hall"], ["markethall", 2e9, "a market hall"], ["college", 3e9, "a college"], ["playhouse", 5e9, "a playhouse"], ["mint", 7e9, "a mint"]];
-const CIVIC_ID = new Set(CIVICS.map((c) => c[0])), FOUNTAINS_AT = 8e9;
+const FOUNTAINS_AT = 8e9;
 const COAST_NEAR = 1500, HILLS_NEAR = 1500;
 function landmarksOf(v) {
   if (!v || v.outskirts) return [];
@@ -5347,10 +5421,12 @@ function wardShape(C, gd, R, seed) {   // in ground units: an irregular polygon,
 function keepSite(world, st, v, roadPts, waters, grown) {
   const G = grown ? st.ground : null;
   const Sx = world.settlements || [st], seed = hashStr(v.key), walled = G ? true : st.walled;
+  // (each water's box, found once: a point well off a river is not measured against every bend of it)
+  const wbb = waters.map((wt) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of wt.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } const m = wt.w / 2 + 20; return [x0 - m, y0 - m, x1 + m, y1 + m]; });
   const freeOut = (q) => q.x > 60 && q.y > 60 && q.x < world.w - 60 && q.y < world.h - 60
     && !Sx.some((s2) => s2 !== st && insideTown(G ? { center: s2.center, poly: s2.reach || s2.poly } : s2, q, 80))
     && !(world.sea && seaG(world.sea, q) > -50) && !(world.onMountain && world.onMountain(q))
-    && !waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + 20);
+    && !waters.some((wt, i) => q.x > wbb[i][0] && q.y > wbb[i][1] && q.x < wbb[i][2] && q.y < wbb[i][3] && polyDist(q, wt.pts) < wt.w / 2 + 20);
   // (the grown site is found against what never changes: the road bridges, not whatever happens to be built so far)
   const solid = G ? world.objects.filter((o) => o.type === "bridge" && !pointInPoly(V(o.x, o.y), st.reach || st.poly)) : world.objects.filter((o) => (o.type === "building" && !(o.id === "row")) || o.type === "gatehouse" || o.type === "bridge" || o.type === "mill" || o.type === "wall" && o.town !== st.key);
   const gates = G ? G.gates : (st.wallGates || []).map((gt) => gt.p);
@@ -5853,10 +5929,12 @@ let PLACED = { sig: null, map: null };
 const townReach = (() => { const memo = new Map(); return (v) => {   // the room the town will need fully grown, so its plot never changes
   const k = v.key + (v.outskirts ? ":o" : "");
   if (memo.has(k)) return memo.get(k);
-  const G = v.outskirts ? v : grownOf(v), gp = planBuildings(G);
-  const t = layoutTown(gp, hashStr(v.key), { ...townOpts(G, gp), river: false });
+  const G = v.outskirts ? v : grownOf(v), gp = planBuildings(G), go = townOpts(G, gp);
+  const sig = hash64(JSON.stringify([gp, go])), was = townKept.get(k, "r", sig);   // (kept between visits: see townKept)
+  if (was != null) { memo.set(k, was); return was; }
+  const t = layoutTown(gp, hashStr(v.key), { ...go, river: false });
   const r = Math.max(LAND.res, Math.max(...t.poly.concat(t.outer || [], Object.values(t.exits)).map((p) => Math.hypot(p.x / 1.2, p.y / 0.72))) + 140);
-  memo.set(k, r); return r;
+  memo.set(k, r); townKept.set(k, "r", sig, r); return r;
 }; })();
 // Towns founded before plots were sized for the grown town keep the spots they had then (by a hash of the project's
 // key: [x, y, plot radius]), so they stay where the land, its rivers and its roads were laid round them
@@ -7712,7 +7790,6 @@ let world = null, mode = "overview", villageKey = "", sig = "";
 let PROV = 0;   // the province on show (see provSpan)
 const cam = { x: 0, y: 0, zoom: 1, target: 1, ax: 0, ay: 0, awx: 0, awy: 0 };
 const villagers = new Map();   // settlement key -> Villager[]
-const camMemory = {};
 const flakes = Array.from({ length: 700 }, (_, i) => ({ x: Math.random(), y: Math.random(), s: 1 + (i % 3), v: 0.03 + Math.random() * 0.04, ph: Math.random() * 6.3 }));
 const drops = Array.from({ length: 520 }, () => ({ x: Math.random(), y: Math.random(), l: 0.6 + Math.random() * 0.8, v: 1.1 + Math.random() * 0.6 }));
 const splashes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), t: Math.random() }));
@@ -7859,7 +7936,7 @@ function worldSignature(m = mode, k = villageKey) {
 // Only the very first scene is built behind the progress bar; after that the map and the towns are built in the
 // background (a town as soon as you zoom towards it) and swapped in with a cross-fade, so zooming never stops to load.
 const loaderEl = document.getElementById("loader"), loaderBar = document.getElementById("lbar"), loaderText = document.getElementById("ltext");
-let buildToken = 0, building = false, navToken = 0;
+let buildToken = 0, building = false, navToken = 0, seasonTurn = false;
 // give the page back for a moment. A message to itself, not setTimeout: browsers slow timers in a tab that is not on
 // show to about one a second (and later one a minute), which made a load left in the background all but stop
 const pause = (() => {
@@ -7888,11 +7965,16 @@ let lostTimer = 0, lostCount = 0;
 function canvasesLost() {
   lostCount++;
   if (lostTimer) return; lostTimer = setTimeout(() => {   // once the losses stop: draw it all again
-    lostTimer = 0; A3.clear(); mountCache.clear(); aoCanvas = null; glowTex = null; detailTmp = detailTmpB = liveDetail = null; liveKey = ""; loadDetail();
+    lostTimer = 0; A3.clear(); mountCache.clear(); aoCanvas = null; glowTex = null; detailTmp = detailTmpB = null; liveSig = ""; loadDetail();
     for (const [k, W2] of [...sceneCache]) if (W2 !== world) { freeWorld(W2); sceneCache.delete(k); }
     const W = world; if (!W) return;
     if (W.patches) W.patches.clear(); W.tiles = null;
-    if (W.ground) W.ground.season = "";   // the next frame paints the ground (and the mountains) again
+    const g = W.ground;
+    if (g && g.chunked && g._ck && !W.fullGround) {   // the map: its squares come back from the store, a few at a time with the map on show, and any the store has not are painted again
+      const ss = g._ck.season; g._ck = null; g.coated = false;   // (its canvases are kept, and cleared, by chunkInit)
+      for (const t of W.terrain || []) t.render(ss);
+      g.restore(ss).catch(() => false).then(async () => { for (let i = 0; i < 2000 && W.painting; i++) await pause(); if (world === W) { W.tiles = null; paintRest(W); } });   // (once the pass that was painting it has let go)
+    } else if (g) g.season = "";   // the next frame paints the ground (and the mountains) again
     window.kvLost = (window.kvLost || 0) + 1;
   }, 400);
 }
@@ -7962,7 +8044,7 @@ function firstHalf(W) {
   if (world && world.kind === "overview" && world.prov === W.prov && world.origin) return cam.y + world.origin.y - W.origin.y < W.midY(cam.x + world.origin.x - W.origin.x);   // the map on show, built again
   const st = pendingFocus && W.settlements.find((s2) => s2.key === pendingFocus);
   if (st) return !!st.north;
-  if (params.has("cy")) return parseFloat(params.get("cy")) < W.midY(parseFloat(params.get("cx")) || 0);
+  if (numParam("cy", -1e6, 1e6) != null) return numParam("cy", -1e6, 1e6) < W.midY(numParam("cx", -1e6, 1e6) || 0);
   if (!W.settlements.length) return false;
   let y0 = Infinity, y1 = -Infinity; for (const s2 of W.settlements) { const r = s2.radius || 200; y0 = Math.min(y0, s2.center.y - r / 2 - 120); y1 = Math.max(y1, s2.center.y + r / 2); }   // (as frameAll sets it)
   return (y0 + y1) / 2 < W.midY(W.w / 2);
@@ -7980,7 +8062,7 @@ async function paintRest(W) {
   let t = performance.now(), ok = true;
   const slice = async () => { if (performance.now() - t < (window.kvFull ? 30 : 7)) return true; await breath(); t = performance.now(); return alive(); };
   await breath();
-  if (!g.coated) { const ck = g._ck; let i = 0; for (const _ of g.coarseSteps(ss)) { while (i < ck.rects.length && ck.done[i]) i++; forget(ck.rects[Math.min(i++, ck.rects.length - 1)]); if (!(ok = await slice())) break; } if (W.tiles) W.tiles.map.clear(); }
+  if (!g.coated) { const ck = g._ck; let i = 0; for (const _ of g.coarseSteps(ss)) { while (i < ck.rects.length && ck.done[i]) i++; forget(ck.rects[Math.min(i++, ck.rects.length - 1)]); if (!(ok = await slice())) break; } if (W.tiles) W.tiles.clear(); }
   g.onChunk = (r, F) => { forget(r); if (F && F.idx.length && performance.now() - (g.gathered || 0) > 2500) g.gather(); };
   if (ok) for (const _ of g.chunkSteps(ss)) if (!(ok = await slice())) break;
   g.onChunk = null; W.painting = false;
@@ -8050,8 +8132,10 @@ function swapTo(W, m, k, how = {}) {
     if (st) { cam.x = st.center.x; cam.y = st.center.y - 30; cam.zoom = cam.target = townZoom(st); }
     else frameAll(W);
     pendingFocus = "";
-    if (params.has("zoom")) cam.zoom = cam.target = parseFloat(params.get("zoom"));
-    if (params.has("cx")) { cam.x = parseFloat(params.get("cx")); cam.y = parseFloat(params.get("cy")); }   // fixed camera for screenshots
+    // (numbers only: ?zoom=abc used to leave the camera nowhere, and the page blank)
+    { const z = numParam("zoom", 0.03, 8), x = numParam("cx", -1e6, 1e6), y = numParam("cy", -1e6, 1e6);
+      if (z != null) cam.zoom = cam.target = z;
+      if (x != null) cam.x = x; if (y != null) cam.y = y; }   // fixed camera for screenshots
   } else if (how.place) how.place(W);
   clampCam(); syncVillagers(); refreshUI();
   if (W.fullGround && W.ground !== W.fullGround) finishGround(W);
@@ -8194,26 +8278,35 @@ async function paintPatch(W, cx, cy) {
   const r = chunkRect(W, cx, cy), gx = Math.max(0, r.x - BLEED), gy = Math.max(0, r.y - BLEED);
   const gw = Math.min(W.w, r.x + r.w + BLEED) - gx, gh = Math.min(W.h, r.y + r.h + BLEED) - gy, key = cx + "," + cy;
   const P = { key, ...r, gx, gy, g: W.ground.patch(gx, gy, gw, gh, 1), ready: false, used: performance.now() };
+  P.g.noMasks = true;   // (only its picture is kept: the fine detail over it is laid from the map's own masks)
   W.patches.set(key, P); W.patching = P;
   const ss = seasonKey(), alive = () => world === W && W.patches.get(key) === P;
-  if (!(await P.g.restore(ss))) {
-    if (params.has("still")) P.g.render(ss);
-    else {
-      await pause(); if (!alive()) { W.patching = null; return; }
-      P.g.masks(); await pause();   // its own short slice: the page stays smooth
-      if (!alive() || !(await P.g.renderAsync(ss, alive))) { if (W.patching === P) W.patching = null; if (W.patches.get(key) === P) W.patches.delete(key); return; }
+  try {   // (however it ends, the way is left clear for the next square; one given up is taken off the list, to be painted when next wanted)
+    if (!(await P.g.restore(ss))) {
+      if (params.has("still")) P.g.render(ss);
+      else {
+        await pause(); if (!alive()) return;
+        P.g.masks(); await pause();   // its own short slice: the page stays smooth
+        if (!alive() || !(await P.g.renderAsync(ss, alive))) return;
+      }
+      P.g.save();
     }
-    P.g.save();
+    P.g._m = null;   // the masks are only wanted while painting
+    P.ready = true;
+    if (W.tiles) W.tiles.forget(P);   // the cached tiles there were painted from the coarse ground
+  } finally {
+    if (W.patching === P) W.patching = null;
+    if (!P.ready && W.patches.get(key) === P) W.patches.delete(key);
+    if (W.patches.get(key) !== P) emptyCanvases(P.g);
   }
-  P.g._m = null;   // the masks are only wanted while painting
-  P.ready = true; if (W.patching === P) W.patching = null;
-  if (W.tiles) W.tiles.forget(P);   // the cached tiles there were painted from the coarse ground
 }
+// a sharp square let go: off the list, and its picture's memory given back at once
+function dropPatch(W, P) { if (W.patches.get(P.key) === P) W.patches.delete(P.key); emptyCanvases(P.g); if (W.tiles) W.tiles.forget(P); }
 function patchesOn(W, view) { const out = []; if (W.patches) for (const P of W.patches.values()) if (P.ready && P.g.season === seasonKey() && meets(P, view)) out.push(P); return out; }
 function patchTick() {
   const W = world; if (!W || W.kind !== "overview" || !W.ground.canvas || W.fullGround) return;
   if (!W.patches) W.patches = new Map();
-  for (const [k, P] of W.patches) if (P.ready && P.g.season !== seasonKey()) W.patches.delete(k);   // painted for another season
+  for (const P of [...W.patches.values()]) if (P.ready && P.g.season !== seasonKey()) dropPatch(W, P);   // painted for another season
   if (cam.target < 0.9 || W.patching) return;
   const vs = viewSize(), view = { x: cam.x - vs.x / 2 / cam.zoom, y: cam.y - vs.y / 2 / cam.zoom, w: vs.x / cam.zoom, h: vs.y / cam.zoom };
   const on = chunksOver(W, view), now = performance.now();
@@ -8222,7 +8315,7 @@ function patchTick() {
   if (!want.length) return;
   const c = V(cam.x / CHUNK - 0.5, cam.y / CHUNK - 0.5); want.sort((a, b) => Math.hypot(a[0] - c.x, a[1] - c.y) - Math.hypot(b[0] - c.x, b[1] - c.y));
   const keep = Math.max(PATCH_KEEP, on.length + 4);
-  while (W.patches.size >= keep) { let old = null; for (const P of W.patches.values()) if (P.ready && (!old || P.used < old.used)) old = P; if (!old) break; W.patches.delete(old.key); if (W.tiles) W.tiles.forget(old); }
+  while (W.patches.size >= keep) { let old = null; for (const P of W.patches.values()) if (P.ready && (!old || P.used < old.used)) old = P; if (!old) break; dropPatch(W, old); }
   paintPatch(W, want[0][0], want[0][1]);
 }
 // the picture service: the sharp ground painted over a part of the map, before it takes its picture there
@@ -8231,7 +8324,7 @@ window.kvSharpen = async (r) => {
   if (!W.patches) W.patches = new Map();
   while (W.patching) await pause();
   for (const [cx, cy] of chunksOver(W, r)) { const P = W.patches.get(cx + "," + cy); if (!P || !P.ready) await paintPatch(W, cx, cy); else P.used = performance.now(); }
-  while (W.patches.size > Math.max(PATCH_KEEP, chunksOver(W, r).length)) { let old = null; for (const P of W.patches.values()) if (!meets(P, r) && (!old || P.used < old.used)) old = P; if (!old) break; W.patches.delete(old.key); }
+  while (W.patches.size > Math.max(PATCH_KEEP, chunksOver(W, r).length)) { let old = null; for (const P of W.patches.values()) if (!meets(P, r) && (!old || P.used < old.used)) old = P; if (!old) break; dropPatch(W, old); }
   return true;
 };
 function trackFocus(force) {
@@ -8315,11 +8408,6 @@ function wrapRow(k, text, w = 34) {
 }
 // the next thing a town's tokens will bring, and how far it is from the one before (for the panel)
 // (the whole ladder, for any town; what one town will really get is worked out for it below)
-const MILESTONES = [[CAMP_AT, "a lumber camp"], [LODGE_AT, "a hunting lodge"], [STY_AT, "a pigsty"], [FOLD_AT, "a sheepfold"], [DAIRY_AT, "a dairy"], [MILL_AT, "a watermill (by a river)"], [20e6, "a chapel"], [60e6, "a bakery and a bigger church"], [80e6, "a smithy"], [120e6, "a shop"], [150e6, "a tannery and a stone church"],
-  [240e6, "a second shop"], [250e6, "a town hall"], [300e6, "a school"], [360e6, "a third shop"], [400e6, "a cathedral"], [480e6, "a fourth shop"],
-  [BOULEVARD_AT, "tree-lined boulevards"], ...PARK_AT.map((t, i) => [t, ["a park", "a second park", "a third park", "a fourth park"][i]]),
-  ...CIVICS.map((c) => [c[1], c[2]]), [FOUNTAINS_AT, "fountains in the parks"], [DOCK_AT[3], "a great lighthouse (by the sea)"], ...HARBOUR_AT.map((t, i) => [t, HARBOUR_NAMES[i] + " (a port city)"]),
-  [WALL_AT, "a timber town wall (with ten houses)"], [OUTER_AT, "an outer timber wall"], [OUTER_STONE_AT, "the outer wall in stone"], [FORT_AT, "a fortress wall"], ...KEEP_AT.map((t, i) => [t, ["a castle keep", "a bigger keep", "a great keep", "the high castle"][i]])].sort((a, b) => a[0] - b[0]);
 // Everything a town has at these totals, by name. st: the town as it stands on the map, whose .sites say what its
 // ground has room for (a dock only on the coast, a mine only under the hills, a watermill only on a river, a keep only
 // where a ward fits, as many parks and later buildings as its grown layout found plots for)
@@ -8393,7 +8481,7 @@ ui.back.onclick = () => showOverview();
 // ------------------------------------------------------------ input
 let drag = null;
 const pointers = new Map();
-cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); pointers.set(e.pointerId, V(e.clientX, e.clientY)); drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: 0 }; cv.classList.add("dragging"); });
+cv.addEventListener("pointerdown", (e) => { try { cv.setPointerCapture(e.pointerId); } catch (x) { /* a pointer already gone: the drag still starts */ } pointers.set(e.pointerId, V(e.clientX, e.clientY)); drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: 0 }; cv.classList.add("dragging"); });
 cv.addEventListener("pointermove", (e) => {
   if (!pointers.has(e.pointerId) || !drag) return;
   const prev = pointers.get(e.pointerId); pointers.set(e.pointerId, V(e.clientX, e.clientY));
@@ -8414,6 +8502,11 @@ cv.addEventListener("pointerup", (e) => {
   }
   if (!pointers.size) drag = null;
 });
+// a touch the browser takes away (a system gesture, a call coming in) never ends with pointerup: it is let go of here,
+// or it would stay counted and every later drag be taken for a pinch
+const dropPointer = (e) => { if (!pointers.delete(e.pointerId)) return; if (!pointers.size) { drag = null; cv.classList.remove("dragging"); } else if (drag) drag.pinch = 0; };
+cv.addEventListener("pointercancel", dropPointer);
+cv.addEventListener("lostpointercapture", dropPointer);
 cv.addEventListener("wheel", (e) => { e.preventDefault(); if (Math.abs(e.deltaY) > 2) stepZoom(e.deltaY < 0 ? 1 : -1, e.clientX, e.clientY); }, { passive: false });
 let wheelLock = 0;
 function stepZoom(dir, sx, sy) {
@@ -8431,10 +8524,12 @@ addEventListener("keydown", (e) => {
   keys.add(e.key);
   if ((e.key === "PageUp" || e.key === "PageDown") && !/INPUT|SELECT|TEXTAREA/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); if (!e.repeat) goProvince(provNext(PROV, e.key === "PageUp" ? -1 : 1)); }   // the province to the west, to the east (the arrow keys pan)
   if (e.key === "Escape" && villageKey) showOverview();
-  if (e.key === "F5") { e.preventDefault(); setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings)
+  if (e.key === "F5") { e.preventDefault(); if (!SIM) setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings); not in a test kingdom, whose seasons are its own: there it changed nothing but the real map's setting
   if (e.key === "F6") { e.preventDefault(); const t = ["morning", "day", "evening", "night"], i = settings.time === "lock" ? t.indexOf(settings.timeLock) : -1; setSettings(i === t.length - 1 ? { time: "match" } : { time: "lock", timeLock: t[i + 1] }); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key));
+addEventListener("blur", () => keys.clear());   // (a key let go of in another window is never heard of: the map would pan on for ever)
+document.addEventListener("visibilitychange", () => { if (document.hidden) keys.clear(); });
 
 // ------------------------------------------------------------ render
 // ---- lights at night, drawn in the world ("lighter" is set): lit window panes with a bloom round each window, a pool
@@ -8599,17 +8694,24 @@ function glowSprite() {
 }
 let last = performance.now();
 function frame(now) {
-  const dt = SIM && SIM.frozen ? 0 : Math.min(0.1, (now - last) / 1000); last = now;   // paused in the test kingdom: everything holds still
+  spanTick++;
+  const rdt = Math.min(0.1, (now - last) / 1000), dt = SIM && SIM.frozen ? 0 : rdt; last = now;   // paused in the test kingdom: everything holds still, but the view still moves (rdt)
   const dpr = Math.min(2, window.devicePixelRatio || 1), vs = viewSize();   // a phone's 3x screen paints 2.25 times the pixels for little gain
   if (cv.width !== Math.round(vs.x * dpr) || cv.height !== Math.round(vs.y * dpr)) { cv.width = Math.round(vs.x * dpr); cv.height = Math.round(vs.y * dpr); }
   if (world) {
     const pan = V((keys.has("ArrowRight") ? 1 : 0) - (keys.has("ArrowLeft") ? 1 : 0), (keys.has("ArrowDown") ? 1 : 0) - (keys.has("ArrowUp") ? 1 : 0));
-    if (pan.x || pan.y) { cam.x += pan.x * 600 * dt / cam.zoom; cam.y += pan.y * 600 * dt / cam.zoom; clampCam(); }
+    if (pan.x || pan.y) { cam.x += pan.x * 600 * rdt / cam.zoom; cam.y += pan.y * 600 * rdt / cam.zoom; clampCam(); }
     if (Math.abs(cam.zoom - cam.target) > 0.001) {
-      let z = cam.zoom + (cam.target - cam.zoom) * (1 - Math.exp(-dt * 12)); if (Math.abs(z - cam.target) < 0.01) z = cam.target;
+      let z = cam.zoom + (cam.target - cam.zoom) * (1 - Math.exp(-rdt * 12)); if (Math.abs(z - cam.target) < 0.01) z = cam.target;
       cam.zoom = z; cam.x = cam.awx - (cam.ax - vs.x / 2) / z; cam.y = cam.awy - (cam.ay - vs.y / 2) / z; clampCam();
     }
-    if (world.ground.season !== seasonKey()) { world.ground.render(seasonKey()); world.ground.save(); for (const t of world.terrain || []) t.render(seasonKey()); }
+    // the season has turned under the scene on show. The map is far too large to paint again in one go (the page stood
+    // still for as long as it took, and then again while the map was built for the new season): it is built again behind
+    // the cover, as a change in the settings does. A town's own small ground is painted here and now
+    if (world.ground.season !== seasonKey()) {
+      if (world.ground.chunked && world.ground.season && mode === "overview") { if (!building && !seasonTurn) { seasonTurn = true; rebuild({ overlay: true }).catch(() => null).then(() => { seasonTurn = false; }); } }
+      else { world.ground.render(seasonKey()); world.ground.save(); for (const t of world.terrain || []) t.render(seasonKey()); }
+    }
     draw(dt, dpr, vs);
     if (fade) {   // the last scene fading out over the new one
       const a = 1 - (performance.now() - fade.t) / 420;
@@ -8641,7 +8743,6 @@ function drawGreen(g, o, sp, x, y, img = sp.c, ox = sp.ox, oy = sp.oy, w = sp.w,
 // ---- the pennants of a walled town: one on each gatehouse and on the keep (from the poles their models carry); none on
 // the wall towers or the wall-walks, so a town flies a handful, not dozens. Found once for a world; flown every
 // frame, in the town's colours, streaming downwind (to the right, as the smoke drifts) and harder in a storm.
-const WALL_WALK = { wood: 20, stone: 24, fort: 33 };
 function tagPennants(W) {
   W.penN = W.objects.length;
   const G = 128, grid = new Map(), cnt = new Map(), list = [];
@@ -8819,7 +8920,7 @@ class Tiles {
   // draw the tiles covering the view (world units); paints missing ones within a time budget, coarser ones stand in
   draw(ctx, view, s, ss) {
     const day = Math.round(daylight() * 8) / 8, key = seasonKey() + "|" + (this.W.ground.canvas ? this.W.ground.cw : 0) + "|" + day + "|" + overcast() + "|" + sunTurn().key;   // repainted as the season, the ground, the light or the sun changes
-    if (key !== this.key || !this.grid) { this.map.clear(); if (!this.grid || !this.key.startsWith(seasonKey() + "|")) this.index(ss); this.key = key; this.day = day; this.hour = SUN_NOON + sunTurn().key / 16 * 7; }
+    if (key !== this.key || !this.grid) { this.clear(); if (!this.grid || !this.key.startsWith(seasonKey() + "|")) this.index(ss); this.key = key; this.day = day; this.hour = SUN_NOON + sunTurn().key / 16 * 7; }
     const L = Math.pow(2, Math.min(0, Math.ceil(Math.log2(Math.max(1 / 16, s))))), t0 = performance.now();
     const tilesAt = (lv) => { const Tw = TILE_PX / lv, out = []; for (let ty = Math.floor(view.y / Tw); ty <= Math.floor((view.y + view.h) / Tw); ty++) for (let tx = Math.floor(view.x / Tw); tx <= Math.floor((view.x + view.w) / Tw); tx++) out.push([lv, tx, ty]); return out; };
     const want = tilesAt(L), missing = [];
@@ -8837,11 +8938,14 @@ class Tiles {
       this.blit(ctx, c, lv, tx, ty);
     }
     const max = Math.max(this.max, want.length * 2 + 8);   // room for the screen twice over, so panning back finds its tiles
-    while (this.map.size > max) this.map.delete(this.map.keys().next().value);
+    while (this.map.size > max) this.drop(this.map.keys().next().value);
     return missing.length === 0;
   }
+  // (a tile let go gives its memory back at once, not whenever the browser gets round to it)
+  drop(k) { const c = this.map.get(k); if (c) c.width = c.height = 0; this.map.delete(k); }
+  clear() { for (const c of this.map.values()) c.width = c.height = 0; this.map.clear(); }
   forget(r) {   // drop the cached tiles over a part of the map, to be painted again
-    for (const k of [...this.map.keys()]) { const [lv, tx, ty] = k.split(":").map(Number), Tw = TILE_PX / lv; if (meets(r, { x: tx * Tw, y: ty * Tw, w: Tw, h: Tw })) this.map.delete(k); }
+    for (const k of [...this.map.keys()]) { const [lv, tx, ty] = k.split(":").map(Number), Tw = TILE_PX / lv; if (meets(r, { x: tx * Tw, y: ty * Tw, w: Tw, h: Tw })) this.drop(k); }
   }
   blit(ctx, c, lv, tx, ty) { const Tw = TILE_PX / lv, b = TILE_BLEED / lv; ctx.drawImage(c, tx * Tw - b, ty * Tw - b, Tw + 2 * b, Tw + 2 * b); }
 }
@@ -8854,8 +8958,17 @@ function signLabel(g, o) {
   g.fillStyle = "rgba(42,33,24,.9)"; g.strokeStyle = "#8a6a3a"; g.lineWidth = 0.8; g.beginPath(); g.rect(x - tw / 2, y - 5.5, tw, 11); g.fill(); g.stroke();
   g.fillStyle = "#d9b56a"; g.fillText(o.label, x, y + 0.5); g.restore();
 }
+// (asked several times a frame for everything in view: the answer is kept on the thing itself for as long as nothing it is
+// drawn from has changed: the season, the detail, how far built it is, the news its town's wear comes from, the art kit's pictures)
 function spriteFor(o, ss) {
   ss = seasonKey();   // (through a turn of the season: that day's own pictures)
+  const m = o._spm, out = A3.OUT, gen = A3.gen;
+  if (m && m.ss === ss && m.out === out && m.gen === gen && m.cons === o.cons && m.stage === o.stage && m.data === data) { if (m.sp._px) m.sp._at = last; return m.sp; }   // (still in use: see the art kit's letting go of sharp pictures)
+  const sp = spriteFor0(o, ss);
+  if (sp && o.type !== "mountain") o._spm = { sp, ss, out, gen, cons: o.cons, stage: o.stage, data };
+  return sp;
+}
+function spriteFor0(o, ss) {
   return o.type === "forest" ? (o.lone ? A3.tree(o.n % 12, ss) : A3.grove(o.n % 10, ss))
     : o.type === "bush" ? A3.bush(o.n % 12, ss)
     : o.type === "building" ? (o.id === "row" ? A3.row(o.unit, o.face, ss, wearOf(o.town)) : A3.building(o.id, stageOf(o), o.variant || 0, o.face || "v", ss, o.cons ? Math.min(7, Math.ceil(o.cons * 8)) : 0, o.cons ? 0 : wearOf(o.town)))
@@ -8866,6 +8979,21 @@ function spriteFor(o, ss) {
     : o.type === "bridge" ? A3.bridge(o, ss)
     : o.type === "prop" ? (o.yard ? A3.yard(o.w, o.d, o.kind, o.seed, o.open, ss) : A3.prop(o.kind, o.seed, o.rot, ss))
     : o.type === "mountain" ? mountainCanvas(o, ss) : null;
+}
+// a map's things sorted out once: those that are not part of the still, tiled picture (the wide view looks through these
+// few, not every tree), the houses and fires that may smoke, and all of them in squares, so a close view looks only
+// through the squares it covers
+const OBJ_G = 400;
+function worldLists(W) {
+  if (W._lists && W._lists.n === W.objects.length) return W._lists;
+  const moving = [], smoke = [], always = [], grid = new Map();
+  W.objects.forEach((o, i) => {
+    if (!STILL.has(o.type)) moving.push(o);
+    if (o.type === "campfire" || o.type === "building") smoke.push(o);
+    if (o.type === "wall" || o.type === "bridge") always.push(i);
+    else { const k = Math.floor(o.x / OBJ_G) * 8192 + Math.floor(o.y / OBJ_G); let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(i); }
+  });
+  return (W._lists = { n: W.objects.length, moving, smoke, always, grid });
 }
 function draw(dt, dpr, vs) {
   const s = cam.zoom * dpr, ss = season();
@@ -8884,7 +9012,7 @@ function draw(dt, dpr, vs) {
   } else {
     ctx.imageSmoothingEnabled = true; ctx.drawImage(g.canvas, 0, 0, g.cw * g.cell, g.ch * g.cell);
     for (const P of patchesOn(world, seen)) drawPatch(ctx, P, seen);
-    grassDetailLive(ctx, g, seen);
+    grassDetailLive(ctx, g);
     ctx.imageSmoothingEnabled = cam.zoom < 0.99;
     { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; g.drawFlow(ctx, seen, performance.now() / 1000); ctx.imageSmoothingEnabled = sm; }   // the ripples are drawn smooth, never as blocks
     if (world.terrain) { ctx.save(); ctx.beginPath(); ctx.rect(0, -4000, world.w, world.h + 4000); ctx.clip(); ctx.imageSmoothingEnabled = true; for (const t of world.terrain) t.draw(ctx, view); ctx.restore(); }   // mountains are cut off at the map's sides and foot, but may rise above its top
@@ -8893,10 +9021,13 @@ function draw(dt, dpr, vs) {
   ctx.imageSmoothingEnabled = cam.zoom < 0.99;
   const list = [];
   if (!window.kvPlain && cam.zoom >= 0.4) idlersTick(world, Math.min(dt, 0.1), view);
-  for (const o of world.objects) {
-    if (tiled && STILL.has(o.type)) continue;
-    if (o.hidden && o.type === "folk") continue;
-    if (o.type === "wall" || o.type === "bridge" || o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h) list.push(o);
+  const WL = worldLists(world);
+  if (tiled) { for (const o of WL.moving) if (!(o.hidden && o.type === "folk") && (o.type === "wall" || o.type === "bridge" || o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h)) list.push(o); }
+  else {   // (things that walk about stay near where they were put: looked for a square further out)
+    const idx = WL.always.slice(), M = 60;
+    for (let gx = Math.floor((view.x - M) / OBJ_G); gx <= Math.floor((view.x + view.w + M) / OBJ_G); gx++) for (let gy = Math.floor((view.y - M) / OBJ_G); gy <= Math.floor((view.y + view.h + M) / OBJ_G); gy++) { const a = WL.grid.get(gx * 8192 + gy); if (a) for (const i of a) idx.push(i); }
+    idx.sort((a, b) => a - b);   // (in the map's own order, as if all of it had been looked through)
+    for (const i of idx) { const o = world.objects[i]; if (o.hidden && o.type === "folk") continue; if (o.type === "wall" || o.type === "bridge" || o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h) list.push(o); }
   }
   worksTick(performance.now() / 1000);
   // townsfolk only in the towns in or near the view: the rest wait where they are until you look their way
@@ -9064,7 +9195,8 @@ function draw(dt, dpr, vs) {
   // 2b. smoke: from every chimney in winter, from the campfires all year, and all year from the chimneys of a town where
   // work is going on now (a live session), so a busy town shows from across the map
   const liveT = new Set(data && data.villages ? data.villages.filter((v) => ((v.real || v).live | 0) > 0).map((v) => v.key) : []);
-  const smokers = tiled ? [...new Set(list.concat(world.objects.filter((o) => (o.type === "campfire" || (o.type === "building" && (ss === "winter" || liveT.size))) && o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h + 20)))] : list;   // (in the tiled view the houses and campfires are not in the list)
+  const smokers = tiled ? WL.smoke.filter((o) => (o.type === "campfire" || ss === "winter" || liveT.size) && o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h + 20) : list;   // (in the tiled view the houses are not in the list)
+  smokeFar = cam.zoom < 0.35;
   for (const o of smokers) {
     if (o.type === "campfire") drawSmoke(ctx, o.x + 1, o.y - 7, o.seed, tnow, 0.95, 1.45);
     else if (o.type === "building" && (ss === "winter" || (liveT.has(o.town) && (o.x * 7 + o.y) % 3 < 2))) {
@@ -9378,9 +9510,9 @@ function faunaTick(F, dt, movers) {
 const ANIMAL_SPR = {}, ANIMAL_H = { bear: 10.2, cow: 13, deer: 12, stag: 17, dog: 5.8, goat: 9.2, hen: 3.9, pig: 8.2, sheep: 8.7, wolf: 8.2, "duck-mallard": 3.2, "duck-white": 3.3, cave: 44 };
 const PROP_SPR = {}, PROP_IMG = { pit: "kv-campfire-pit", seat: "kv-log-seat", flame: "kv-flame", smoke1: "kv-smoke-1", smoke2: "kv-smoke-2" };   // painted campfire pieces (assets/gen/props)
 function loadAnimals(base = "assets/gen/animals/") {
-  const one = (src, set) => new Promise((res) => { const i = new Image(); i.onload = () => { set(i); res(); }; i.onerror = () => res(); i.src = src; });
-  return Promise.all(Object.keys(ANIMAL_H).map((k) => one(base + "kv-animal-" + k + ".png", (i) => { ANIMAL_SPR[k] = i; }))
-    .concat(Object.entries(PROP_IMG).map(([k, f]) => one("assets/gen/props/" + f + ".png", (i) => { PROP_SPR[k] = i; }))));
+  const one = (stem, set) => new Promise((res) => { const i = new Image(); i.onload = () => { set(i); res(); }; i.onerror = () => { if (i._png) return res(); i._png = true; i.src = stem + ".png"; }; i.src = stem + ".webp"; });   // (.webp, or the .png beside it)
+  return Promise.all(Object.keys(ANIMAL_H).map((k) => one(base + "kv-animal-" + k, (i) => { ANIMAL_SPR[k] = i; }))
+    .concat(Object.entries(PROP_IMG).map(([k, f]) => one("assets/gen/props/" + f, (i) => { PROP_SPR[k] = i; }))));
 }
 // one painted animal at (0, 0) of the current transform: o.h world units tall, o.lean radians, o.sx/o.sy squash, o.lift
 function drawAnimal(g, key, a, o = {}) {
@@ -10077,11 +10209,14 @@ async function poll() {
   } catch (e) { /* server restarting: keep the last data */ }
 }
 (async function boot() {
-  meta = await (await fetch("assets/art.json")).json();
   if (!SIM) await loadLayout();
   if (SIM) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
   testInit();
-  await Promise.all([A3.loadTextures("assets/gen/").catch(() => false), loadAnimals().catch(() => false)]);   // the painted textures and trees; without them the drawn ones are used
+  // (the mark of the page's own code, for townKept: when its two files were last changed and how long they are, asked of
+  // the server without fetching them again; a server that will not say leaves no mark, and nothing is kept)
+  const codeV = Promise.all(["village.js", "art3d.js"].map((f) => fetch(f, { method: "HEAD", cache: "no-store" }).then((r) => { const m = r.headers.get("etag") || r.headers.get("last-modified"); return r.ok && m ? m + "/" + (r.headers.get("content-length") || "") : Promise.reject(); })))
+    .then((t) => { CODE_V = hash64(t.join("|")); }).catch(() => { CODE_V = ""; });
+  await Promise.all([A3.loadTextures("assets/gen/", seasonKey()).catch(() => false), loadAnimals().catch(() => false), codeV]);   // the painted textures and trees; without them the drawn ones are used
   HASH0 = readHash();
   await poll();
   const hk = HASH0.v;
