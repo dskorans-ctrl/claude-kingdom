@@ -2047,7 +2047,9 @@ function layoutTown(plan, seed, opts) {
   const rectD = (f, p) => Math.hypot(Math.max(f.x - p.x, 0, p.x - f.x - f.w), Math.max(f.y - p.y, 0, p.y - f.y - f.h));
   const bandHit = (f, b, gap, skipPlaza) => {
     const r = b.hw + gap;
-    for (const p of b.pts) if (p.x > f.x - r && p.x < f.x + f.w + r && p.y > f.y - r && p.y < f.y + f.h + r && rectD(f, p) < r && !(skipPlaza && inPlaza(p, 1.1))) return true;
+    if (!b.gx) { b.gx = new Map(); for (const p of b.pts) { const k = Math.floor(p.x / 64); let c = b.gx.get(k); if (!c) b.gx.set(k, c = []); c.push(p); } }   // (its points kept west to east: a house is measured only against those abreast of it)
+    for (let k = Math.floor((f.x - r) / 64), k1 = Math.floor((f.x + f.w + r) / 64); k <= k1; k++) { const c = b.gx.get(k); if (!c) continue;
+      for (const p of c) if (p.x > f.x - r && p.x < f.x + f.w + r && p.y > f.y - r && p.y < f.y + f.h + r && rectD(f, p) < r && !(skipPlaza && inPlaza(p, 1.1))) return true; }
     return false;
   };
   const clearOf = (f, own, plazaLot) => bands.every((b) => !bandHit(f, b, b.key === own ? 2 : 5, plazaLot && (b.key === 0 || b.key === "h")));
@@ -3820,7 +3822,7 @@ function addYards(world, rng, waters) {
   const box = (pts) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } return [x0, y0, x1, y1]; };
   // (a road or a river is kept in short lengths, each with its own box: nothing is measured against the far end of a long road)
   const lengths = (pts) => { const out = []; for (let i = 0; i < pts.length - 1; i += 12) out.push(pts.slice(i, i + 13)); return out; };
-  const allPaths = world.ground.paths.filter(([, w]) => w >= 8).flatMap((pw) => { const wb = box(pw[0]); return lengths(pw[0]).map((seg) => [[seg, pw[1]], box(seg), wb]); }), allFields = world.ground.fields.map((f) => [f, box(f)]), allWaters = waters.flatMap((wt) => { const wb = box(wt.pts); return lengths(wt.pts).map((seg) => [{ pts: seg, w: wt.w }, box(seg), wb]); });   // (each with the box of the whole, by which it is still chosen)
+  const allPaths = world.ground.paths.filter(([, w]) => w >= 8).flatMap((pw) => { const wb = box(pw[0]); return lengths(pw[0]).map((seg) => { const b = box(seg); return [[seg, pw[1], b], b, wb]; }); }), allFields = world.ground.fields.map((f) => [f, box(f)]), allWaters = waters.flatMap((wt) => { const wb = box(wt.pts); return lengths(wt.pts).map((seg) => { const b = box(seg); return [{ pts: seg, w: wt.w, b }, b, wb]; }); });   // (each with the box of the whole, by which it is still chosen)
   const L = {};
   // (the walls, the houses and what has been set down so far, kept by where they lie: a house looks only at its own corner of the map)
   const GB = 256, put = (G, x, y, it) => { const k = Math.floor(x / GB) * 100003 + Math.floor(y / GB); let a = G.get(k); if (!a) G.set(k, a = []); a.push(it); };
@@ -3843,10 +3845,10 @@ function addYards(world, rng, waters) {
     for (const [u, v] of pts) {
       const p = XY(u, v);
       if (p.x < 20 || p.y < 20 || p.x > world.w - 20 || p.y > world.h - 20) return false;
-      for (const [pts2, w] of L.paths) if (polyDist(p, pts2) < w / 2 + 4) return false;
+      for (const [pts2, w, b] of L.paths) { const t = w / 2 + 4; if (p.x > b[0] - t && p.x < b[2] + t && p.y > b[1] - t && p.y < b[3] + t && polyDist(p, pts2) < t) return false; }
       for (const [c, rx, ry] of world.ground.plazas) if (((p.x - c.x) / (rx + 6)) ** 2 + ((p.y - c.y) / (ry + 4)) ** 2 < 1) return false;
       for (const f of L.fields) if (pointInPoly(p, f)) return false;
-      for (const wt of L.waters) if (polyDist(p, wt.pts) < wt.w / 2 + 8) return false;
+      for (const wt of L.waters) { const t = wt.w / 2 + 8, b = wt.b; if (p.x > b[0] - t && p.x < b[2] + t && p.y > b[1] - t && p.y < b[3] + t && polyDist(p, wt.pts) < t) return false; }
       if (world.sea && seaG(world.sea, p) > -60) return false;
       for (const o of L.walls) {
         if (o.type === "wall") { if (segDist(p, o.pa, o.pb) < 16) return false; }
@@ -4306,17 +4308,17 @@ function settleBuildings(world, waters) {
   // (each stream in short lengths with a box round each: a length that lies further off than the nearest water found so far is passed over)
   let wlen = null;
   const lens = () => wlen || (wlen = waters.map((wt) => { const cs = []; for (let a = 1; a < wt.pts.length; a += 16) { const b = Math.min(wt.pts.length, a + 16); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let k = a - 1; k < b; k++) { const q = wt.pts[k]; x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); } cs.push([a, b, x0, y0, x1, y1]); } return cs; }));
-  const near = (p) => { let best = null; const WL = lens(); for (let wi = 0; wi < waters.length; wi++) { const wt = waters[wi]; for (const [a, b, x0, y0, x1, y1] of WL[wi]) {
+  const near = (p, cut) => { let best = cut == null ? null : { d: cut, q: null, none: true }; const WL = lens(); for (let wi = 0; wi < waters.length; wi++) { const wt = waters[wi]; for (const [a, b, x0, y0, x1, y1] of WL[wi]) {
     if (best && Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(y0 - p.y, 0, p.y - y1)) - wt.w / 2 > best.d + 0.001) continue;
     for (let j = a; j < b; j++) {
     const A = wt.pts[j - 1], Bq = wt.pts[j], dx = Bq.x - A.x, dy = Bq.y - A.y, t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / (dx * dx + dy * dy || 1)));
-    const q = { x: A.x + dx * t, y: A.y + dy * t }, d = Math.hypot(p.x - q.x, p.y - q.y) - wt.w / 2; if (!best || d < best.d) best = { d, q }; } } } return best; };
+    const q = { x: A.x + dx * t, y: A.y + dy * t }, d = Math.hypot(p.x - q.x, p.y - q.y) - wt.w / 2; if (!best || d < best.d) best = { d, q }; } } } return best && best.none ? null : best; };   // (cut: only water nearer than this is looked for)
   const drown = new Set();
   for (const o of blds) {
     const b0 = box(o); if (b0.fixed && o.id !== "row") continue;
     const U = b0.u1 - b0.u0, Vd = b0.v1 - b0.v0;
     const worst = () => { let w = null; for (const [fu, fv] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
-      const du = fu * U / 2, dv = fv * Vd / 2, p = V(o.x + du - dv, o.y - b0.cy + (du + dv) / 2), n = near(p);
+      const du = fu * U / 2, dv = fv * Vd / 2, p = V(o.x + du - dv, o.y - b0.cy + (du + dv) / 2), n = near(p, 5);
       if (n && n.d < 5 && (!w || n.d < w.n.d)) w = { p, n }; } return w; };
     const clash = () => { const a = box(o); return blds.some((x) => x !== o && !drown.has(x) && (() => { const c = box(x); return Math.min(a.u1, c.u1) - Math.max(a.u0, c.u0) > 0 && Math.min(a.v1, c.v1) - Math.max(a.v0, c.v0) > 0; })()); };
     let w = worst(); if (!w) continue;
@@ -4715,7 +4717,10 @@ function bridgeLift(x, y) {
 let bridgeRP = null;   // the road points list of the map being built, so the straightened approaches to bridges count as road
 function addBridges(world, roads, water, hw = 9, stone = false) {
   const same = (a, b) => Math.abs(a.x - b.x) < 1.5 && Math.abs(a.y - b.y) < 1.5;
-  for (const pts of roads) for (let i = 0; i < pts.length - 1; i++) for (let j = 0; j < water.pts.length - 1; j++) {
+  // (a stretch of road that lies wholly outside the box round the water meets none of it: not looked at further)
+  let wb = water._bb; if (!wb || wb.pts !== water.pts || wb.n !== water.pts.length) { wb = water._bb = { pts: water.pts, n: water.pts.length, x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }; for (const q of water.pts) { wb.x0 = Math.min(wb.x0, q.x); wb.x1 = Math.max(wb.x1, q.x); wb.y0 = Math.min(wb.y0, q.y); wb.y1 = Math.max(wb.y1, q.y); } }
+  const off = (a, b) => Math.max(a.x, b.x) < wb.x0 - 1 || Math.min(a.x, b.x) > wb.x1 + 1 || Math.max(a.y, b.y) < wb.y0 - 1 || Math.min(a.y, b.y) > wb.y1 + 1;
+  for (const pts of roads) for (let i = 0; i < pts.length - 1; i++) for (let j = off(pts[i], pts[i + 1]) ? Infinity : 0; j < water.pts.length - 1; j++) {
     const p0 = pts[i], p1 = pts[i + 1], x = segX(p0, p1, water.pts[j], water.pts[j + 1]); if (!x) continue;
     // one bridge to a crossing: none where another already spans the water close by (a fork in the road, or where two
     // waters meet)
@@ -5260,7 +5265,7 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
   const wardWall = world.objects.filter((o) => o.type === "wall" && o.ward);
   const walls = (a, b) => townWall.some((o) => Math.max(a.x, b.x) > Math.min(o.pa.x, o.pb.x) && Math.min(a.x, b.x) < Math.max(o.pa.x, o.pb.x) && segX(a, b, o.pa, o.pb));
   const wet = (a, b) => waters.some((wt) => wt.pts.some((_, j) => j < wt.pts.length - 1 && segX(a, b, wt.pts[j], wt.pts[j + 1])));
-  const near = pool.filter((r) => !inWard(w, r, 10)).map((r) => [dist(r, outside), r]).sort((x, y) => x[0] - y[0]).find(([, r]) => !wet(gate, outside) && !wet(outside, r) && !walls(gate, outside) && !walls(outside, r) && !wardWall.some((o) => Math.abs(o.x - r.x) < 40 && Math.abs(o.y - r.y) < 40 && polyDist(r, [o.pa, o.pb]) < 12));   // never across a river or through a wall, nor back to a street's end against the ward's own wall
+  const near = pool.filter((r) => !inWard(w, r, 10)).map((r) => [dist(r, outside), r]).sort((x, y) => x[0] - y[0]).find(([, r]) => !wet(gate, outside) && !wet(outside, r) && !walls(gate, outside) && !walls(outside, r) && !wardWall.some((o) => Math.max(outside.x, r.x) > Math.min(o.pa.x, o.pb.x) - 12 && Math.min(outside.x, r.x) < Math.max(o.pa.x, o.pb.x) + 12 && (segX(outside, r, o.pa, o.pb) || polyDist(r, [o.pa, o.pb]) < 12)));   // never across a river or through a wall, nor back through the ward's own wall
   if (near && near[0] < (walled ? 300 : 900)) { const lane = [gate, outside, near[1]]; world.ground.addPath(lane, walled ? SW - 4 : SW - 6, false, 1); roadPts.push(...lane); }
   return true;
 }
