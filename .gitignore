@@ -12,7 +12,7 @@ node_modules/
 # Environment
 .env*
 
-# Kingdom Village local data: everything the collector, server and renderer write, and your own config
+# Kingdom of Claude local data: everything the collector, server and renderer write, and your own config
 data/
 config/projects.json
 .codex/

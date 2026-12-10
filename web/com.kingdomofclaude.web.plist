@@ -4,7 +4,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.kingdomvillage.web</string>
+	<string>com.kingdomofclaude.web</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>__PYTHON__</string>
@@ -19,8 +19,8 @@
 	<key>ThrottleInterval</key>
 	<integer>30</integer>
 	<key>StandardOutPath</key>
-	<string>__HOME__/Library/Logs/kingdom-village-web.log</string>
+	<string>__HOME__/Library/Logs/kingdom-of-claude-web.log</string>
 	<key>StandardErrorPath</key>
-	<string>__HOME__/Library/Logs/kingdom-village-web.log</string>
+	<string>__HOME__/Library/Logs/kingdom-of-claude-web.log</string>
 </dict>
 </plist>

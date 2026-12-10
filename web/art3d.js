@@ -1,4 +1,4 @@
-// Kingdom Village (web): the art kit, drawn in code.
+// Kingdom of Claude: the art kit, drawn in code.
 // Buildings, trees, town walls, towers and mill bodies are small 3D models, rendered once per season
 // into cached sprites by a tiny software rasterizer. Every model is lit by the same sun as the ground
 // and casts its shadow from its real shape, so nothing looks cut out and pasted on.

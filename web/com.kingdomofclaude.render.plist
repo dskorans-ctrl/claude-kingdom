@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.kingdomvillage.render</string>
+	<string>com.kingdomofclaude.render</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>__NODE__</string>
@@ -20,8 +20,8 @@
 	<key>ProcessType</key>
 	<string>Background</string>
 	<key>StandardOutPath</key>
-	<string>__HOME__/Library/Logs/kingdom-village-render.log</string>
+	<string>__HOME__/Library/Logs/kingdom-of-claude-render.log</string>
 	<key>StandardErrorPath</key>
-	<string>__HOME__/Library/Logs/kingdom-village-render.log</string>
+	<string>__HOME__/Library/Logs/kingdom-of-claude-render.log</string>
 </dict>
 </plist>

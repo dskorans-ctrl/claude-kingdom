@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kingdom Village web: a local web address for the village.
+"""Kingdom of Claude web: a local web address for the village.
 
 Serves web/index.html, the art kit in assets/, and the live activity feed at
 /activity.json, and runs the metadata-only collector every 15 seconds.
@@ -336,7 +336,7 @@ def serve_tailnet(port):
                 else:
                     threading.Thread(target=srv.serve_forever, daemon=True).start()
                     name = tailnet_name()
-                    print(f"Kingdom Village on your tailnet: http://{ip}:{port}/" + (f" or http://{name}:{port}/" if name else ""), flush=True)
+                    print(f"Kingdom of Claude on your tailnet: http://{ip}:{port}/" + (f" or http://{name}:{port}/" if name else ""), flush=True)
             bound = ip
         elif not ip and bound is None and not getattr(serve_tailnet, "warned", False):
             serve_tailnet.warned = True
@@ -355,7 +355,7 @@ def main():
     threading.Thread(target=collector_loop, daemon=True).start()
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     srv = ThreadingHTTPServer((host, args.port), Handler)
-    print(f"Kingdom Village: http://127.0.0.1:{args.port}/", flush=True)
+    print(f"Kingdom of Claude: http://127.0.0.1:{args.port}/", flush=True)
     if args.tailscale and not args.lan:  # (--lan already listens on every interface, the tailnet's included)
         threading.Thread(target=serve_tailnet, args=(args.port,), daemon=True).start()
     srv.serve_forever()

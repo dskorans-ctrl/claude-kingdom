@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kingdom Village collector.
+"""Kingdom of Claude collector.
 
 Scans ~/.claude/projects/*/ transcripts and writes data/activity.json.
 
@@ -310,7 +310,7 @@ def scan(state):
 # folder a session ran in, and token counts; never a prompt, a reply or a tool's output)
 CODEX = os.path.expanduser("~/.codex/sessions")
 GEMINI = os.path.expanduser("~/.gemini/tmp")
-LOCAL = os.path.expanduser("~/.kingdom-village/local")   # any local model: one JSONL per session, see README
+LOCAL = os.path.expanduser("~/.kingdom-of-claude/local")   # any local model: one JSONL per session, see README
 SRC_FIELDS = ("tokens", "output_tokens", "sessions", "turns", "prompts", "subagent_runs", "subagent_tokens", "live")
 
 
@@ -532,7 +532,7 @@ def merge_into(dst, src):
 
 def fetch_remote(remote):
     """Run this collector on another Mac over SSH (metadata only) and return its projects.
-    The remote keeps its own byte offsets in ~/.cache/kingdom-village/. The last good answer is
+    The remote keeps its own byte offsets in ~/.cache/kingdom-of-claude/. The last good answer is
     cached in data/, so a sleeping or unreachable Mac keeps its villages (with no live villagers)."""
     import subprocess
     name = remote["name"]
@@ -667,7 +667,7 @@ def run_once():
 
 def emit():
     """Remote mode: scan this machine and print the summary as JSON on stdout."""
-    path = os.path.expanduser("~/.cache/kingdom-village/state.json")
+    path = os.path.expanduser("~/.cache/kingdom-of-claude/state.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     state = load_json(path, {})
     projects, outskirts = scan(state)

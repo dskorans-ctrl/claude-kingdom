@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Kingdom Village picture service: keeps the village loaded in a hidden Chrome and saves pictures of it, so that other
+// Kingdom of Claude picture service: keeps the village loaded in a hidden Chrome and saves pictures of it, so that other
 // devices only have to show a picture instead of building the whole scene themselves.
 //
 //   node web/render.mjs            # needs the web server (web/serve.py) running on 127.0.0.1:8770
@@ -24,7 +24,7 @@ const OUT = path.join(ROOT, "data", "view");
 const SITE = process.env.KV_SITE || "http://127.0.0.1:8770";
 const PORT = 9333;
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const PROFILE = path.join(os.homedir(), "Library", "Application Support", "KingdomVillage", "render-chrome");
+const PROFILE = path.join(os.homedir(), "Library", "Application Support", "KingdomOfClaude", "render-chrome");
 const MAP_EVERY = 15e3;          // the map, every 15 s
 const MID_EVERY = 10 * 60e3;     // the countryside squares, every 10 minutes (one at a time, between the rest)
 const MID_Z = 0.5, MID_PX = 2048;   // their scale (screen pixels per land unit) and size

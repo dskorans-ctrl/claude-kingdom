@@ -1,5 +1,4 @@
-// Kingdom Village (web). A browser port of the Summer game in ../scripts:
-// the same art kit, building rules (plan.gd), layouts and live feed.
+// Kingdom of Claude: the world, its towns and land, the ground and the drawing of it all, and the live feed.
 // URL options: ?season=winter&hour=21.5&zoom=2  and  #v=<project key> opens a village.
 "use strict";
 
@@ -460,7 +459,7 @@ function testBar() {
 }
 function testInit() {
   if (!SIM || !SIM.test) return;
-  document.title = "Test · Kingdom Village";
+  document.title = "Test · Kingdom of Claude";
   testEl = document.createElement("div"); testEl.id = "testbar"; testEl.className = "panel";
   testEl.innerHTML = `<b>${SIM.review ? "Layout review" : "Test kingdom"}</b> <span id="tclock"></span><div class="row"><button id="tgo"></button>${TEST_RATES.map(([r, l]) => `<button data-r="${r}" title="${l === "1×" ? "real time" : "kingdom time per real second"}">${l}</button>`).join("")}<button id="tend" title="Jump to the end of the year: everything built">⏭ Built</button><button id="tnew" title="${SIM.review ? "Start the layouts again from bare ground" : "Start again with other projects"}">${SIM.review ? "Restart" : "New"}</button></div><div class="tip">Space pauses everything, for pictures</div>`;
   document.body.appendChild(testEl);
@@ -700,7 +699,7 @@ class Graph {
 const Store = (() => {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res) => {
-    try { const r = indexedDB.open("kingdom-village", 1); r.onupgradeneeded = () => r.result.createObjectStore("layers"); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }   // never held up by a store that will not open
+    try { const r = indexedDB.open("kingdom-of-claude", 1); r.onupgradeneeded = () => r.result.createObjectStore("layers"); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }   // never held up by a store that will not open
     catch (e) { res(null); }
   }));
   const run = async (mode, fn) => {
@@ -730,7 +729,7 @@ const GCH = 960, GCM = 36;   // a square's size and the margin it is painted wit
 const ChunkStore = (() => {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res) => {
-    try { const r = indexedDB.open("kingdom-village-ground", 1); r.onupgradeneeded = () => { r.result.createObjectStore("chunks").createIndex("at", "at"); }; r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }
+    try { const r = indexedDB.open("kingdom-of-claude-ground", 1); r.onupgradeneeded = () => { r.result.createObjectStore("chunks").createIndex("at", "at"); }; r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); setTimeout(() => res(null), 3000); }
     catch (e) { res(null); }
   }));
   const run = async (mode, fn) => {

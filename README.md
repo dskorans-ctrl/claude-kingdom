@@ -1,4 +1,4 @@
-# Kingdom Village
+# Kingdom of Claude
 
 A medieval kingdom that grows from your own Claude Code activity. Every Claude Code project you work in
 becomes its **own village**, and the kingdom map shows them all, sized by activity. Click one to enter it.
@@ -66,7 +66,7 @@ The kingdom map, zoomed out:
 Needs Python 3 and nothing else.
 
 ```bash
-git clone <this repo> kingdom-village && cd kingdom-village
+git clone <this repo> kingdom-of-claude && cd kingdom-of-claude
 ```
 
 ```bash
@@ -75,7 +75,7 @@ python3 web/serve.py
 
 Open **http://127.0.0.1:8770/**. On a fresh download the page first asks you to found your kingdom: give it a name,
 pick the AI services it counts (Claude Code, Codex CLI, Gemini CLI, or a local model writing JSON lines to
-`~/.kingdom-village/local/`; one for a kingdom of that service alone, several to count them all together), and choose
+`~/.kingdom-of-claude/local/`; one for a kingdom of that service alone, several to count them all together), and choose
 whether to use your prior sessions (the kingdom builds up from them over a minute and a half, then keeps growing) or
 only new sessions (it starts as blank land). The gear's **Kingdom** buttons found another kingdom later, or edit the
 current one to rename it or connect another service, again with prior or new sessions. The box beside the gear
@@ -125,16 +125,16 @@ beyond the mountains, and the close-up detail, load in the background after the 
 
 ### Start at login (macOS, optional)
 
-`web/com.kingdomvillage.web.plist` is a launchd template. This fills in your paths, installs it and starts it:
+`web/com.kingdomofclaude.web.plist` is a launchd template. This fills in your paths, installs it and starts it:
 
 ```bash
-sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__PYTHON__#$(command -v python3)#g" web/com.kingdomvillage.web.plist > ~/Library/LaunchAgents/com.kingdomvillage.web.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomvillage.web.plist
+sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__PYTHON__#$(command -v python3)#g" web/com.kingdomofclaude.web.plist > ~/Library/LaunchAgents/com.kingdomofclaude.web.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomofclaude.web.plist
 ```
 
-The log is `~/Library/Logs/kingdom-village-web.log`. To turn it off:
+The log is `~/Library/Logs/kingdom-of-claude-web.log`. To turn it off:
 
 ```bash
-launchctl bootout gui/$(id -u)/com.kingdomvillage.web && rm ~/Library/LaunchAgents/com.kingdomvillage.web.plist
+launchctl bootout gui/$(id -u)/com.kingdomofclaude.web && rm ~/Library/LaunchAgents/com.kingdomofclaude.web.plist
 ```
 
 ### Pictures for other devices (optional)
@@ -158,11 +158,11 @@ node web/render.mjs
 To start it at login, fill in the template as above:
 
 ```bash
-sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v node)#g" web/com.kingdomvillage.render.plist > ~/Library/LaunchAgents/com.kingdomvillage.render.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomvillage.render.plist
+sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v node)#g" web/com.kingdomofclaude.render.plist > ~/Library/LaunchAgents/com.kingdomofclaude.render.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomofclaude.render.plist
 ```
 
 Idle it uses a few percent of a core and about 1 GB of memory. In the pictures, people, smoke and water only move
-when a new picture arrives. Its log is `~/Library/Logs/kingdom-village-render.log`.
+when a new picture arrives. Its log is `~/Library/Logs/kingdom-of-claude-render.log`.
 
 ## What the collector reads (metadata only)
 
@@ -178,7 +178,7 @@ every 5 minutes, the last 100). All of `data/` is git-ignored: never commit it.
 - "Tokens" means input + output + cache-creation tokens. Cache reads are left out.
 - Other services, if a kingdom counts them, are read the same way (times, working folder and token counts only):
   Codex CLI from `~/.codex/sessions`, Gemini CLI from `~/.gemini/tmp`, and a local model from
-  `~/.kingdom-village/local/*.jsonl`, one file per session with lines like
+  `~/.kingdom-of-claude/local/*.jsonl`, one file per session with lines like
   `{"timestamp": ..., "cwd": ..., "input_tokens": ..., "output_tokens": ...}` (Ollama's `prompt_eval_count` and
   `eval_count` work too). Their work joins the village of the project folder it was done in.
 
