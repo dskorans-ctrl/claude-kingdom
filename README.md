@@ -330,7 +330,8 @@ next province, and travellers leave and arrive by it.
 
 ### Look
 
-- **Style.** A painted, pre-rendered look: a low sun from the north-west with crisp shadows, a warm grade by day, amber dusk and lit windows at night.
+- **Style.** A painted, pre-rendered look: a low sun from the north-west with crisp shadows, a warm grade by day,
+  amber dusk and lit windows at night.
 - **Art kit (`web/art3d.js`).** Every building, tree, wall, tower, mill and prop is a small 3D model rendered in the
   page by a software rasterizer, once per season, then cached. Materials are drawn per pixel: plaster with timber
   frames, stone courses, planks, logs, thatch, clay tile and slate.
