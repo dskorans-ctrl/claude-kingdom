@@ -109,7 +109,9 @@ every pass; other machines (see below) once a minute over one kept SSH connectio
   can only be set on the machine that runs the server (open `http://127.0.0.1:8770/` there); after that it can be
   changed or removed from any signed-in device with the current password. The server keeps only a salted hash, in
   `data/auth.json`, and ten wrong passwords lock that device out for a minute. The picture service on the same
-  machine needs no password: it uses a local key in `data/auth-local.token`. **Lost the password?** Stop the server,
+  machine needs no password: it uses a local key in `data/auth-local.token`. Over plain `http://` (as with `--lan`)
+  the password and sign-in travel unencrypted across your network; with Tailscale they are encrypted by the tailnet,
+  and `tailscale serve` adds HTTPS. **Lost the password?** Stop the server,
   delete `data/auth.json`, and start it again.
 - `#v=<project key>` in the URL opens a town directly. The key is the folder name under `~/.claude/projects/`.
   `#p=1` opens a province (see [Provinces](#provinces)); the address keeps both up to date as you move.
@@ -132,10 +134,10 @@ one map: zoom in on a town (or click it) to come into the town itself, and press
 
 The page builds the whole scene on your device behind a loading screen (surveying, painting the ground, raising the
 houses, planting the woods, lighting the lamps), which stays up until the first frames are drawn. On a recent Mac the
-first load takes roughly 16 seconds and a later load roughly 11. The difference is the ground: once painted it is kept
+first load takes roughly 20 seconds and a later load roughly 12. The difference is the ground: once painted it is kept
 in the browser (IndexedDB), square by square, and only squares that changed are painted again. The land itself (its
 mountains, rivers and town plots) and each town's size are worked out once and kept in the browser's local storage.
-A first visit downloads about 6 MB of pictures, only the current season's trees among them. The half of the map
+A first visit downloads about 4 MB of pictures, only the current season's trees among them. The half of the map
 beyond the mountains, and the close-up detail, load in the background after the map is on show.
 
 ### Start at login (macOS, optional)
@@ -246,7 +248,8 @@ copy it to `config/projects.json`, which git ignores, since it holds your own pr
 ## Files
 
 - `web/`: the browser version: `serve.py`, `index.html`, `village.js` (world, layout, ground, rendering) and `art3d.js`
-  (the 3D art kit); `render.mjs` and `view.html` are the picture service and its viewer.
+  (the 3D art kit); `auth.js` is the optional password's settings and sign-out; `render.mjs` and `view.html` are the
+  picture service and its viewer.
 - `collector/collect.py`: the activity collector.
 - `config/projects.json`: renames, hides, remotes and folds (copy `config/projects.example.json`; git ignores it).
 - `data/`: generated feed, offsets, kingdoms and pictures (git-ignored).
