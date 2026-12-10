@@ -686,9 +686,9 @@ class Graph {
   add(p, link = -1) { this.pts.push(p); this.adj.push([]); const i = this.pts.length - 1; if (link >= 0) this.link(i, link); return i; }
   link(a, b) { this.adj[a].push(b); this.adj[b].push(a); }
   nearest(p) { let b = -1, bd = Infinity; this.pts.forEach((q, i) => { const d = (q.x - p.x) ** 2 + (q.y - p.y) ** 2; if (d < bd) { bd = d; b = i; } }); return b; }
-  route(a, b) {
+  route(a, b, shun) {   // (shun: waypoints not to go over, unless one is the way's own end)
     const prev = new Int32Array(this.pts.length).fill(-1); prev[a] = a; const q = [a];
-    while (q.length) { const c = q.shift(); if (c === b) break; for (const n of this.adj[c]) if (prev[n] === -1) { prev[n] = c; q.push(n); } }
+    while (q.length) { const c = q.shift(); if (c === b) break; for (const n of this.adj[c]) if (prev[n] === -1 && !(shun && n !== b && shun.has(n))) { prev[n] = c; q.push(n); } }
     if (prev[b] === -1) return [];
     const out = []; let c = b; while (c !== a) { out.push(this.pts[c]); c = prev[c]; } out.push(this.pts[a]); return out.reverse();
   }
@@ -3205,14 +3205,14 @@ function emitTown(world, town, cx, cy, key) {
   };
   // and no street is ever laid across a wall except at a gate: one that would cross is cut at the wall, a few paces
   // short of it on either side (a stub left beyond the wall is not laid at all)
-  const wallCut = (pts) => {
+  const wallCut = (pts, gapW = 8) => {
     const pieces = []; let cur = [pts[0]], hit = false;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1], xs = [];
       for (const R of rings) for (let j = 0; j < R.length - 1; j++) { const x = segX(a, b, R[j], R[j + 1]); if (x && !tgates.some((gq) => dist(gq, x) < 30)) xs.push(x); }
       xs.sort((p, q) => dist(a, p) - dist(a, q));
       for (const x of xs) {
-        const l = dist(a, b) || 1, d = dist(a, x), back = Math.max(0, d - 8) / l, on = Math.min(l, d + 8) / l, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
+        const l = dist(a, b) || 1, d = dist(a, x), back = Math.max(0, d - gapW) / l, on = Math.min(l, d + gapW) / l, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
         hit = true; cur.push(at(back)); pieces.push(cur); cur = [at(on)];
       }
       cur.push(b);
@@ -3224,9 +3224,11 @@ function emitTown(world, town, cx, cy, key) {
   };
   for (const p of town.paths) {
     if (rings.length && p.pts.length > 1) { p.pts = p.pts.slice(); stopShort(p.pts, p.pts.length - 1, p.pts.length - 2); stopShort(p.pts, 0, 1); }
-    const pts = p.pts.map(off); if (!p.hidden) for (const q of rings.length && p.pts.length > 1 ? wallCut(p.pts) : [p.pts]) world.ground.addPath(q === p.pts ? pts : q.map(off), p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
+    const pts = p.pts.map(off); if (!p.hidden) for (const q of rings.length && p.pts.length > 1 ? wallCut(p.pts, Math.max(8, p.width * 0.56 + 3)) : [p.pts]) world.ground.addPath(q === p.pts ? pts : q.map(off), p.width, p.paved, p.width >= SW + 4 ? 1.1 : p.width >= SW ? 0.75 : p.width > 9 ? 0.8 : 1);   // the high street broad, side streets and lanes narrower
     let prev = -1;
-    pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
+    // (nobody walks a stretch of street that was cut at a wall: the way on foot ends where the street does)
+    const walled = (i) => rings.length > 0 && i > 0 && rings.some((R) => { for (let j = 0; j < R.length - 1; j++) { const x = segX(p.pts[i - 1], p.pts[i], R[j], R[j + 1]); if (x && !tgates.some((gq) => dist(gq, x) < 30)) return true; } return false; });
+    pts.forEach((q, i) => { const id = node(q); if (prev >= 0 && prev !== id && !walled(i)) g.link(prev, id); prev = id; if (p.door && i === 0) g.doors.push(id); });
     if (p.door && p.lot) { p.lot._door = node(pts[0]); if (p.lot.b && p.lot.b.kind === "tavern") g.tavern = p.lot._door; }
     if (p.door && (p.lot.b.id === "church" || (site < 0 && ["town_hall", "tavern"].includes(p.lot.b.kind)))) site = node(pts[0]);
   }
@@ -3495,6 +3497,8 @@ function countryPlan(world, S, waters, courses, sroad) {
   for (const st of S) { st.zoneIn = { key: st.key, center: st.center, poly: st.grown }; st.zoneOut = { key: st.key, center: st.center, poly: st.reach }; st.radiusIn = rad(st.center, st.grown); st.radiusOut = rad(st.center, st.reach); st.outerUp = st.poly !== st.inner; }
   const RS = S.map((st) => st.zoneOut);
   const K = { sroad, sblock, waters, RS, courses, fields: [] };
+  // (within a town's standing walls, or a keep's ward: no camp, lodge or pen is ever put there, whatever the town's own zone says)
+  K.walls = (q, pad) => S.some((st) => [st.inner, st.poly].some((P, i) => P && P.length > 2 && (i === 0 || P !== st.inner) && insideTown({ center: st.center, poly: P }, q, pad))) || (world.wards || []).some((w) => inWard(w, q, pad));
   const wbox = waters.map((wt) => Ground.bboxOf(wt.pts));
   K.wnear = (q, pad, k = 0.5) => waters.some((wt, i) => { const d = wt.w * k + pad, b = wbox[i]; return q.x > b[0] - d && q.x < b[1] + d && q.y > b[2] - d && q.y < b[3] + d && polyDist(q, wt.pts) < d; });   // within pad of a river's edge
   K.wetAt = (q, pad) => K.wnear(q, pad) || (world.sea && seaG(world.sea, q) > -60) || (world.onMountain && world.onMountain(q));
@@ -3612,7 +3616,7 @@ function staticGroves(world, K, st, zone, org) {
 function planPen(world, K, st, kind, radius, zone, groves) {
   const Kd = PEN_KIND[kind], m = spriteMeta({ id: Kd.shed }), ext = Kd.U + Kd.V, sd = hashStr(st.key + kind), gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
   const others = K.RS.filter((z) => z.key !== st.key);
-  const open = (q, pad) => !K.wetAt(q, pad) && !nearRoad(K.sroad, q, pad + 16, pad * 0.5 + 10) && !insideTown(zone, q, 40) && !others.some((z) => insideTown(z, q, 40)) && !groves.some((o) => gd(o, q) < pad + 30);
+  const open = (q, pad) => !K.wetAt(q, pad) && !nearRoad(K.sroad, q, pad + 16, pad * 0.5 + 10) && !insideTown(zone, q, 40) && !others.some((z) => insideTown(z, q, 40)) && !K.walls(q, 40) && !groves.some((o) => gd(o, q) < pad + 30);
   let P = null;
   for (let t = 0; t < 160 && !P; t++) {
     const a = ((sd >>> 3) % 628) / 100 + t * 0.71, r = radius + 80 + (t % 6) * 30 + Math.floor(t / 120) * 200;
@@ -3640,9 +3644,16 @@ function planPen(world, K, st, kind, radius, zone, groves) {
 // ---- out in the woods: a lumber camp (a cabin at the edge of the woods, a log pile, and its own stand of trees that its
 // woodcutters fell, cut up and haul home; the stand grows back, see jobsTick) and a hunting lodge (a longhouse with a
 // rack for the game its hunters bring in). Each in a clearing a little way out of town toward the nearest woods
+// a point moved straight out of a building's footprint (and m beyond it), away from the footprint's middle
+function outOfFoot(o, p, m) {
+  const b = footBox(o), cu = (b.u0 + b.u1) / 2, cv = (b.v0 + b.v1) / 2; let c = UVOF(p);
+  if (c.u <= b.u0 - m || c.u >= b.u1 + m || c.v <= b.v0 - m || c.v >= b.v1 + m) return p;
+  const du = c.u - cu, dv = c.v - cv, ku = ((b.u1 - b.u0) / 2 + m) / (Math.abs(du) || 1e-6), kv = ((b.v1 - b.v0) / 2 + m) / (Math.abs(dv) || 1e-6), k = Math.min(ku, kv);
+  const q = ISO(cu + du * k, cv + dv * k); return V(Math.round(q.x), Math.round(q.y));
+}
 function planOutpost(world, K, st, id, stand, radius, zone, groves, avoid) {
   const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2), others = K.RS.filter((z) => z.key !== st.key);
-  const inTown = (q, pad) => insideTown(zone, q, pad) || others.some((z) => insideTown(z, q, pad));
+  const inTown = (q, pad) => insideTown(zone, q, pad) || others.some((z) => insideTown(z, q, pad)) || K.walls(q, pad);
   const near = groves.filter((o) => { const d = gd(o, st.center); return d > radius + 140 && d < radius + 900; }).sort((a, b) => gd(a, st.center) - gd(b, st.center) || a.x - b.x || a.y - b.y);
   const m = spriteMeta({ id });
   for (const gv of near.slice(0, 24)) {
@@ -3690,6 +3701,7 @@ function townOutposts(world, K, st, v, org) {
     if (c) {
       Object.assign(c, { logs: 4 });
       world.objects.push({ type: "building", id: "cabin", stage: 0, x: c.x, y: c.y, m: c.m, variant: hashInt(c.x * 7919 + c.y - DY) % 12, face: c.pile.x < c.x ? "u" : "v", camp: true, town: st.key, out: true });
+      c.door = outOfFoot(world.objects[world.objects.length - 1], c.door, 4);
       world.objects.push({ type: "prop", kind: "logpile", seed: c.x % 4, x: c.pile.x, y: c.pile.y + 2, px: c.pile.x, py: c.pile.y, rot: "" });
       world.blockers.push(c.hb); world.glows.push({ x: c.x, y: c.y - c.m.h * 0.3, s: 0.5 }); if (c.lane) world.ground.addPath(c.lane, 7);
       for (const t of c.lot) world.blockers.push({ x: t.x - 8, y: t.y - 8, w: 16, h: 10 });   // (its stand: the woods leave it room)
@@ -3823,7 +3835,7 @@ function addYards(world, rng, waters) {
   const box = (pts) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } return [x0, y0, x1, y1]; };
   // (a road or a river is kept in short lengths, each with its own box: nothing is measured against the far end of a long road)
   const lengths = (pts) => { const out = []; for (let i = 0; i < pts.length - 1; i += 12) out.push(pts.slice(i, i + 13)); return out; };
-  const allPaths = world.ground.paths.filter(([, w]) => w >= 8).flatMap((pw) => { const wb = box(pw[0]); return lengths(pw[0]).map((seg) => { const b = box(seg); return [[seg, pw[1], b], b, wb]; }); }), allFields = world.ground.fields.map((f) => [f, box(f)]), allWaters = waters.flatMap((wt) => { const wb = box(wt.pts); return lengths(wt.pts).map((seg) => { const b = box(seg); return [{ pts: seg, w: wt.w, b }, b, wb]; }); });   // (each with the box of the whole, by which it is still chosen)
+  const allPaths = world.ground.paths.filter(([, w]) => w >= 8).flatMap((pw) => { const wb = box(pw[0]); return lengths(pw[0]).map((seg) => { const b = box(seg); return [[seg, pw[1], b, pathHalf(pw)], b, wb]; }); }), allFields = world.ground.fields.map((f) => [f, box(f)]), allWaters = waters.flatMap((wt) => { const wb = box(wt.pts); return lengths(wt.pts).map((seg) => { const b = box(seg); return [{ pts: seg, w: wt.w, b }, b, wb]; }); });   // (each with the box of the whole, by which it is still chosen)
   const L = {};
   // (the walls, the houses and what has been set down so far, kept by where they lie: a house looks only at its own corner of the map)
   const GB = 256, put = (G, x, y, it) => { const k = Math.floor(x / GB) * 100003 + Math.floor(y / GB); let a = G.get(k); if (!a) G.set(k, a = []); a.push(it); };
@@ -3846,7 +3858,7 @@ function addYards(world, rng, waters) {
     for (const [u, v] of pts) {
       const p = XY(u, v);
       if (p.x < 20 || p.y < 20 || p.x > world.w - 20 || p.y > world.h - 20) return false;
-      for (const [pts2, w, b] of L.paths) { const t = w / 2 + 4; if (p.x > b[0] - t && p.x < b[2] + t && p.y > b[1] - t && p.y < b[3] + t && polyDist(p, pts2) < t) return false; }
+      for (const [pts2, w, b, hw] of L.paths) { const t = Math.max(w / 2, hw) + 4; if (p.x > b[0] - t && p.x < b[2] + t && p.y > b[1] - t && p.y < b[3] + t && polyDist(p, pts2) < t) return false; }
       for (const [c, rx, ry] of world.ground.plazas) if (((p.x - c.x) / (rx + 6)) ** 2 + ((p.y - c.y) / (ry + 4)) ** 2 < 1) return false;
       for (const f of L.fields) if (pointInPoly(p, f)) return false;
       for (const wt of L.waters) { const t = wt.w / 2 + 8, b = wt.b; if (p.x > b[0] - t && p.x < b[2] + t && p.y > b[1] - t && p.y < b[3] + t && polyDist(p, wt.pts) < t) return false; }
@@ -4051,7 +4063,7 @@ function addYards(world, rng, waters) {
       put("bench", V(c.x + Math.cos(a + 0.5) * rx * 0.36, c.y + Math.sin(a + 0.5) * ry * 0.36), k, Math.abs(Math.cos(a + 0.5)) > 0.6 ? "v" : "");
     }
     if (centre === "tree") {
-      world.objects.push({ type: "forest", lone: true, n: sd % 12, flip: (sd & 1) === 1, x: c.x, y: c.y + 1 });
+      world.objects.push({ type: "forest", lone: true, n: sd % 12, flip: (sd & 1) === 1, x: c.x, y: c.y + 1, square: true });
       for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + 0.4; put("bench", V(c.x + Math.cos(a) * 15, c.y + Math.sin(a) * 9), k, Math.abs(Math.cos(a)) > 0.6 ? "v" : ""); }
     } else {
       put(centre, c, 0);
@@ -4427,6 +4439,64 @@ function addCampfires(world, rng, waters, towns, want) {
 // province's signpost or the map's edge. Any other end is taken up, back to the last such place along it (or the whole
 // of it, if it has none). And no road stands in water: a stretch in a river with no bridge under it is taken out, and
 // the two stubs it leaves are followed back the same way. Bridges and lamps left on no road go with them.
+// The roads keep their ground. With every road, lane and track laid and every house, barn and pen set down, nothing
+// stands in a way: a house or a barn that a road runs over (a wagon road is painted broader than the line it was laid
+// out on, and the lanes to the docks, the mines and the mills are laid after the country round them) is left unbuilt,
+// the road having the better right; a lane or a track that would run through a building or a pen is led round it.
+const pathHalf = (en) => (en[2] ? en[1] / 2 : en[1] / 2 * (en[3] || 1) * (en[1] >= 12 ? 1.06 : 1));   // half its breadth as painted (see Ground.masks)
+function clearRoads(world) {
+  const G = world.ground, C = 160, grid = new Map(), feet = [];
+  const quad = (b, m) => [ISO(b.u0 - m, b.v0 - m), ISO(b.u1 + m, b.v0 - m), ISO(b.u1 + m, b.v1 + m), ISO(b.u0 - m, b.v1 + m)];
+  for (const o of world.objects) { if (o.type !== "building") continue; let b; try { b = footBox(o); } catch (e) { continue; } feet.push(b); }
+  for (const P of world.pens || []) { const c = UVOF(P); feet.push({ pen: P, u0: c.u - P.U, u1: c.u + P.U, v0: c.v - P.V, v1: c.v + P.V, fixed: true }); }
+  for (const b of feet) { b.q = quad(b, 0); b.qc = b.q.concat([b.q[0]]); const xs = b.q.map((p) => p.x), ys = b.q.map((p) => p.y); b.bb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    for (let cx = Math.floor((b.bb[0] - 30) / C); cx <= Math.floor((b.bb[2] + 30) / C); cx++) for (let cy = Math.floor((b.bb[1] - 30) / C); cy <= Math.floor((b.bb[3] + 30) / C); cy++) { const k = cx * 65536 + cy; let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(b); } }
+  const gone = new Set(), gonePens = new Set(), inQ = (p, b, m) => p.x > b.bb[0] - m && p.x < b.bb[2] + m && p.y > b.bb[1] - m && p.y < b.bb[3] + m && (pointInPoly(p, b.q) || (m > 0 && polyDist(p, b.qc) < m));
+  for (const en of G.paths) {
+    let P = en[0]; if (P.length < 2) continue; const hw = pathHalf(en), road = en[1] >= 12, seen = new Set(), near = [];
+    for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1]; for (let cx = Math.floor((Math.min(a.x, b.x) - hw) / C); cx <= Math.floor((Math.max(a.x, b.x) + hw) / C); cx++) for (let cy = Math.floor((Math.min(a.y, b.y) - hw) / C); cy <= Math.floor((Math.max(a.y, b.y) + hw) / C); cy++) { const g = grid.get(cx * 65536 + cy); if (g) for (const f of g) if (!seen.has(f)) { seen.add(f); near.push(f); } } }
+    for (const b of near) {
+      if (b.o && gone.has(b.o)) continue;
+      const m = road ? Math.max(0, hw - 3) : hw + 2;
+      // the stretch of the way that lies on it
+      const D = []; for (let k = 0; k < P.length - 1; k++) { const a = P[k], c = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / 4)); for (let t = k ? 1 : 0; t <= n; t++) D.push({ x: a.x + (c.x - a.x) * t / n, y: a.y + (c.y - a.y) * t / n, k: t === n ? k + 1 : k }); }
+      let i0 = -1, i1 = -1; for (let i = 0; i < D.length; i++) if (inQ(D[i], b, m)) { if (i0 < 0) i0 = i; i1 = i; }
+      if (i0 < 0) continue;
+      if (road) {   // a road, a street or a spur to a mine or a keep: what stands in it goes (a house out of town, a row in an unpaved spur's way, a stock pen)
+        if (b.o && !b.o.lm && !b.o.civic && (!b.fixed || (b.o.id === "row" && (!en[2] || en[1] >= 22)))) gone.add(b.o);
+        else if (b.pen) { gonePens.add(b.pen); const sh = world.objects.find((o) => o.type === "building" && o.pen && Math.abs(o.x - b.pen.shed.x) < 30 && Math.abs(o.y - b.pen.shed.y) < 20); if (sh) gone.add(sh); }
+        continue; }
+      if (b.o && b.o.town && !b.o.out) continue;   // (a lane in a town runs between its houses as the town was laid out)
+      // (a lane that ends at the place is its own: the track to a farm's door, the path to a pen's gate)
+      const endAt = (i) => { let L = 0; if (i === i0) { for (let j = 1; j <= i0; j++) L += Math.hypot(D[j].x - D[j - 1].x, D[j].y - D[j - 1].y); } else for (let j = i1 + 1; j < D.length; j++) L += Math.hypot(D[j].x - D[j - 1].x, D[j].y - D[j - 1].y); return L; };
+      if (endAt(i0) < 46 || endAt(i1) < 46) continue;
+      // round it by the nearer way: out to the corners of its ground, a little clear of them
+      const pad = (hw + 6) * 1.3, Q = quad(b, pad), A = D[i0 - 1] || D[0], B = D[i1 + 1] || D[D.length - 1];
+      const nearest = (p) => { let j = 0; for (let q = 1; q < 4; q++) if (Math.hypot(Q[q].x - p.x, Q[q].y - p.y) < Math.hypot(Q[j].x - p.x, Q[j].y - p.y)) j = q; return j; };
+      const ja = nearest(A), jb = nearest(B), ways = [[], []]; for (let j = ja; ; j = (j + 1) % 4) { ways[0].push(Q[j]); if (j === jb) break; } for (let j = ja; ; j = (j + 3) % 4) { ways[1].push(Q[j]); if (j === jb) break; }
+      const len = (W) => { let L = Math.hypot(W[0].x - A.x, W[0].y - A.y) + Math.hypot(W[W.length - 1].x - B.x, W[W.length - 1].y - B.y); for (let j = 1; j < W.length; j++) L += Math.hypot(W[j].x - W[j - 1].x, W[j].y - W[j - 1].y); return L; };
+      const way = len(ways[0]) <= len(ways[1]) ? ways[0] : ways[1];
+      P = P.slice(0, D[Math.max(0, i0 - 1)].k + 1).filter((q) => !inQ(q, b, pad * 0.6)).concat([V(Math.round(A.x), Math.round(A.y))], way.map((q) => V(Math.round(q.x), Math.round(q.y))), [V(Math.round(B.x), Math.round(B.y))], P.slice(D[Math.min(D.length - 1, i1 + 1)].k + 1).filter((q) => !inQ(q, b, pad * 0.6)));
+      en[0] = P;
+    }
+  }
+  // a field a road or a spur runs across (not one it ends at) is not ploughed
+  { const cut = new Set();
+    for (const en of G.paths) { if (en[1] < 12) continue; const P = en[0], hw = pathHalf(en); let L = 0; const D = [];
+      for (let k = 0; k < P.length - 1; k++) { const a = P[k], c = P[k + 1], l = Math.hypot(c.x - a.x, c.y - a.y), n = Math.max(1, Math.ceil(l / 5)); for (let t = k ? 1 : 0; t <= n; t++) D.push([a.x + (c.x - a.x) * t / n, a.y + (c.y - a.y) * t / n, L + l * t / n]); L += l; }
+      for (const f of G.fields) { if (cut.has(f)) continue; let n = 0; for (const [x, y, at] of D) { if (at < 60 || at > L - 60) continue; const q = V(x, y); if (pointInPoly(q, f) || polyDist(q, f.concat([f[0]])) < hw - 2) n++; } if (n >= 3) cut.add(f); } }
+    if (cut.size) G.fields = G.fields.filter((f) => !cut.has(f)); }
+  if (gonePens.size && world.pens) world.pens = world.pens.filter((P) => !gonePens.has(P));
+  if (gone.size) {
+    // (with a house goes the lane to its door, and its place among the camps and lodges)
+    const at = (o, p) => Math.abs(o.x - p.x) < 60 && Math.abs(o.y - p.y) < 40;
+    for (let i = G.paths.length - 1; i >= 0; i--) { const en = G.paths[i], P = en[0]; if (en[1] < 12 && P.length && [...gone].some((o) => at(o, P[0]) || at(o, P[P.length - 1]))) G.paths.splice(i, 1); }
+    for (const key of ["camps", "lodges"]) if (world[key]) world[key] = world[key].filter((c) => ![...gone].some((o) => (o.camp || o.lodge) && Math.abs(o.x - c.x) < 40 && Math.abs(o.y - c.y) < 25));
+    if (world.pens) world.pens = world.pens.filter((P) => !gonePens.has(P) && ![...gone].some((o) => o.pen && Math.abs(o.x - P.shed.x) < 30 && Math.abs(o.y - P.shed.y) < 20));
+    world.objects = world.objects.filter((o) => !(o.type === "prop" && o.kind === "logpile" && [...gone].some((g) => g.camp && Math.abs(g.x - o.x) < 40 && Math.abs(g.y - o.y) < 20)));
+    dropBuildings(world, gone);
+  }
+}
 function tidyRoads(world, roadPts) {
   const G = world.ground, gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
   const segD = (p, a, b) => { const dx = b.x - a.x, dy = (b.y - a.y) * 2, l2 = dx * dx + dy * dy || 1; let t = ((p.x - a.x) * dx + (p.y - a.y) * 2 * dy) / l2; t = Math.max(0, Math.min(1, t)); return Math.hypot(p.x - a.x - dx * t, (p.y - a.y) * 2 - dy * t); };
@@ -4485,6 +4555,10 @@ function tidyRoads(world, roadPts) {
   for (const o of world.objects) { if (o.type === "building" || o.type === "watermill" || o.type === "gatehouse" || o.type === "campfire") dest.push(o); else if (o.type === "prop" && /logpile|woodpile|stump|trough|haystack|handcart|signpost|dock|pier|jetty|mine|mill|quarry|boat/.test(o.kind || "")) work.push(o); }
   const walled = (world.settlements || []).filter((t) => t.walled && t.inner && t.inner.length > 2).map((t) => t.inner.concat([t.inner[0]]));
   const ends = []; for (const ps of world.passes || []) if (ps.pts && ps.pts.length) ends.push(ps.pts[0], ps.pts[ps.pts.length - 1]); for (const sm of world.seams || []) if (sm && sm.sign) ends.push(sm.sign);
+  // (a road taken up from an end where a mill's or a farm's lane leaves it: the lane carries on over that ground, back to where the road now ends)
+  const laneAt = (E) => G.paths.find((e2) => e2[1] >= 7 && e2[1] < 12 && e2[0].length > 1 && (gd(e2[0][0], E) < 8 || gd(e2[0][e2[0].length - 1], E) < 8));
+  const extendLane = (ln, pts) => { const L = ln[0], J = pts[pts.length - 1], cp = pts.slice(0, -1).map((q) => V(q.x, q.y)); if (!cp.length) return;
+    if (gd(L[0], J) <= gd(L[L.length - 1], J)) L.unshift(...cp); else L.push(...cp.reverse()); };
   const place = (p) => p.x < 110 || p.y < 110 || p.x > world.w - 110 || p.y > world.h - 110 || walled.some((W) => pointInPoly(p, W) || polyDist(p, W) < 40)
     || dest.some((o) => Math.abs(o.x - p.x) < 90 && gd(o, p) < 90) || work.some((o) => Math.abs(o.x - p.x) < 60 && gd(o, p) < 60)
     || G.fields.some((f) => { for (let k = 0; k < f.length; k++) if (segD(p, f[k], f[(k + 1) % f.length]) < 40) return true; return false; })
@@ -4494,13 +4568,16 @@ function tidyRoads(world, roadPts) {
   const onShared = (p, self) => bridges.some((b) => inBr(b, p, 30) && G.paths.some((en, j) => en !== self && en[1] >= 12 && inB(pbb[j], b, 60) && en[0].some((q) => inBr(b, q, 30))));   // (two roads that meet on a bridge)
   const meets = (p, self, k0, all) => { for (let j = 0; j < G.paths.length; j++) { const en = G.paths[j]; if (en[1] < 12 || !inB(pbb[j], p, 30)) continue; const q = en[0];
     for (let k = 0; k < q.length - 1; k++) { if (en === self && (all || Math.abs(k - k0) < Math.max(8, q.length / 3))) continue; if (segD(p, q[k], q[k + 1]) < 22) return true; } } return false; };
+  const bankD = (p) => { let m = 1e9; waters.forEach((wt, wi) => { if (inB(wbb[wi], p, wt.w / 2 + 60)) m = Math.min(m, polyDist(p, wt.pts) - wt.w / 2); }); return m; };
   for (let pass = 0, again = true; again && pass < 12; pass++) { again = false;
     for (let i = G.paths.length - 1; i >= 0; i--) { const en = G.paths[i], P = en[0]; if (en[1] < 12) continue; let cut = false;
-      for (const rev of [false, true]) { if (P.length < 2) break; if (rev) P.reverse();
+      for (const rev of [false, true]) { if (P.length < 2) break; if (rev) P.reverse(); const P0 = P.slice();
         let k = P.length - 1; if (onBridge(P[k], 10) && !onShared(P[k], en)) { while (k > 0 && onBridge(P[k], 34)) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }   // (a road that stops on a bridge has no bridge)
+        if (!onBridge(P[k], 30) && !meets(P[k], en, k) && bankD(P[k]) < 46) { while (k > 1 && bankD(P[k]) < 46) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }   // (a road that comes down to the water with no bridge to cross by stops short of the bank, not at its edge)
         if (!(place(P[k]) || onShared(P[k], en) || meets(P[k], en, k))) { while (k > 0 && !(place(P[k]) || meets(P[k], en, k, true))) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }
+        if (P.length < P0.length) { const ln = laneAt(P0[P0.length - 1]); if (ln) { extendLane(ln, P0.slice(Math.max(0, P.length - 1))); (en._lanes || (en._lanes = [])).push([ln, rev]); } }
         if (rev) P.reverse(); }
-      if (cut) { again = true; let L = 0; for (let k = 1; k < P.length; k++) L += gd(P[k - 1], P[k]); if (P.length < 2 || L < 40) { gone.push(...P); G.paths.splice(i, 1); pbb.splice(i, 1); } else pbb[i] = box(P); } } }
+      if (cut) { again = true; let L = 0; for (let k = 1; k < P.length; k++) L += gd(P[k - 1], P[k]); if (P.length < 2 || L < 40) { if (P.length > 1) for (const [ln, rv] of en._lanes || []) extendLane(ln, rv ? P.slice().reverse() : P.slice()); gone.push(...P); G.paths.splice(i, 1); pbb.splice(i, 1); } else pbb[i] = box(P); } } }
   // (what stood on the roads taken up)
   const kept = (p, w, d) => { for (let j = 0; j < G.paths.length; j++) { const en = G.paths[j]; if (en[1] < w || !inB(pbb[j], p, d + 4)) continue; const q = en[0]; for (let k = 0; k < q.length - 1; k++) if (segD(p, q[k], q[k + 1]) < d) return true; } return false; };
   pbb = G.paths.map((en) => box(en[0]));
@@ -4585,7 +4662,10 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
     const mid = tr[Math.floor(tr.length / 2)], end = tr[tr.length - 1];
     let wbest = null;
     for (const wt of waters) for (const q of dense(wt.pts)) { const d = dist(GP(q), GP(mid)); if (d < 320 && (!wbest || d < wbest[1])) wbest = [q, d, wt]; }
-    if (wbest) { const [q, d, wt] = wbest, gq = GP(q), gm = GP(mid), back = (wt.w / 2 + 14) / (d || 1); path(mid, SP(V(gq.x + (gm.x - gq.x) * back, gq.y + (gm.y - gq.y) * back))); }
+    if (wbest) { const [q, d, wt] = wbest, gq = GP(q), gm = GP(mid), back = (wt.w / 2 + 14) / (d || 1);
+      // (not where a road or a track runs just over the water: a path down to the bank there reads as a road the river cut in two)
+      let over = false; for (let t = 30; t <= 240 && !over; t += 15) { const b = SP(V(gq.x + (gq.x - gm.x) / (d || 1) * t, gq.y + (gq.y - gm.y) / (d || 1) * t)); over = nearRoad(roadPts, b, 30, 18); }
+      if (!over) path(mid, SP(V(gq.x + (gm.x - gq.x) * back, gq.y + (gm.y - gq.y) * back))); }
     const on = nearestOn(outside.concat(...tracks.filter((t) => t !== tr)), end, 120, 360);
     if (on) path(end, on[0]);
     else {   // on into the country, roughly the way the track was going
@@ -5221,6 +5301,20 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
 // gate opens into the town. A town with no wall yet has it standing apart nearby, a lane from its gate to the road.
 // The ward grows with each stage, a palisade round the building site, stone from the keep on.
 const WARD_R = [155, 180, 205, 230, 260];   // the ward's reach (ground units) by stage
+// the ground a keep's parts stand on (its tower, the forebuilding, the hall and the ranges round the court), each as
+// [u0, u1, v0, v1] about the model's own middle, as the model is built (art3d.js: castle) and as it is turned
+function keepParts(stage, face) {
+  const F = stage === 0 ? 1.35 : 1.5; let P;
+  if (stage >= 4) P = [[-66, 66, -66, 66]];
+  else if (stage === 0) P = [[-37, 46, -46, 44]];
+  else {
+    const k = [0, 46, 50, 54][stage] / 2, kc = -14;
+    P = [[kc - k - 1.2, kc + k + 4, kc - k - 1.2, kc + k + 4], [kc - 8, kc + 8, kc + k, kc + k + 16]];
+    if (stage >= 2) P.push([-6, 56, -62, -38], [34, 58, -36, 34], [-58, -40, 18, 63]); else P.push([14, 40, -42, 20]);
+    if (stage >= 3) P.push([38, 62, 32, 56]);
+  }
+  return P.map(([u0, u1, v0, v1]) => face === "u" ? [v0 * F, v1 * F, u0 * F, u1 * F] : [u0 * F, u1 * F, v0 * F, v1 * F]);
+}
 function inWard(w, p, pad = 0) { return pointInPoly(p, w.poly) || (pad > 0 && polyDist(p, w.poly.concat([w.poly[0]])) < pad); }
 function wardShape(C, gd, R, seed) {   // in ground units: an irregular polygon, its first edge square on to gd (the gate side)
   const N = 8, th = Math.atan2(gd.y, gd.x), out = [];
@@ -5342,11 +5436,12 @@ function placeKeep(world, st, v, mk, mt, roadPts, waters) {
   world.objects.push({ type: "building", id: "keep", stage: mk.stage, x: Math.round(B.x), y: Math.round(B.y + U / 2), m: mt, variant: hashInt(seed + 77) % 6, face, lm: true, town: st.key });
   for (let k = 0; k < (mk.stage ? 3 + mk.stage * 2 : 0); k++) world.glows.push({ x: B.x + ((k % 3) - 1) * 18, y: B.y - U * 0.3 - Math.floor(k / 3) * 14, s: 0.6 });
   if (mk.stage >= 1) {   // the court: a well, a cart and its load, barrels, crates and hay by the stables, a practice post
-    const kinds = ["well", "cartload", "barrels", "crates", "haystack", "barrels", "cart", "sacks"], Bg = GP(B);
+    const kinds = ["well", "cartload", "barrels", "crates", "haystack", "barrels", "cart", "sacks"], Bg = GP(B), Buv = UVOF(V(Math.round(B.x), Math.round(B.y))), parts = keepParts(mk.stage, face);
     for (let k = 0, n = 0; k < 40 && n < Math.min(kinds.length, 3 + mk.stage * 2); k++) {
       const a = (hashInt(seed + k * 37) % 628) / 100, r = R * (0.45 + (hashInt(seed + k * 11) % 30) / 100), q = SP(V(C.x + Math.cos(a) * r, C.y + Math.sin(a) * r));
       if (!inWard(w, q) || polyDist(q, poly.concat([poly[0]])) < 22) continue;
       if (Math.hypot(GP(q).x - Bg.x, GP(q).y - Bg.y) < 70 * (1 + mk.stage * 0.25)) continue;   // clear of the keep and its ranges
+      { const cq = UVOF(q), du = cq.u - Buv.u, dv = cq.v - Buv.v; if (parts.some(([u0, u1, v0, v1]) => du > u0 - 13 && du < u1 + 13 && dv > v0 - 13 && dv < v1 + 13)) continue; }   // (every part of it: the hall stands well out from the tower)
       if (world.objects.some((o) => o.court && Math.hypot(o.x - q.x, (o.y - q.y) * 2) < 26)) continue;
       const kind = kinds[n++];
       world.objects.push({ type: "prop", kind, seed: (seed + k) % 4, x: q.x, y: q.y + 2, px: q.x, py: q.y, rot: hashInt(seed + k) % 2 ? "v" : "", court: true });
@@ -6655,6 +6750,14 @@ function buildOverview(list, prov = 0) {
         if (P ? pointInPoly(q, P) || polyDist(q, P) < keep : gdist(q, st) < st.radius * 0.6) town[g] = i + 1;
       }
     });
+    // (the ground just outside a town's wall is no place for a road to run along: it costs more the nearer the wall, so a
+    // road comes away from its gate square to the wall and joins the others out in the open; and the plots a town's
+    // houses outside the wall stand on, now or when it is grown, are dear ground too: a road goes round them)
+    const glacis = new Float32Array(N);
+    S.forEach((st, i) => { if (list[i].outskirts) return; const c = st.center, tp = towns[i].poly; if (!tp || tp.length < 3) return; const PG = tp.concat([tp[0]]).map((q) => GP(V(q.x + c.x, q.y + c.y))), rr = radii[i] * 1.2 + 420, W = towns[i].walled ? 1 : 0.5;
+      for (let cy = Math.floor((c.y - rr * 0.6 - gy0) / CH); cy <= Math.floor((c.y + rr * 0.6 - gy0) / CH); cy++) for (let cx = Math.floor((c.x - rr - gx0) / CW); cx <= Math.floor((c.x + rr - gx0) / CW); cx++) {
+        if (cx < 0 || cy < 0 || cx >= nx || cy >= ny) continue; const g = cy * nx + cx; if (town[g]) continue; const d = polyDist(GP(mid(g)), PG); if (d < 340) glacis[g] = Math.max(glacis[g], W * (1 + 5 * (1 - d / 340))); } });
+    for (const f of world.sfeet) for (let cy = Math.floor((f.y - 30 - gy0) / CH); cy <= Math.floor((f.y + f.h + 6 - gy0) / CH); cy++) for (let cx = Math.floor((f.x - 6 - gx0) / CW); cx <= Math.floor((f.x + f.w + 6 - gx0) / CW); cx++) if (cx >= 0 && cy >= 0 && cx < nx && cy < ny && !town[cy * nx + cx]) blk[cy * nx + cx] |= 128;
     for (let g = 0; g < N; g++) if (!(blk[g] & 3) && !town[g]) { const x = g % nx, y = (g - x) / nx; let e = 0; for (let dy = -1; dy <= 1 && !e; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny && ((blk[Y * nx + X] & 3) || town[Y * nx + X])) { e = 1; break; } } if (e) blk[g] |= 32; }
     const mark = (pts, id) => { for (let j = 0; j < pts.length - 1; j++) { const a = pts[j], b = pts[j + 1], m = Math.max(1, Math.ceil(dist(a, b) / 18)); for (let k = 0; k <= m; k++) { const g = cellOf(V(a.x + (b.x - a.x) * k / m, a.y + (b.y - a.y) * k / m)); if (g < 0) continue; if (!road[g]) road[g] = id + 1; const x = g % nx, y = (g - x) / nx; for (let dy = -3; dy <= 3; dy++) for (let dx = -2; dx <= 2; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < nx && Y < ny) nearRd[Y * nx + X] = 1; } } } };
     // the way from one of the starts to one of the ends, as a run of cells
@@ -6676,7 +6779,7 @@ function buildOverview(list, prov = 0) {
           if (!dx && !dy) continue; const X = gx + dx, Y = gy + dy; if (X < x0 || X > x1 || Y < y0 || Y > y1) continue;
           const h = Y * nx + X, bl = blk[h], tw = town[h];
           if (!isEnd[h]) { if (bl & 1 || (bl & 2 && open[h] !== 1)) continue; if (open[h] === 2 || (tw && !open[h])) continue; }
-          let c = road[h] ? 0.42 : base[h] + (nearRd[h] ? 2.2 : 0) + (bl & 8 ? 4 : 0) + (bl & 16 && tw !== a + 1 && tw !== b + 1 ? 2.5 : 0) + (bl & 32 ? 1.6 : 0) + (bl & 64 ? 7 : 0);
+          let c = road[h] ? 0.42 : base[h] + (nearRd[h] ? 2.2 : 0) + (bl & 8 ? 4 : 0) + (bl & 16 && tw !== a + 1 && tw !== b + 1 ? 2.5 : 0) + (bl & 32 ? 1.6 : 0) + (bl & 64 ? 7 : 0) + glacis[h] + (bl & 128 ? 9 : 0);
           if (bl & 4 && !road[h]) { if (dry === true) continue; c += dry || 42; }   // (dry: true, never over water; a number, what a crossing costs)
           const nd = d + c * (dx && dy ? 1.414 : 1); if (nd < dd[h]) { dd[h] = nd; from[h] = g; push(nd, h); }
         }
@@ -6713,17 +6816,19 @@ function buildOverview(list, prov = 0) {
   };
   const tapStreet = (i, e, k, rw, paved) => {   // the road meets gate e's street at its k-th point: the street is laid that far, or parted there
     const D = apOf(i, e), Ls = apLaid.get(i + ":" + e), top = Ls.length ? Ls[Ls.length - 1].k1 : 0;
-    if (k > top) { const pts = D.slice(top, k + 1); rcourses.push(pts); world.ground.addPath(pts, rw, paved, 1.5); roadPts.push(...pts); roads.push(pts); roadW.push(rw); RG.mark(pts, roads.length - 1); Ls.push({ rid: roads.length - 1, k0: top, k1: k }); }
+    if (k > top) { const pts = D.slice(top, k + 1); rcourses.push(pts); world.ground.addPath(pts, rw, paved, 1);   /* (the gate's own street, between the plots kept along it: as broad as a street, not half as broad again like the road it becomes) */ roadPts.push(...pts); roads.push(pts); roadW.push(rw); RG.mark(pts, roads.length - 1); Ls.push({ rid: roads.length - 1, k0: top, k1: k }); }
     else { const pc = Ls.find((x) => k > x.k0 && k < x.k1); if (pc) roadSplits.push([pc.rid, D[k]]); }
     return D[k];
   };
   const routeRoad = (a, b, ext, RWC, rw, paved, spur) => {   // (spur: from that one gate of town a to the nearest road already laid)
     const Sb = ext || S[b], bi = ext ? -9 : b, starts = [], ends = [], gateA = new Map(), gateB = new Map(), sPen = [], ePen = [];
     const along = (D, k) => { let t = 0; for (let q = 1; q <= k; q++) t += dist(D[q - 1], D[q]); return t / 80 * 0.42; };
-    for (const e in S[a].gexits) { if (spur && e !== spur.e) continue; const D = apOf(a, e); for (let k = 0; k < D.length; k++) { const g = RG.cellOf(D[k]); if (g < 0 || (D.length > 1 && RG.wet(D[k]) && !(spur && k === D.length - 1))) continue; if (!gateA.has(g)) { starts.push(g); sPen.push(along(D, k)); } else if (gateA.get(g)[0] !== e) continue; gateA.set(g, [e, k]); } }
+    // (a walled town's road leaves its gate's street well out from the wall, or at the street's end: it comes out of the gate square to the wall, and turns for where it is going out in the open)
+    const kMin = (i, D) => { if (!towns[i].walled || D.length < 2) return 0; let run = 0, k = 0; while (k < D.length - 1 && run < 230) { run += dist(GP(D[k]), GP(D[k + 1])); k++; } while (k < D.length - 1 && RG.wet(D[k])) k++; return RG.wet(D[k]) ? 0 : k; };
+    for (const e in S[a].gexits) { if (spur && e !== spur.e) continue; const D = apOf(a, e), k0 = kMin(a, D); for (let k = k0; k < D.length; k++) { const g = RG.cellOf(D[k]); if (g < 0 || (D.length > 1 && RG.wet(D[k]) && !(spur && k === D.length - 1))) continue; if (!gateA.has(g)) { starts.push(g); sPen.push(along(D, k)); } else if (gateA.get(g)[0] !== e) continue; gateA.set(g, [e, k]); } }
     if (spur) { const g0 = starts[0]; if (g0 == null) return null; const c = RG.mid(g0); for (let dy = -40; dy <= 40; dy++) for (let dx = -20; dx <= 20; dx++) { if (Math.abs(dx) < 4 && Math.abs(dy) < 8) continue; const g = RG.cellOf(V(c.x + dx * 80, c.y + dy * 40)); if (g >= 0 && RG.road[g] && !gateA.has(g)) { ends.push(g); ePen.push(0); } } }
     else if (ext) for (const e in Sb.gexits) { const g = RG.cellOf(Sb.gexits[e]); if (g >= 0 && !gateB.has(g) && !gateA.has(g)) { gateB.set(g, [e, 0]); ends.push(g); ePen.push(0); } }
-    else for (const e in Sb.gexits) { const D = apOf(b, e); for (let k = 0; k < D.length; k++) { const g = RG.cellOf(D[k]); if (g < 0 || gateA.has(g) || (D.length > 1 && RG.wet(D[k]))) continue; if (!gateB.has(g)) { ends.push(g); ePen.push(along(D, k)); } else if (gateB.get(g)[0] !== e) continue; gateB.set(g, [e, k]); } }
+    else for (const e in Sb.gexits) { const D = apOf(b, e), k0 = kMin(b, D); for (let k = k0; k < D.length; k++) { const g = RG.cellOf(D[k]); if (g < 0 || gateA.has(g) || (D.length > 1 && RG.wet(D[k]))) continue; if (!gateB.has(g)) { ends.push(g); ePen.push(along(D, k)); } else if (gateB.get(g)[0] !== e) continue; gateB.set(g, [e, k]); } }
     if (!starts.length || !ends.length) return null;
     let path = RG.find(starts, ends, a, bi, sPen, ePen, null, !!ext, !!(spur && spur.dry)); if (!path || path.length < 2) return null;
     // (a way that goes out and round and back again, to save itself a bridge, takes the bridge instead)
@@ -7046,6 +7151,22 @@ function buildOverview(list, prov = 0) {
   for (const i of order) townOutposts(world, K, S[i], list[i], O);
   { const provs = [...new Set([...place.values()].map((q) => q.prov))].sort((p, q) => p - q), pi = provs.indexOf(prov), loose = (data.outskirts && data.outskirts.loose) || [];   // the homesteads out in the wilds, shared out among the provinces that hold towns
     addHomesteads(world, S, waters, roadPts, provs.length < 2 ? loose : loose.filter((row) => (hashStr(String(row[0])) >>> 0) % provs.length === pi), O, place, K); }
+  // A lane comes to the road, and the country was laid out against every gate's street as it will one day run (see
+  // staticRoads), whether or not a road has come up it yet. So a mill's or a farm's lane could end at a street not laid
+  // that far: a track to nowhere, or one that picked up again beyond a river its street had stopped short of. Wherever
+  // a lane ends on a gate's street, the street is laid out to it, with a bridge where it crosses the water.
+  { const laidPts = []; for (const en of world.ground.paths) if (en[1] >= 12) laidPts.push(...denseLine(en[0], 12));
+    const ends = []; for (const en of world.ground.paths) if (en[1] >= 7 && en[1] < 12 && en[0].length > 1) ends.push([en[0], 0], [en[0], en[0].length - 1]);
+    for (const ml of mills) if (ml.lane && (+ml.st.v.tokens || 0) >= MILL_AT) ends.push([ml.lane, ml.lane.length - 1]);
+    for (const [L, at] of ends) { const E = L[at]; if (nearRoad(laidPts, E, 24, 14)) continue;
+      let hit = null; S.forEach((st, i) => { if (list[i].outskirts || Math.abs(st.center.x - E.x) > 3000 || Math.abs(st.center.y - E.y) > 2000) return; for (const e in st.gexits) { const D = apOf(i, e); for (let k = 1; k < D.length; k++) { const d = dist(D[k], E); if (d < 16 && (!hit || d < hit.d)) hit = { i, e, k, d }; } } });
+      if (!hit) continue;
+      // (it joins the street a little way on from any water there, clear of the bridge's end)
+      const D = apOf(hit.i, hit.e), wetNear = (q) => waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + 70); let k = hit.k; while (k < D.length - 1 && wetNear(D[k])) k++;
+      if (k !== hit.k) L[at] = V(D[k].x, D[k].y);
+      const n0 = roads.length; tapStreet(hit.i, hit.e, Math.min(D.length - 1, k + 1), 26, false);
+      for (let j = n0; j < roads.length; j++) { for (const wt of waters) addBridges(world, [roads[j]], wt, roadW[j] / 2 + 2, false); laidPts.push(...denseLine(roads[j], 12)); roadPts.push(...roads[j]); }
+    } }
   world.onMountain = onMountain;
   addLivestock(world, S, waters, roadPts);
   const footPts = addTracks(world, rngOf(hashInt(S.length * 7919 + Math.round(S[0] ? S[0].center.x : 0))), S, waters, roadPts, K);
@@ -7053,19 +7174,21 @@ function buildOverview(list, prov = 0) {
   settleBuildings(world, waters);
   world.waters = waters; world.peaks = peaks;
   showMills(world, mills);
+  clearRoads(world);
   tidyRoads(world, roadPts);
   addWear(world);
   addYards(world, rng, waters);
   addLamps(world, rng, waters);
   addCampfires(world, rng, waters, S, Math.max(4, S.length));
   urbanize(world, S);
+  const roadLine = []; for (const en of world.ground.paths) if (en[1] >= 12) roadLine.push(...denseLine(en[0], 24));   // (every road as it runs, not its points alone: along a pass they lie far apart, and trees stood between them)
   forestFill(world, rng, (p, r) => {
     const pad = 110 + r.range(-20, 40);
     if (S.some((st) => Math.abs(p.x - st.center.x) < st.radius * 1.2 + 300 && Math.abs(p.y - st.center.y) < st.radius * 0.72 + 300 && (insideTown(st, p, -pad) || canopyOver(st, p)))) return true;
     if (seaG(sea, p) > -80 - r.range(0, 60) || seaG(sea, V(p.x, p.y - 80)) > -20 || (sea.N && seaF(sea.N, V(p.x, p.y - 120)) > -20)) return true;   // the shore is open (and no crown stands up over the northern sea)
     // keep the banks open, and keep tree tops (which stand above their roots) off the water
     if (waters.some((wt, i) => p.x > wbox[i][0] && p.y > wbox[i][1] && p.x < wbox[i][2] && p.y < wbox[i][3] + 90 && (polyDist(p, wt.pts) < wt.w / 2 + 44 || polyDist(V(p.x, p.y - 70), wt.pts) < wt.w / 2 + 30))) return true;
-    if (nearRoad(roadPts, p, 80, 50)) return true;
+    if (nearRoad(roadPts, p, 80, 50) || nearRoad(roadLine, p, 62, 40)) return true;
     if (nearRoad(footPts, p, 18, 12)) return true;
     if (onMountain(p) || onMountain(V(p.x, p.y - 50))) return true;
     return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
@@ -7081,16 +7204,107 @@ function buildOverview(list, prov = 0) {
     }
     dropBuildings(world, cut); }
   wallsClear(world);
+  gateNecks(world);
   for (const t of world.terrain) t.level(world.ground.paths);   // every road, lane and track now laid: none runs under a rise in the ground
   // the heights are bare: no lowland tree or bush stands drawn on the upper slopes or on the snow (the range reads as high as it is)
   { const up = (o) => { let z = 0; for (const t of world.terrain) z = Math.max(z, t.heightOn(o.x, o.y), t.heightOn(o.x, o.y - 14)); return z; };
     world.objects = world.objects.filter((o) => !((o.type === "forest" || o.type === "bush") && !o.square && up(o) > 62 + (hashInt(Math.round(o.x) * 31 + Math.round(o.y - DY)) % 30))); }
+  clearVerges(world);
   DY = 0;
   return world;
+}
+// No tree, bush or boulder stands in a way. The woods were kept back from the roads by the roads' own points, which lie
+// far apart along a pass (so a tree could stand between two of them), and the lanes and tracks laid after the hedges
+// and the river stones knew nothing of them: with every way laid, whatever still stands within a way's painted breadth
+// (and a little verge) is taken up. The trees a town plants along its own streets and in its squares stay.
+function clearVerges(world) {
+  const C = 96, grid = new Map();
+  for (const en of world.ground.paths) { if (en[1] < 7) continue; const hw = pathHalf(en), P = en[0];
+    for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 6));
+      for (let t = k ? 1 : 0; t <= n; t++) { const x = a.x + (b.x - a.x) * t / n, y = a.y + (b.y - a.y) * t / n, key = Math.floor(x / C) * 65536 + Math.floor(y / C); let g = grid.get(key); if (!g) grid.set(key, g = []); g.push(x, y, hw); } } }
+  const on = (x, y, m) => { for (let cx = Math.floor((x - 40) / C); cx <= Math.floor((x + 40) / C); cx++) for (let cy = Math.floor((y - 40) / C); cy <= Math.floor((y + 40) / C); cy++) { const g = grid.get(cx * 65536 + cy); if (g) for (let i = 0; i < g.length; i += 3) { const r = g[i + 2] + m; if (Math.abs(g[i] - x) < r && Math.abs(g[i + 1] - y) < r && Math.hypot(g[i] - x, g[i + 1] - y) < r) return true; } } return false; };
+  const LOOSE = new Set(["stump", "logpile", "woodpile", "handcart", "haystack", "trough", "debris", "sacks", "baskets", "barrels", "crates", "cartload", "cart", "goods", "pots"]);
+  const inSquare = (x, y) => (world.ground.plazas || []).some(([c, rx, ry]) => Math.hypot((x - c.x) / (rx * 1.02), (y - c.y) / (ry * 1.02)) < 1);   // (a market's own stalls and carts stand in its square, where the streets meet)
+  // the ways wagons use: roads and streets whole, a cart track but for its last paces (its own woodpile and barrow lie at its end)
+  const wag = new Map();
+  for (const en of world.ground.paths) { if (en[1] < 12) continue; const hw = pathHalf(en), P = en[0], track = hw < 11; let L = 0, run = 0; if (track) for (let k = 0; k < P.length - 1; k++) L += Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y);
+    for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(l / 6));
+      for (let t = k ? 1 : 0; t <= n; t++) { const at = run + l * t / n; if (track && (at < 46 || at > L - 46)) continue; const x = a.x + (b.x - a.x) * t / n, y = a.y + (b.y - a.y) * t / n, key = Math.floor(x / C) * 65536 + Math.floor(y / C); let g = wag.get(key); if (!g) wag.set(key, g = []); g.push(x, y, hw); } run += l; } }
+  const onRoad = (x, y, m, out) => { let deep = 0; for (let cx = Math.floor((x - 40) / C); cx <= Math.floor((x + 40) / C); cx++) for (let cy = Math.floor((y - 40) / C); cy <= Math.floor((y + 40) / C); cy++) { const g = wag.get(cx * 65536 + cy); if (g) for (let i = 0; i < g.length; i += 3) { const d = g[i + 2] + m - Math.hypot(g[i] - x, g[i + 1] - y); if (d > deep) { deep = d; if (out) { out.x = g[i]; out.y = g[i + 1]; out.hw = g[i + 2]; } } } } return deep > 0; };
+  // a fire burning in a street is moved to its side (or put out, if a house stands there)
+  { const feet = world.objects.filter((o) => o.type === "building").map((o) => { try { return footBox(o); } catch (e) { return null; } }).filter(Boolean);
+    world.objects = world.objects.filter((o) => {
+      if (o.type !== "campfire" || inSquare(o.x, o.y)) return true; const c = {}; if (!onRoad(o.x, o.y, 19, c)) return true;
+      { let n = 0; for (const en of world.ground.paths) if (en[1] >= 12) for (const q of [en[0][0], en[0][en[0].length - 1]]) if (Math.abs(q.x - o.x) < 14 && Math.abs(q.y - o.y) < 10) n++; if (n >= 2) return true; }   // (a hamlet's own fire, where its ways meet: its square, before it has one)
+      const dx = o.x - c.x, dy = o.y - c.y, l = Math.hypot(dx, dy); let nx = l > 0.5 ? dx / l : 0.9, ny = l > 0.5 ? dy / l : 0.45;
+      for (let t = 0; t < 24; t++) { const an = Math.atan2(ny, nx) + (t % 12) * Math.PI / 6 * (t % 2 ? -1 : 1), rr = c.hw + 22 + (t >= 12 ? 14 : 0), q = V(Math.round(c.x + Math.cos(an) * rr), Math.round(c.y + Math.sin(an) * rr * 0.6)), u = UVOF(q);
+        if (onRoad(q.x, q.y, 19) || feet.some((b) => u.u > b.u0 - 12 && u.u < b.u1 + 12 && u.v > b.v0 - 12 && u.v < b.v1 + 12) || world.objects.some((p) => p !== o && p.type !== "building" && Math.abs(p.x - q.x) < 14 && Math.abs(p.y - q.y) < 9)) continue;
+        o.x = q.x; o.y = q.y; return true; }
+      return false; }); }
+  world.objects = world.objects.filter((o) => {
+    if (o.type === "forest") return o.square || (o.street || o.park ? !onRoad(o.x, o.y - 1, 4.5) : !on(o.x, o.y - 1, o.lone ? 7 : 9));
+    if (o.type === "bush") return o.square || !on(o.x, o.y - 1, 5);
+    if (o.type === "prop" && o.kind === "rocks") return !on(o.px ?? o.x, o.py ?? o.y, 5);
+    if (o.type === "prop" && !o.yard && LOOSE.has(o.kind)) { const x = o.px ?? o.x, y = o.py ?? o.y - 2; return inSquare(x, y) || !onRoad(x, y, 2); }   // (a woodcutters' stump or a barrow left out in the country, where a road was since laid)
+    return true;
+  });
 }
 // No road, street, lane or track crosses a wall except through a gate: with every wall standing (a town's rings, its
 // fortress wall, its keep's ward) and every way laid, any way that still runs across a wall away from a gate is cut
 // there, stopping a few paces short of the wall on either side; a stub left over is taken up.
+// A wall tower never stands in a street. Towers put down twice on one spot (where two walls meet) are one tower; a
+// street that ends under a tower stops short of it; and where a street runs past a tower closer than its own painted
+// breadth (the towers either side of an opening in the wall), the street draws in to pass between them, centred in
+// the opening, and widens again beyond. No tower or wall is moved.
+function gateNecks(world) {
+  const G = world.ground, T = world.objects.filter((o) => o.type === "tower"), dead = new Set();
+  for (let i = 0; i < T.length; i++) { if (dead.has(T[i])) continue; for (let j = i + 1; j < T.length; j++) if (T[j].kind === T[i].kind && Math.abs(T[j].x - T[i].x) < 3 && Math.abs(T[j].y - T[i].y) < 3) dead.add(T[T[i].tall && !T[j].tall ? j : T[j].tall && !T[i].tall ? i : j]); }
+  // (and none stands in a gateway itself)
+  { const gs = []; for (const st of world.settlements || []) for (const q of st.wallGates || []) gs.push(q.p); for (const t of T) if (gs.some((q) => Math.abs(q.x - t.x) < 10 && Math.abs(q.y - (t.y - 2)) < 7)) dead.add(t); }
+  if (dead.size) world.objects = world.objects.filter((o) => !dead.has(o));
+  const obs = []; for (const o of world.objects) { if (o.type === "tower" && !dead.has(o)) obs.push({ x: o.x, y: o.y - 4, rx: 9, ry: 4.5, t: o }); else if (o.type === "wall") obs.push({ x: o.pa.x, y: o.pa.y, rx: 2, ry: 2 }, { x: o.pb.x, y: o.pb.y, rx: 2, ry: 2 }); }
+  const towers = obs.filter((o) => o.t); if (!towers.length) return;
+  const extra = [];
+  for (let pi = 0; pi < G.paths.length; pi++) {
+    const en = G.paths[pi]; if (en[1] < 12 || en[0].length < 2) continue;
+    for (let round = 0; round < 6; round++) {
+      const P = en[0], hw = pathHalf(en); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+      let worst = null;
+      for (const tw of towers) { if (tw.x < x0 - 30 || tw.x > x1 + 30 || tw.y < y0 - 30 || tw.y > y1 + 30) continue;
+        let bd = Infinity, bk = 0, bt = 0; for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((tw.x - a.x) * dx + (tw.y - a.y) * dy) / l2)), d = Math.hypot(tw.x - a.x - dx * t, tw.y - a.y - dy * t); if (d < bd) { bd = d; bk = k; bt = t; } }
+        const a = P[bk], b = P[bk + 1], c = V(a.x + (b.x - a.x) * bt, a.y + (b.y - a.y) * bt), sl = Math.hypot(b.x - a.x, b.y - a.y) || 1, tx = (b.x - a.x) / sl, ty = (b.y - a.y) / sl;
+        let nx = (tw.x - c.x) / (bd || 1), ny = (tw.y - c.y) / (bd || 1); if (bd < 0.5) { nx = -ty; ny = tx; }
+        const rT = Math.hypot(tw.rx * nx, tw.ry * ny), over = hw + rT + 1.2 - bd; if (over <= 0) continue;
+        if (!worst || over > worst.over) worst = { tw, over, bd, bk, bt, c, nx, ny, tx, ty, rT, hw };
+      }
+      if (!worst) break;
+      const { tw, bd, bk, bt, c, nx, ny, tx, ty, rT } = worst;
+      let at = 0, L = 0; for (let k = 0; k < P.length - 1; k++) { const l = Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y); if (k < bk) at += l; else if (k === bk) at += l * bt; L += l; }
+      if (at < 1.5 || at > L - 1.5) {   // the street ends there: it stops short of the tower
+        const need = worst.over + 0.5, head = at < 1.5; let left = need; const Q = head ? P.slice() : P.slice().reverse();
+        while (Q.length > 1 && left > 0) { const l = Math.hypot(Q[1].x - Q[0].x, Q[1].y - Q[0].y); if (l <= left) { Q.shift(); left -= l; } else { Q[0] = V(Q[0].x + (Q[1].x - Q[0].x) * left / l, Q[0].y + (Q[1].y - Q[0].y) * left / l); left = 0; } }
+        en[0] = head ? Q : Q.reverse(); if (en[0].length < 2) break; continue;
+      }
+      // the room on the tower's side and on the other side of the street
+      const eT = bd - rT; let eO = Infinity;
+      for (const o of obs) { if (o === tw) continue; const dx = o.x - c.x, dy = o.y - c.y; if (Math.abs(dx) > 60 || Math.abs(dy) > 60) continue; const side = -(dx * nx + dy * ny), along = Math.abs(dx * tx + dy * ty); if (side <= 0 || along > 14) continue; eO = Math.min(eO, side - Math.hypot(o.rx * nx, o.ry * ny)); }
+      const shift = Math.max(0, Math.min((eO - eT) / 2, worst.hw + 1.5 - eT)), hNew = Math.max(3, Math.min(worst.hw, eT + shift - 1.5));
+      // the street as points every few paces, drawn aside round the tower and (if it must) drawn in to pass it
+      const D = []; { let run = 0; for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y), near = run + l > at - 70 && run < at + 70, n = near ? Math.max(1, Math.ceil(l / 6)) : 1; for (let t = k ? 1 : 0; t <= n; t++) D.push([a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n, run + l * t / n]); run += l; } }
+      for (const d of D) { const s = Math.abs(d[2] - at); if (s < 60) { const w = 0.5 * (1 + Math.cos(Math.PI * s / 60)); d[0] -= nx * shift * w; d[1] -= ny * shift * w; } }
+      const pt = (d) => V(Math.round(d[0] * 10) / 10, Math.round(d[1] * 10) / 10);
+      if (hNew < worst.hw - 0.4) {   // three stretches: up to the neck, the neck, and on
+        const NK = 15, A = D.filter((d) => d[2] <= at - NK), M = D.filter((d) => d[2] >= at - NK - 6.5 && d[2] <= at + NK + 6.5), B = D.filter((d) => d[2] >= at + NK);
+        const wide = en[3] || 1, wN = en[2] ? hNew * 2 : hNew * 2 / wide >= 12 ? hNew * 2 / wide / 1.06 : hNew * 2 / wide;
+        const neck = [M.map(pt), Math.max(4, Math.round(wN * 10) / 10), en[2], en[3]]; neck.neck = true; extra.push(neck);
+        if (A.length > 1) { en[0] = A.map(pt); if (B.length > 1) { const rest = [B.map(pt), en[1], en[2], en[3]]; if (en.pass) rest.pass = true; G.paths.push(rest); } }
+        else if (B.length > 1) en[0] = B.map(pt); else { en[0] = M.map(pt); en[1] = neck[1]; extra.pop(); }
+        continue;   // (the rest of it is looked at as its own stretch, further down the list)
+      } else en[0] = D.map(pt);
+    }
+  }
+  for (const e of extra) G.paths.push(e);
+}
 function wallsClear(world) {
   const by = new Map();
   for (const o of world.objects) if (o.type === "wall") { let g = by.get(o.town); if (!g) by.set(o.town, g = { walls: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, gates: (world.wardGates || []).slice() }); g.walls.push(o); g.x0 = Math.min(g.x0, o.pa.x, o.pb.x); g.x1 = Math.max(g.x1, o.pa.x, o.pb.x); g.y0 = Math.min(g.y0, o.pa.y, o.pb.y); g.y1 = Math.max(g.y1, o.pa.y, o.pb.y); }
@@ -7099,7 +7313,7 @@ function wallsClear(world) {
   const groups = [...by.values()], len = (q) => { let t = 0; for (let i = 1; i < q.length; i++) t += dist(q[i - 1], q[i]); return t; };
   const out = [];
   for (const e of world.ground.paths) {
-    const pts = e[0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const pts = e[0], back = Math.max(8, pathHalf(e) + 3); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
     const near = groups.filter((g) => g.x1 >= x0 && g.x0 <= x1 && g.y1 >= y0 && g.y0 <= y1);
     if (!near.length || pts.length < 2) { out.push(e); continue; }
@@ -7108,11 +7322,11 @@ function wallsClear(world) {
       const a = pts[i], b = pts[i + 1], xs = [], sx0 = Math.min(a.x, b.x), sx1 = Math.max(a.x, b.x), sy0 = Math.min(a.y, b.y), sy1 = Math.max(a.y, b.y);
       for (const g of near) { if (g.x1 < sx0 || g.x0 > sx1 || g.y1 < sy0 || g.y0 > sy1) continue;
         for (const w of g.walls) { if (Math.max(w.pa.x, w.pb.x) < sx0 || Math.min(w.pa.x, w.pb.x) > sx1 || Math.max(w.pa.y, w.pb.y) < sy0 || Math.min(w.pa.y, w.pb.y) > sy1) continue;
-          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => dist(gq, x) < 32) && !xs.some((q) => dist(q, x) < 2)) xs.push(x); } }
+          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => { const d = dist(gq, x); return d < 32 && d >= 11; }) && !xs.some((q) => dist(q, x) < 2)) xs.push(x); } }   // (by a gate's jamb is through the gate; but a wall standing right across where a gate is only planned is a wall)
       xs.sort((p, q) => dist(a, p) - dist(a, q));
       for (const x of xs) {
         const l = dist(a, b) || 1, d = dist(a, x), at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
-        hit = true; cur.push(at(Math.max(0, d - 8) / l)); pieces.push(cur); cur = [at(Math.min(l, d + 8) / l)];
+        hit = true; cur.push(at(Math.max(0, d - back) / l)); pieces.push(cur); cur = [at(Math.min(l, d + back) / l)];
       }
       cur.push(b);
     }
@@ -7212,8 +7426,10 @@ function townWay(here, roads, rng) {
     const g = st.graph, outs = ex.filter((e) => e !== from && roads.some((r) => dist(r[0], e) < 90 || dist(r[r.length - 1], e) < 90));
     let mid = g.nearest(st.center); if (onBridgeDeck(g.pts[mid].x, g.pts[mid].y)) mid = -1;
     const to = outs.length && (mid < 0 || rng() < 0.7) ? g.nearest(outs[rng.int(outs.length)]) : mid; if (to < 0) return null;
-    const way = g.route(g.nearest(from), to);
-    return way.length > 1 ? deckWay(way) : null;
+    // (a cart keeps to the lanes: not over a waypoint that lies under a fountain or a stall, if there is another way)
+    if (!g.under) { g.under = new Set(); g.pts.forEach((q, i) => { if (solidsNear(q.x, q.y).some((sd) => Math.hypot(q.x - sd.x, (q.y - sd.y) * 2) < sd.r + 4)) g.under.add(i); }); }
+    const a0 = g.nearest(from); let way = g.under.size ? g.route(a0, to, g.under) : []; if (way.length < 2) way = g.route(a0, to);
+    return way.length > 1 ? deckWay(roundSolids(way)) : null;
   }
   return null;
 }
@@ -7247,16 +7463,117 @@ function travellersFor(world) {
 // ------------------------------------------------------------ villagers (port of villager.gd)
 // what a walker steps round in a square: the centrepiece, stalls, benches, carts (screen units, the ground ellipse twice as wide as deep)
 const STEP_ROUND = { stall: 17, well: 15, fountain: 24, cross: 12, statue: 13, maypole: 6, stocks: 8, bench: 7, trough: 8, cart: 13, cartload: 13, handcart: 8, barrels: 6, crates: 6, goods: 6 };
+const solidOf = (o) => o.type === "prop" ? (o.yard ? (o.square && o.cx ? { x: o.cx.x, y: o.cx.y, r: 15, kind: "garden" } : null) : STEP_ROUND[o.kind] ? { x: o.px ?? o.x, y: o.py ?? o.y, r: STEP_ROUND[o.kind], kind: o.kind } : null)
+  : o.square && o.type === "bush" ? { x: o.x, y: o.y - 1, r: 6, kind: "bush" } : o.square && o.type === "forest" ? { x: o.x, y: o.y - 1, r: 8, kind: "tree" } : null;
 function solidsNear(x, y) {
   if (!world._solids) {
     world._solids = new Map();
-    for (const o of world.objects) if (o.type === "prop" && !o.yard && STEP_ROUND[o.kind]) {
-      const k = Math.floor(o.x / 80) + "," + Math.floor(o.y / 80); if (!world._solids.has(k)) world._solids.set(k, []); world._solids.get(k).push(o);
+    for (const o of world.objects) { const sd = solidOf(o); if (!sd) continue;
+      const k = Math.floor(sd.x / 80) + "," + Math.floor(sd.y / 80); if (!world._solids.has(k)) world._solids.set(k, []); world._solids.get(k).push(sd);
     }
   }
   const out = [], i0 = Math.floor(x / 80), j0 = Math.floor(y / 80);
   for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) { const a = world._solids.get(i + "," + j); if (a) out.push(...a); }
   return out;
+}
+// A way on foot or by cart, led round whatever stands in it (a fountain, a well, a stall, a bench, a bed of flowers): a
+// waypoint under one is left out (the square's middle, under its fountain), a stretch that would cut through one goes
+// round its rim on the shorter side, and a way that ends inside one ends at its rim.
+function roundSolids(pts) {
+  if (!pts || pts.length < 2) return pts;
+  const inS = (p, sd, m) => Math.hypot(p.x - sd.x, (p.y - sd.y) * 2) < sd.r + m;
+  const under = (p) => { for (const sd of solidsNear(p.x, p.y)) if (inS(p, sd, 1)) return sd; return null; };
+  let P = pts.filter((p, i) => i === 0 || i === pts.length - 1 || !under(p));
+  { const a = P[0], sd = under(a);   // (setting out from right beside one: straight out from it first, then on round it)
+    if (sd) { const dx = a.x - sd.x, dy = (a.y - sd.y) * 2, l = Math.hypot(dx, dy) || 1, q = V(sd.x + dx / l * (sd.r + 3), sd.y + dy / l * (sd.r + 3) / 2); q.ok = true; P = [a, q].concat(P.slice(1)); } }
+  { const e = P[P.length - 1], sd = under(e), a = P[P.length - 2];
+    if (sd) { const dx = a.x - sd.x, dy = (a.y - sd.y) * 2, l = Math.hypot(dx, dy) || 1; P = P.slice(0, -1).concat([V(sd.x + dx / l * (sd.r + 2), sd.y + dy / l * (sd.r + 2) / 2)]); } }
+  for (let pass = 0; pass < 3; pass++) {
+    const out = [P[0]]; let any = false;
+    for (let i = 1; i < P.length; i++) {
+      const b = P[i];
+      for (let guard = 0; guard < 8; guard++) {   // (one thing after another along the same stretch)
+        const a = out[out.length - 1], ax = a.x, ay = a.y * 2, dx = b.x - ax, dy = b.y * 2 - ay, L2 = dx * dx + dy * dy;
+        let hit = null, ht = 2;
+        if (L2 > 4 && !(out.length === 1 && b.ok && pass === 0 && under(a))) { const n = Math.max(1, Math.ceil(Math.sqrt(L2) / 70)), seen = new Set();
+          for (let k = 0; k <= n; k++) for (const sd of solidsNear(ax + dx * k / n, (ay + dy * k / n) / 2)) { if (seen.has(sd)) continue; seen.add(sd);
+            const t = Math.max(0, Math.min(1, ((sd.x - ax) * dx + (sd.y * 2 - ay) * dy) / L2)), d = Math.hypot(ax + dx * t - sd.x, ay + dy * t - sd.y * 2);
+            if (d < sd.r + 1 && t < ht && !inS(a, sd, 1) && !inS(b, sd, 1)) { hit = sd; ht = t; } } }
+        if (!hit) break;
+        const sx = hit.x, sy = hit.y * 2, la = Math.hypot(ax - sx, ay - sy), lb = Math.hypot(b.x - sx, b.y * 2 - sy), a0 = Math.atan2(ay - sy, ax - sx);
+        let da = Math.atan2(b.y * 2 - sy, b.x - sx) - a0; while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2;
+        const arc = (sg, turn, R) => { const fa = Math.acos(Math.min(1, R / la)), fb = Math.acos(Math.min(1, R / lb)), span = Math.max(0, turn - fa - fb), n = Math.max(1, Math.ceil(span / 0.55)), l = []; for (let k = 0; k <= n; k++) { const an = a0 + sg * (fa + span * k / n), q = V(sx + Math.cos(an) * R, (sy + Math.sin(an) * R) / 2); q.ok = true; l.push(q); } return l; };
+        const both = (R) => { const l1 = arc(da < 0 ? -1 : 1, Math.abs(da), R); if (!l1.some(under)) return l1; const l2 = arc(da < 0 ? 1 : -1, Math.PI * 2 - Math.abs(da), R); return l2.some(under) ? null : l2; };
+        // the shorter way round; the other way if that runs into the next thing; and if things stand hard against it on both sides (the benches round a fountain), round them too
+        let l = both(hit.r + 3);
+        if (!l) { let R2 = hit.r; for (const s2 of solidsNear(hit.x, hit.y)) { if (s2 === hit) continue; const d2 = Math.hypot(s2.x - hit.x, (s2.y - hit.y) * 2); if (d2 < hit.r + s2.r + 7) R2 = Math.max(R2, d2 + s2.r); } l = both(R2 + 3) || arc(da < 0 ? -1 : 1, Math.abs(da), R2 + 3); }
+        out.push(...l); any = true;
+      }
+      out.push(b);
+    }
+    P = out; if (!any) break;
+  }
+  return roundHouses(P);
+}
+// ... and round a building that a stretch of the way would cut through (a door's own lane laid through the house it
+// serves, a woodcutter crossing behind his cabin): by its corners, the shorter way round. A way that starts or ends
+// inside one (in at its door) is let be.
+function roundHouses(P) {
+  let F = world._feetIdx;
+  if (!F) { F = world._feetIdx = new Map();
+    for (const o of world.objects) { if (o.type !== "building" || o.id === "mine" || o.id === "dock") continue; let b; try { b = footBox(o); } catch (e) { continue; }
+      const ring = (m) => [ISO(b.u0 - m, b.v0 - m), ISO(b.u1 + m, b.v0 - m), ISO(b.u1 + m, b.v1 + m), ISO(b.u0 - m, b.v1 + m)], q = ring(-1.5), f = { q, Q: ring(3.5), x0: Math.min(q[0].x, q[3].x), x1: Math.max(q[1].x, q[2].x), y0: q[0].y, y1: q[2].y };
+      for (let cx = Math.floor(f.x0 / 160); cx <= Math.floor(f.x1 / 160); cx++) for (let cy = Math.floor(f.y0 / 160); cy <= Math.floor(f.y1 / 160); cy++) { const k = cx * 65536 + cy; let l = F.get(k); if (!l) F.set(k, l = []); l.push(f); } } }
+  // (is p inside any building's ground but f's own)
+  const inOther = (p, f) => { const l = F.get(Math.floor(p.x / 160) * 65536 + Math.floor(p.y / 160)); if (l) for (const g of l) if (g !== f && p.x > g.x0 && p.x < g.x1 && p.y > g.y0 && p.y < g.y1 && pointInPoly(p, g.q)) return true; return false; };
+  const out = [P[0]], skip = new Set(), todo = P.slice(1); let budget = 6 + P.length * 3;
+  while (todo.length) {   // (each stretch in turn, and each stretch of a way round, until nothing stands in it)
+    const b = todo[0];
+    {
+      const a = out[out.length - 1], x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      let best = null, bd = Infinity; const seen = new Set();
+      for (let cx = Math.floor(x0 / 160); cx <= Math.floor(x1 / 160); cx++) for (let cy = Math.floor(y0 / 160); cy <= Math.floor(y1 / 160); cy++) { const l = F.get(cx * 65536 + cy); if (!l) continue;
+        for (const f of l) { if (seen.has(f) || skip.has(f) || f.x1 < x0 || f.x0 > x1 || f.y1 < y0 || f.y0 > y1) continue; seen.add(f);
+          const hits = []; for (let e = 0; e < 4; e++) { const x = segX(a, b, f.q[e], f.q[(e + 1) % 4]); if (x) hits.push([dist(a, x), e]); }
+          if (hits.length < 2 || pointInPoly(a, f.q) || pointInPoly(b, f.q)) continue;
+          hits.sort((p, q) => p[0] - q[0]); if (hits[0][1] === hits[hits.length - 1][1]) continue;
+          if (hits[0][0] < bd) { bd = hits[0][0]; best = [f, hits[0][1], hits[hits.length - 1][1]]; } } }
+      if (!best || budget <= 0) { out.push(todo.shift()); continue; }
+      const [f, e1, e2] = best, wA = [], wB = [];
+      for (let e = (e1 + 1) % 4; ; e = (e + 1) % 4) { wA.push(f.Q[e]); if (e === e2) break; }
+      for (let e = e1; ; e = (e + 3) % 4) { wB.push(f.Q[e]); if (e === (e2 + 1) % 4) break; }
+      const len = (w) => { let t = dist(a, w[0]) + dist(w[w.length - 1], b); for (let j = 1; j < w.length; j++) t += dist(w[j - 1], w[j]); return t; };
+      // (round by the shorter way; by the other if a neighbour stands on that corner; and if houses stand on both, wall to wall, the way is left as it was laid)
+      const okA = !wA.some((c) => inOther(c, f)), okB = !wB.some((c) => inOther(c, f)); if (!okA && !okB) { skip.add(f); continue; }
+      budget--;
+      todo.unshift(...((okA && (!okB || len(wA) <= len(wB))) ? wA : wB).map((c) => { const q = V(c.x, c.y); q.ok = true; return q; }));
+    }
+  }
+  return out;
+}
+function inHouse(p) {   // is p on a building's ground
+  if (!world._feetIdx) roundHouses([p, p]);
+  const l = world._feetIdx.get(Math.floor(p.x / 160) * 65536 + Math.floor(p.y / 160)); if (l) for (const g of l) if (p.x > g.x0 - 4 && p.x < g.x1 + 4 && p.y > g.y0 - 3 && p.y < g.y1 + 3 && pointInPoly(p, g.Q)) return true; return false;
+}
+// The walls, for whoever walks free of the streets: where a straight stretch would cross a wall away from every gate,
+// the way goes through the nearest gate instead (a town's own gates and its keep's).
+function wallCross(a, b) {
+  let W = world._wallIdx;
+  if (!W) { W = world._wallIdx = { g: new Map(), gates: [] };
+    for (const o of world.objects) if (o.type === "wall") for (let cx = Math.floor(Math.min(o.pa.x, o.pb.x) / 128); cx <= Math.floor(Math.max(o.pa.x, o.pb.x) / 128); cx++) for (let cy = Math.floor(Math.min(o.pa.y, o.pb.y) / 128); cy <= Math.floor(Math.max(o.pa.y, o.pb.y) / 128); cy++) { const k = cx * 65536 + cy; let l = W.g.get(k); if (!l) W.g.set(k, l = []); l.push(o); }
+    for (const st of world.settlements || []) for (const q of st.wallGates || []) W.gates.push(q.p);
+    for (const q of world.wardGates || []) W.gates.push(q); }
+  if (!W.g.size) return null;
+  for (let cx = Math.floor(Math.min(a.x, b.x) / 128); cx <= Math.floor(Math.max(a.x, b.x) / 128); cx++) for (let cy = Math.floor(Math.min(a.y, b.y) / 128); cy <= Math.floor(Math.max(a.y, b.y) / 128); cy++) {
+    const l = W.g.get(cx * 65536 + cy); if (!l) continue;
+    for (const o of l) { const x = segX(a, b, o.pa, o.pb); if (x && !W.gates.some((q) => dist(q, x) < 30)) return x; } }
+  return null;
+}
+function gateWay(a, b) {   // the gate to go by from a to b, when the straight way crosses a wall (else null)
+  if (!wallCross(a, b)) return null;
+  let best = null, bd = Infinity;
+  for (const q of world._wallIdx.gates) { const d0 = dist(a, q) + dist(q, b); if (d0 > 4000) continue; const d = d0 + (wallCross(a, q) ? 1500 : 0) + (wallCross(q, b) ? 1500 : 0); if (d < bd) { bd = d; best = q; } }
+  return best;
 }
 class Villager {
   constructor(graph, carrier, seed) {
@@ -7275,7 +7592,7 @@ class Villager {
     // inside one (the square's centre, under its fountain) counts as reached at the rim; otherwise the walker edges round
     // the side nearer its way on, so it never stands pushing straight into it
     if (Math.hypot(t.x - this.x, t.y - this.y) > 6) for (const o of solidsNear(this.x, this.y)) {
-      const r = STEP_ROUND[o.kind], dx = this.x - o.x, dy = (this.y - o.y) * 2, e = Math.hypot(dx, dy);
+      const r = o.r, dx = this.x - o.x, dy = (this.y - o.y) * 2, e = Math.hypot(dx, dy);
       if (e >= r) continue;
       const ex = e > 0.01 ? dx / e : 0, ey = e > 0.01 ? dy / e : 1;
       this.x = o.x + ex * r; this.y = o.y + ey * r / 2;
@@ -7306,7 +7623,7 @@ class Villager {
       else if (h >= 9 && h < 17 && this.rng() < 0.25) goal = 0;   // by day, to the square
       if (goal === this.at) goal = 0;
     }
-    this.path = this.g.route(this.at, goal); this.path.shift(); this.at = goal;
+    this.path = roundSolids(this.g.route(this.at, goal)); this.path.shift(); this.at = goal;
     if (!this.path.length) this.wait = 1;
   }
 }
@@ -8499,8 +8816,10 @@ function draw(dt, dpr, vs) {
   if (ss === "winter") drawSnowCover(ctx, g, s, tx, ty, seen);
   ctx.imageSmoothingEnabled = cam.zoom < 0.99;
   const list = [];
+  if (!window.kvPlain && cam.zoom >= 0.4) idlersTick(world, Math.min(dt, 0.1), view);
   for (const o of world.objects) {
     if (tiled && STILL.has(o.type)) continue;
+    if (o.hidden && o.type === "folk") continue;
     if (o.type === "wall" || o.type === "bridge" || o.x > view.x && o.x < view.x + view.w && o.y > view.y && o.y < view.y + view.h) list.push(o);
   }
   worksTick(performance.now() / 1000);
@@ -8570,8 +8889,14 @@ function draw(dt, dpr, vs) {
   // 1. soft cast shadows and contact shade, under everything
   const ao = aoSprite();
   ctx.globalAlpha = 0.55 + 0.2 * day;   // ambient occlusion: the ground darkens all round a building's base
+  // (a keep is several buildings in one picture: the ground darkens at the foot of each, the hall as well as the tower)
+  const keepShade = (o, k) => { const U = o.m.U || o.m.w, y0 = o.y - U / 2;
+    for (const [u0, u1, v0, v1] of keepParts(stageOf(o), o.face)) { const du = (u1 - u0) / 2, dv = (v1 - v0) / 2, n = Math.max(1, Math.round(Math.max(du, dv) / Math.min(du, dv))), lu = du >= dv;
+      for (let j = 0; j < n; j++) { const t = (j + 0.5) / n, cu = lu ? u0 + (u1 - u0) * t : (u0 + u1) / 2, cv = lu ? (v0 + v1) / 2 : v0 + (v1 - v0) * t, h = (lu ? du / n + dv : du + dv / n) * k; ctx.drawImage(ao, o.x + cu - cv - h, y0 + (cu + cv) / 2 - h / 2, h * 2, h); } } };
+  const isKeep = (o) => o.id === "keep" && stageOf(o) >= 1 && stageOf(o) < 4;
   for (const o of list) {
-    if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.56, rh = o.m.w * 0.22; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.18 - rh, rw * 2, rh * 2); }
+    if (o.type === "building" && isKeep(o)) keepShade(o, 1.3);
+    else if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.56, rh = o.m.w * 0.22; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.18 - rh, rw * 2, rh * 2); }
     else if (o.type === "tower" || o.type === "mill" || o.type === "gatehouse") ctx.drawImage(ao, o.x - 18, o.y - 10, 36, 16);
   }
   ctx.globalAlpha = 0.22 + 0.12 * day;   // a wide, faint pool round each house: where houses stand close, the pools overlap and the alley between them goes dark
@@ -8579,7 +8904,7 @@ function draw(dt, dpr, vs) {
   ctx.globalAlpha = 0.42 + 0.18 * day;   // every loose prop sits in its own small patch of contact shade
   for (const o of list) if (o.type === "prop" && !o.yard && !o.harbour && o.kind !== "reeds" && o.kind !== "stall") { const rw = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" ? 9 : o.kind === "well" || o.kind === "cross" || o.kind === "statue" ? 8 : 5.5; ctx.drawImage(ao, o.x - rw, o.y - 2 - rw * 0.42, rw * 2, rw * 0.84); }
   ctx.globalAlpha = 0.5 + 0.2 * day;   // and a tight dark line right at the foot of the walls
-  for (const o of list) if (o.type === "building" && o.id !== "dock") { const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
+  for (const o of list) if (o.type === "building" && o.id !== "dock") { if (isKeep(o)) { keepShade(o, 1.12); continue; } const rw = o.m.w * 0.44, rh = o.m.w * 0.15; ctx.drawImage(ao, o.x - rw, o.y - o.m.w * 0.17 - rh, rw * 2, rh * 2); }
   greenShade(ctx, list, day, spriteOf);
   const sun = sunTurn(), B = ctx.getTransform();
   ctx.globalAlpha = (0.4 + 0.36 * day) * (1 - 0.75 * overcast()) * (ss === "winter" ? 0.62 : 1);   // (on snow lighter: the sky's blue fills them)   // cast shadows: clear, but open enough to see the ground through; faint under cloud
@@ -8641,9 +8966,10 @@ function draw(dt, dpr, vs) {
         drawFig(ctx, sheet, t.row, pose, x, y + bob, t.flip, ss, sharp, 3, t.wait > 0 ? 0 : pose - 4);
       }
     } else if (o.type === "folk") {   // market-goers standing about: they turn now and then to talk to someone else
-      const x = Math.round(o.x), y = Math.round(o.y), fl = o.flip !== (Math.floor(tnow / (5 + o.seed % 7) + o.seed) % 4 === 0);
+      const x = Math.round(o.x), y = Math.round(o.y), fl = o.walk || o.pose === 2 ? o.flip : o.flip !== (Math.floor(tnow / (5 + o.seed % 7) + o.seed) % 4 === 0);
       figShadow(ctx, x, y, day);
-      drawFig(ctx, sheet, o.row, o.pose, x, y, fl, ss, sharp, undefined, o.pose === 2 ? 2 : [6, 7, 8, 6, 7][o.seed % 5]);   // at rest, haggling, or a basket on the arm
+      if (o.walk) { const ps = Math.floor(o.anim * 5) % 2; drawFig(ctx, sheet, o.row, ps, x, y, fl, ss, sharp); }
+      else drawFig(ctx, sheet, o.row, o.pose, x, y, fl, ss, sharp, undefined, o.pose === 2 ? 2 : [6, 7, 8, 6, 7][o.seed % 5]);   // at rest, haggling, or a basket on the arm
     } else if (o.type === "villager") {
       const v = o.vg, x = Math.round(v.x), y = Math.round(v.y + v.bob - bridgeLift(v.x, v.y));
       figShadow(ctx, x, Math.round(v.y - bridgeLift(v.x, v.y)), day);
@@ -9196,19 +9522,113 @@ function jobsFor(world) {
       const mouth = V(mine.x, mine.y + 6), nn = nearNode(g, mouth);
       for (let k = 0; k < 2 + (st.size > 12 ? 1 : 0); k++) mk("miner", st, { mouth, nn, home: homes[R.int(homes.length)], drop: smithy ? doorOf(smithy) : null, wait: 3 + k * 14 });
     }
-    if (tavern) { const tn = doorOf(tavern), d = g.pts[tn]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { const a = R.range(0, 6.3), r = R.range(6, 18); mk("reveller", st, { tav: d, tn, homes, spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
+    if (tavern) { const tn = doorOf(tavern), d = g.pts[tn]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { let a = R.range(0, 6.3), r = R.range(6, 18); const free = (q) => !solidsNear(q.x, q.y).some((sd) => Math.hypot(q.x - sd.x, (q.y - sd.y) * 2) < sd.r + 3); for (let t = 0; t < 12 && !free(V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45)); t++) { a += 0.9; r = 6 + (r + 5) % 16; }
+      mk("reveller", st, { tav: d, tn, homes, spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
   }
   return J;
 }
+// ---- the people in the squares (the market-goers put down with each square's stalls) do not stand still: each strolls a
+// few paces now and then, goes over to talk to someone, sits a while on a bench, looks over a stall, draws water at
+// the well or the fountain, and once in a while walks off down a lane, another coming in by a lane a little later.
+// They walk round whatever stands in the square (roundSolids) and stop clear of it. Only the squares in view are
+// stirred; the rest wait as they are.
+function idlersInit(world) {
+  const sqs = [], all = [];
+  const folk = world.objects.filter((o) => o.type === "folk");
+  for (const [c, rx, ry] of world.ground.plazas || []) {
+    const mine = folk.filter((f) => !f.sq && Math.hypot((f.x - c.x) / (rx * 1.25), (f.y - c.y) / (ry * 1.25)) < 1); if (!mine.length) continue;
+    const sq = { c, rx, ry, folk: mine, benches: [], stalls: [], water: [], lanes: null };
+    for (const o of world.objects) { if (o.type !== "prop" || o.yard || o.px == null || Math.hypot((o.px - c.x) / (rx * 1.3), (o.py - c.y) / (ry * 1.3)) >= 1) continue;
+      if (o.kind === "bench") { const q = { x: o.px, y: o.py + 4.5, by: null }; if (!solidsNear(q.x, q.y).some((sd) => Math.hypot(q.x - sd.x, (q.y - sd.y) * 2) < sd.r + 1)) sq.benches.push(q); }   // (a seat on its open side, if nothing else stands there)
+      else if (o.kind === "stall") { const dx = c.x - o.px, dy = (c.y - o.py) * 2, l = Math.hypot(dx, dy) || 1; sq.stalls.push({ x: o.px + dx / l * 21, y: o.py + dy / l * 10.5, fx: o.px }); }
+      else if (o.kind === "well" || o.kind === "fountain") sq.water.push({ x: o.px, y: o.py, r: STEP_ROUND[o.kind] + 3 }); }
+    for (const f of mine) { f.sq = sq; f.path = []; f.t = Math.random() * 25; f.anim = Math.random(); f.walk = false; f.goal = ""; }
+    sqs.push(sq); all.push(...mine);
+  }
+  world.idlers = all; world._sqs = sqs;
+}
+function idlersTick(world, dt, view) {
+  if (!world._sqs) idlersInit(world);
+  const R = Math.random;
+  for (const sq of world._sqs) {
+    if (view !== true && (sq.c.x + sq.rx + 160 < view.x || sq.c.x - sq.rx - 160 > view.x + view.w || sq.c.y + sq.ry + 120 < view.y || sq.c.y - sq.ry - 120 > view.y + view.h)) continue;
+    const free = (q, me) => Math.hypot((q.x - sq.c.x) / sq.rx, (q.y - sq.c.y) / sq.ry) < 0.96 && !solidsNear(q.x, q.y).some((sd) => Math.hypot(q.x - sd.x, (q.y - sd.y) * 2) < sd.r + 3) && !sq.folk.some((g) => g !== me && !g.hidden && Math.hypot(g.x - q.x, (g.y - q.y) * 2) < 6) && !inHouse(q);
+    const go = (f, q, goal) => { const way = roundSolids([V(f.x, f.y), q]); f.path = way.slice(1); f.goal = goal; f.walk = true; if (f.bench) { f.bench.by = null; f.bench = null; } f.pose = 0; };
+    for (const f of sq.folk) {
+      if (f.path.length) {   // strolling
+        const t = f.path[0], d = Math.hypot(t.x - f.x, t.y - f.y), st = 13 * dt;
+        if (d <= st) { f.x = t.x; f.y = t.y; f.path.shift(); } else { f.x += (t.x - f.x) / d * st; f.y += (t.y - f.y) / d * st; if (Math.abs(t.x - f.x) > 0.4) f.flip = t.x < f.x; f.anim += dt; }
+        if (f.path.length) continue;
+        f.walk = false;
+        if (f.goal === "sit") { f.pose = 2; f.t = 14 + R() * 30; }
+        else if (f.goal === "leave") { f.hidden = true; f.t = 8 + R() * 30; }
+        else if (f.goal === "browse") { f.t = 7 + R() * 14; if (f.face != null) f.flip = f.face < f.x; }
+        else if (f.goal === "water") { f.t = 5 + R() * 8; if (f.face != null) f.flip = f.face < f.x; }
+        else if (f.goal === "chat") { f.t = 9 + R() * 22; if (f.face != null) f.flip = f.face < f.x; }
+        else f.t = 3 + R() * 12;
+        continue;
+      }
+      f.t -= dt; if (f.t > 0) continue;
+      if (f.hidden) {   // someone new comes in by a lane
+        const ln = sqLane(world, sq); if (!ln) { f.t = 30; continue; }
+        let q = null; for (let k = 0; k < 8 && !q; k++) { const a = R() * 6.283, rr = 0.25 + R() * 0.6, c = V(sq.c.x + Math.cos(a) * sq.rx * rr, sq.c.y + Math.sin(a) * sq.ry * rr); if (free(c, f)) q = c; }
+        if (!q) { f.t = 10; continue; }
+        const e = ln[ln.length - 1]; f.x = e.x; f.y = e.y; f.hidden = false; f.row = Math.floor(R() * 18); f.seed = Math.floor(R() * 97);
+        f.path = roundSolids(ln.slice().reverse().concat([q])).slice(1); f.goal = ""; f.walk = true; f.pose = 0; continue;
+      }
+      const r = R(); f.face = null;
+      if (r < 0.3) {   // a few paces, to nowhere in particular
+        const a = R() * 6.283, d = 8 + R() * 26, q = V(f.x + Math.cos(a) * d, f.y + Math.sin(a) * d * 0.5); if (free(q, f)) go(f, q, ""); else f.t = 2;
+      } else if (r < 0.5) {   // over to someone standing, for a word
+        const others = sq.folk.filter((g) => g !== f && !g.hidden && !g.walk && g.pose !== 2), g = others[Math.floor(R() * others.length)];
+        if (g) { const sd = f.x < g.x ? -1 : 1, q = V(g.x + sd * 8, g.y + (R() - 0.5) * 3); if (free(q, f)) { go(f, q, "chat"); f.face = g.x; g.flip = q.x < g.x; if (!g.path.length) g.t = Math.max(g.t, 12); } else f.t = 3; } else f.t = 5;
+      } else if (r < 0.62) {   // a sit-down
+        const b = sq.benches.filter((b2) => !b2.by)[Math.floor(R() * sq.benches.length)];
+        if (b && !b.by) { go(f, V(b.x, b.y), "sit"); b.by = f; f.bench = b; } else f.t = 4;
+      } else if (r < 0.77) {   // what has that stall got
+        const b = sq.stalls[Math.floor(R() * sq.stalls.length)], q = b && V(b.x + (R() - 0.5) * 8, b.y + (R() - 0.5) * 3);
+        if (q && free(q, f)) { go(f, q, "browse"); f.face = b.fx; } else f.t = 4;
+      } else if (r < 0.85) {   // to the well
+        const w = sq.water[0]; if (w) { const a = Math.atan2((f.y - w.y) * 2, f.x - w.x) + (R() - 0.5) * 1.6, q = V(w.x + Math.cos(a) * w.r, w.y + Math.sin(a) * w.r / 2); if (free(q, f)) { go(f, q, "water"); f.face = w.x; } else f.t = 4; } else f.t = 6;
+      } else if (r < 0.92) {   // off home down a lane
+        const ln = sqLane(world, sq); if (ln) { const way = roundSolids([V(f.x, f.y)].concat(ln)); f.path = way.slice(1); f.goal = "leave"; f.walk = true; f.pose = 0; if (f.bench) { f.bench.by = null; f.bench = null; } } else f.t = 8;
+      } else { f.t = 4 + R() * 10; if (f.pose !== 2) f.flip = !f.flip; }   // stays put, looks the other way
+    }
+  }
+}
+// a lane out of a square: along the town's streets from the square to a little way beyond its edge (null if none)
+function sqLane(world, sq) {
+  if (sq.lanes == null) {
+    sq.lanes = [];
+    let st = null, bd = Infinity; for (const s2 of world.settlements || []) { if (!s2.graph || !s2.graph.pts.length) continue; const d = dist(s2.center, sq.c); if (d < bd) { bd = d; st = s2; } }
+    if (st) { const g = st.graph, inSq = (q, k) => Math.hypot((q.x - sq.c.x) / (sq.rx * k), (q.y - sq.c.y) / (sq.ry * k)) < 1, from = g.nearest(sq.c);
+      if (inSq(g.pts[from], 1.2)) for (let k = 0; k < g.pts.length && sq.lanes.length < 6; k += Math.max(1, Math.floor(g.pts.length / 40))) {
+        if (inSq(g.pts[k], 1.6)) continue; const way = g.route(from, k); if (way.length < 2) continue;
+        let i0 = 0; while (i0 < way.length - 1 && inSq(way[i0 + 1], 0.9)) i0++;   // (from the last waypoint still well inside the square)
+        let i1 = i0 + 1; while (i1 < way.length - 1 && inSq(way[i1], 1.25)) i1++;
+        const ln = way.slice(i0 + 1, i1 + 1); if (!ln.length) continue;
+        const e = ln[ln.length - 1]; if (sq.lanes.some((l) => dist(l[l.length - 1], e) < 30)) continue;
+        let bad = false; for (let j = 1; j < ln.length && !bad; j++) bad = !!wallCross(ln[j - 1], ln[j]);
+        if (!bad) sq.lanes.push(ln); } }
+  }
+  return sq.lanes.length ? sq.lanes[Math.floor(Math.random() * sq.lanes.length)] : null;
+}
 function jobGo(w, dt, sp) {   // along w.path; true once at its end
   while (w.path.length) {
-    const t = w.path[0], d = Math.hypot(t.x - w.x, t.y - w.y), s = sp * dt;
+    const t = w.path[0];
+    if (!t.ok && w._chk !== t) {   // (looked at once, as it is set out on: through the nearest gate if a wall lies between, and round a fountain or a stall)
+      w._chk = t; const here = V(w.x, w.y), gq = gateWay(here, t);
+      if (gq && dist(gq, here) > 40) { const q = V(gq.x, gq.y); q.ok = true; w.path.unshift(q); w._chk = null; continue; }
+      const way = roundSolids([here, t]), e = way[way.length - 1];
+      if (way.length > 2 || e !== t) { if (e !== t) { e.ok = true; w._chk = e; } w.path.shift(); w.path.unshift(...way.slice(1)); continue; }
+    }
+    const d = Math.hypot(t.x - w.x, t.y - w.y), s = sp * dt;
     if (d <= s) { w.x = t.x; w.y = t.y; w.path.shift(); continue; }
     w.x += (t.x - w.x) / d * s; w.y += (t.y - w.y) / d * s; if (Math.abs(t.x - w.x) > 0.3) w.flip = t.x < w.x; w.anim += dt; return false;
   }
   return true;
 }
-function routeTo(w, a, b, then) { const p = w.st.graph.route(a, b).slice(1); w.path = p.concat(then || []); }
+function routeTo(w, a, b, then) { const p = roundSolids(w.st.graph.route(a, b)).slice(1); w.path = p.concat(then || []); }
 function jobsTick(world, J, dt) {
   J.t += dt;
   const h = hour(), R = Math.random, F = world.fauna, day = h >= 7 && h < 18.5 && weather.kind !== "storm", evening = h >= 18 || h < 1;
@@ -9283,7 +9703,7 @@ function jobsTick(world, J, dt) {
         if (!want) { routeTo(w, w.tn, home()); w.state = "out"; } else { w.path = [V(w.spot.x, w.spot.y)]; w.state = "go"; }
         continue;
       }
-      if (!want) { w.path = [V(w.tav.x, w.tav.y)].concat(w.st.graph.route(w.tn, home()).slice(1)); w.state = "out"; continue; }   // closing time
+      if (!want) { w.path = [V(w.tav.x, w.tav.y)].concat(roundSolids(w.st.graph.route(w.tn, home())).slice(1)); w.state = "out"; continue; }   // closing time
       w.inT -= dt;
       if (w.inT < 0) { w.path = [V(w.tav.x, w.tav.y)]; if (jobGo(w, dt, JOB_SPEED.walk * 0.8)) { w.hidden = true; w.state = "in"; w.inT = 20 + Math.random() * 50; } w.pose = Math.floor(w.anim * 5) % 2; continue; }
       w.hidden = false; w.ph += dt; const m = (w.ph + w.k * 1.7) % 9;

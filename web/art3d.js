@@ -956,9 +956,10 @@ const A3 = (() => {
     for (const p of sub.flags) m.flags.push([p[0] + du, p[1] + dv, p[2], p[3]]);
   }
   // a range of building: stone walls, a row of windows on its two visible faces, a gabled roof along its length
-  function range(m, u0, u1, v0, v1, h, mat, roof, axis) {
+  function range(m, u0, u1, v0, v1, h, mat, roof, axis, foot) {
     const Lu = u1 - u0, Lv = v1 - v0, row = (L, t) => Array.from({ length: Math.max(1, Math.floor((L - 8) / 11)) }, (_, i) => awin(6 + i * 11, t, 3.4, 8));
-    m.box(u0, u1, v0, v1, 0, h, mat, { top: null, dec: { u: row(Lv, h * 0.45), v: row(Lu, h * 0.45) } });
+    m.box(u0, u1, v0, v1, 0, h, foot ? { ...mat, plinth: mat.plinth ?? 4.5, pc: mat.pc || mul(mat.c, 0.78) } : mat, { top: null, dec: { u: row(Lv, h * 0.45), v: row(Lu, h * 0.45) } });   // (on a darker footing course, like the keep beside it: it stands on the ground)
+    if (foot) m.box(u0 - 0.9, u1 + 0.9, v0 - 0.9, v1 + 0.9, 0, 1.6, { k: mat.k, c: mul(mat.c, 0.7) }, { top: { k: "stone", c: mul(mat.c, 0.62) } });   // and a step of footing stone out beyond the wall all round
     m.gable(u0, u1, v0, v1, h, axis === "v" ? Lu * 0.42 : Lv * 0.42, axis, roof, 2, mat);
   }
   // a great round tower: a battered foot, arrow slits up the shaft, a string course, and the fighting top corbelled out in
@@ -1097,12 +1098,12 @@ const A3 = (() => {
     } else {
       const K = stage === 1 ? 46 : stage === 2 ? 50 : 54, kh = [0, 84, 92, 104, 112][stage], kc = -14;
       if (stage >= 2) {   // the ranges round the court: the great hall along the back, lodgings down the side, a chapel
-        range(m, -6, 56, -62, -38, 30, st, roof, "u");
-        range(m, 34, 58, -36, 34, 24, st, red, "v");
+        range(m, -6, 56, -62, -38, 30, st, roof, "u", true);
+        range(m, 34, 58, -36, 34, 24, st, red, "v", true);
         m.box(-58, -40, 18, 52, 0, 26, st, { top: null, dec: { u: [awin(8, 10, 4, 12), awin(20, 10, 4, 12)] } }); m.gable(-58, -40, 18, 52, 26, 10, "v", roof, 2, st);
         m.prism(-49, 54, 9, 9, 0, 26, 10, st); m.cone(-49, 54, 10, 26, 8, 10, roof);   // the chapel's apse
         if (stage >= 3) { m.box(-55, -43, 6, 18, 0, 42, st, { top: null }); m.pyramid(-55, -43, 6, 18, 42, 26, roof, 1); }   // its spire
-      } else range(m, 14, 40, -42, 20, 26, st, roof, "v");   // the hall beside the keep
+      } else range(m, 14, 40, -42, 20, 26, st, roof, "v", true);   // the hall beside the keep
       setAt(m, kc, kc, (sub) => keepTower(sub, K, kh, st, stage >= 3));
       // the forebuilding, with the stair up to the door
       m.box(kc - 8, kc + 8, kc + K / 2, kc + K / 2 + 16, 0, 30, st, { dec: { v: [adoor(5, 0, 6, 10), awin(5.5, 18, 3, 6)] } }); crenel(m, sq(kc - 8, kc + 8, kc + K / 2, kc + K / 2 + 16), 30, st, 5);
