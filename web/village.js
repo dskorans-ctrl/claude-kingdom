@@ -6126,7 +6126,7 @@ function buildOverview(list, prov = 0) {
   const nearestIdx = (pts, p) => { let bi = 0, bd = Infinity; pts.forEach((q, j) => { const d = dist(q, p); if (d < bd) { bd = d; bi = j; } }); return bi; };
   const rtowns = list.map((v, i) => (onRiver(v) && towns[i].river ? i : -1)).filter((i) => i >= 0);
   const townObst = (skip) => at.map((c, j) => (j === skip ? null : { c, r: 1.25 * radii[j] + 200 })).filter(Boolean);
-  const bentNear = [], finals = [];
+  const bentNear = [], finals = [], owns = [], chans = [];
   // a river that only runs past a town swings clear of its walls (outer ring and all), so no wall is ever built
   // across it for a strip of bank; the town a river was bent through keeps it, crossing its wall by water gates
   const ringOf = towns.map((t, i) => { if (list[i].outskirts) return null; const q = (t.grownOuter || t.grownPoly).map((p) => V(p.x + at[i].x, p.y + at[i].y)); return q.concat([q[0]]); });   // (the walls it will have, grown)
@@ -6175,7 +6175,7 @@ function buildOverview(list, prov = 0) {
   };
   for (const R of LW.rivers) {
     let pts = R.pts.slice();
-    const r2 = rngOf(hashInt(R.k + 31337));
+    const r2 = rngOf(hashInt(R.k + 31337)), chan = [];
     const on = rtowns.filter((i) => polyDist(at[i], pts) < 200).sort((a, b) => nearestIdx(pts, at[a]) - nearestIdx(pts, at[b]));
     for (const i of on) {
       const zone = (p) => landGd(p, at[i]) < radii[i] + 260, a = pts.findIndex(zone);
@@ -6235,23 +6235,111 @@ function buildOverview(list, prov = 0) {
       let tail = outLeg.slice(1).concat(rest);
       if (!rest.length) { const cut = tail.findIndex((p) => seaG(L.sea, p) > 130); if (cut >= 0) tail = tail.slice(0, cut + 1); }
       pts = head.concat(seg.slice(1), tail);
-      bentNear.push(i);
+      bentNear.push(i); chan.push(seg);
     }
     pts = ease(LW.westCut(pts), 140, (p) => on.some((i) => landGd(p, at[i]) < radii[i] + 200));
     pts = skirt(pts, (k) => 12 + 12 * k / pts.length, new Set(on));
     let [up] = on.length ? unloop(pts, pts.map(() => 0)) : [pts];
     const keep = despike(up, true); up = keep.map((k) => up[k]);
     up = unhairpin(up, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7));
-    finals.push(up);
+    finals.push(up); owns.push(on); chans.push(chan);
+  }
+  // ---- The last hand over the rivers. The steps above leave a course that is in the right place but not yet a river:
+  // corners where it was pushed out round a town or turned into a town's channel, hooks and loops where a detour
+  // doubled back, and two rivers that cross and run on side by side. Here two rivers that meet become one from there
+  // down (the lesser ends in the greater, as a tributary), loops are cut across, and every corner is worn to a bend.
+  // A town's own channel stays exactly as it is, and no point is moved nearer another town than the course already ran.
+  const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
+  const penAt = (q, ts, own) => { let m = 0; for (const i of ts) { if (own && own.includes(i)) continue; const Q = ringOf[i]; let v; if (Q) { const d = polyDist(q, Q); v = pointInPoly(q, Q) ? 90 + d : 90 - d; } else v = radii[i] + 90 - landGd(q, at[i]); if (v > m) m = v; } return m; };
+  const townsBy = (p, pad = 800) => { const out = []; for (let i = 0; i < at.length; i++) if (landGd(p, at[i]) < radii[i] + pad) out.push(i); return out; };
+  const inOwn = (p, own) => own.some((i) => landGd(p, at[i]) < radii[i] + 140);
+  // a join: the last of a course turned down the valley to run into the water it meets, a little way downstream, coming
+  // in alongside the current (never square on, never against it, never across)
+  const joinInto = (tp, c, bj) => {
+    let n = tp.length; while (n > 8 && polyDist(tp[n - 1], c) < 110) n--;
+    tp = tp.slice(0, n);
+    const e = tp[n - 1], bd = Math.max(60, dist(e, c[bj]));
+    let k = bj, run = 0; while (k < c.length - 2 && run < Math.max(180, bd * 1.5)) { run += gd(c[k], c[k + 1]); k++; }
+    const q = c[k], ge = GP(e), gq = GP(q), b0 = GP(tp[Math.max(0, n - 5)]), q0 = GP(c[Math.max(0, k - 3)]), q1 = GP(c[Math.min(c.length - 1, k + 3)]);
+    const l1 = Math.hypot(ge.x - b0.x, ge.y - b0.y) || 1, l2 = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1, L = Math.hypot(gq.x - ge.x, gq.y - ge.y);
+    for (const h of [0.9, 0.6, 0.35, 0.15]) {
+      const t1 = V((ge.x - b0.x) / l1 * L * h, (ge.y - b0.y) / l1 * L * h), t2 = V((q1.x - q0.x) / l2 * L * h * 1.2, (q1.y - q0.y) / l2 * L * h * 1.2), m = Math.max(4, Math.round(L / 22)), add = [];
+      for (let i = 1; i <= m; i++) { const u = i / m, u2 = u * u, u3 = u2 * u, a = 2 * u3 - 3 * u2 + 1, b = u3 - 2 * u2 + u, cc = -2 * u3 + 3 * u2, d = u3 - u2; add.push(i === m ? V(q.x, q.y) : V(Math.round((a * ge.x + b * t1.x + cc * gq.x + d * t2.x) * 10) / 10, Math.round((a * ge.y + b * t1.y + cc * gq.y + d * t2.y) * 5) / 10)); }
+      let bad = false; for (let i = 0; i < add.length - 2 && !bad; i++) { const a = i ? add[i - 1] : e; for (let j = Math.max(1, bj - 40); j < Math.min(c.length, k + 40) && !bad; j++) if (segX(a, add[i], c[j - 1], c[j])) bad = true; }
+      if (!bad || h === 0.15) return tp.concat(add);
+    }
+    return tp;
+  };
+  {
+    // two rivers that meet: the one that comes second (a town's river before one with no town) ends there
+    const order = finals.map((_, i) => i).sort((a, b) => (owns[b].length ? 1 : 0) - (owns[a].length ? 1 : 0) || a - b), done = [];
+    for (const bi of order) {
+      let B = finals[bi]; const xs = B.map((p) => p.x), xa = Math.min(...xs) - 60, xb = Math.max(...xs) + 60;
+      let hit = null;
+      for (const ai of done) {
+        const A = finals[ai]; if (A[0].x > xb + 4000 || A[0].x < xa - 4000) continue;
+        let ok = false; for (const p of A) if (p.x > xa && p.x < xb) { ok = true; break; } if (!ok) continue;
+        for (let k = 6; k < B.length && (!hit || k < hit.k); k++) { const p = B[k]; for (let j = 1; j < A.length; j++) { const q = A[j]; if (Math.abs(q.x - p.x) > 80 || Math.abs(q.y - p.y) > 80) continue; if (dist(p, q) < 46 || segX(B[k - 1], p, A[j - 1], q)) { hit = { k, j, ai }; break; } } }
+      }
+      if (hit && !B.slice(hit.k).some((p) => inOwn(p, owns[bi])) && seaG(L.sea, B[hit.k]) < 60) { B = joinInto(B.slice(0, hit.k + 1), finals[hit.ai], hit.j); finals[bi] = B; }
+      done.push(bi);
+    }
+    finals.forEach((P0, fi) => {
+      const chan = chans[fi], mine = owns[fi], own = null, inCh = (p) => chan.some((sg) => Math.abs(sg[0].x - p.x) < 3000 && polyDist(p, sg) < 10) || mine.some((i) => { if (landGd(p, at[i]) > radii[i] + 300) return false; const Q = ringOf[i]; return Q ? pointInPoly(p, Q) || polyDist(p, Q) < 40 : landGd(p, at[i]) < radii[i] + 40; });
+      // loops and hooks: where the water runs more than twice as far as the crow flies, it goes straight across (if
+      // that takes it no nearer a town)
+      let P = P0;
+      for (let pass = 0; pass < 6; pass++) {
+        const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + gd(P[i], P[i - 1]));
+        let best = null, gain = 0;
+        for (let i = 1; i < P.length - 4; i++) for (let j = i + 4; j < P.length - 1 && cum[j] - cum[i] < 2600; j++) {
+          const arc = cum[j] - cum[i], d = gd(P[i], P[j]); if (arc < 300 || arc < 2 * d || arc - d <= gain) continue;
+          best = [i, j, d]; gain = arc - d;
+        }
+        if (!best) break;
+        const [i, j, d] = best; let lim = 0, held = false; const ts = townsBy(P[i], 1400);
+        for (let k = i; k <= j; k++) { if (chan.length && inCh(P[k])) held = true; lim = Math.max(lim, penAt(P[k], ts, own)); }
+        const n = Math.max(1, Math.round(d / 30)), mid = []; for (let k = 1; k < n; k++) mid.push(V(P[i].x + (P[j].x - P[i].x) * k / n, P[i].y + (P[j].y - P[i].y) * k / n));
+        if (held || mid.some((q) => penAt(q, ts, own) > lim + 1)) { P = P.slice(); P[i] = V(P[i].x, P[i].y); P[i].nocut = 1; break; }
+        P = P.slice(0, i + 1).concat(mid, P.slice(j));
+      }
+      // an even pace along it, then the wearing down
+      const n = P.length, held = P.map((p, i) => i === 0 || i === n - 1 || (chan.length > 0 && inCh(p))), near = P.map((p) => townsBy(p)), pen0 = P.map((p, i) => (near[i].length ? penAt(p, near[i], own) : 0));
+      const lim = pen0.map((_, i) => { let m = 0; for (let k = Math.max(0, i - 5); k <= Math.min(n - 1, i + 5); k++) if (pen0[k] > m) m = pen0[k]; return m; });
+      let C = P.map((p) => V(p.x, p.y));
+      for (let it = 0; it < 60; it++) { const Q = C.slice(); for (let k = 1; k < n - 1; k++) { if (held[k]) continue; const q = V((C[k - 1].x + 2 * C[k].x + C[k + 1].x) / 4, (C[k - 1].y + 2 * C[k].y + C[k + 1].y) / 4); if (!near[k].length || penAt(q, near[k], own) <= lim[k] + 0.5) Q[k] = q; } C = Q; }
+      finals[fi] = C.map((p, i) => (held[i] ? P[i] : V(Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10)));
+    });
   }
   const streams = [];
-  for (const T of LW.tribs) {
+  // headwaters: beside a river's own spring, one or two more streams come down off the mountain front and fall into it
+  // a little way down, where the land lies clear for them (so a river gathers from several streams before it sets out)
+  const heads = [];
+  // (only the water that lies near a stream is looked at for it)
+  const boxOf = (c) => { if (!c._bb) { let a = 1e9, b = -1e9, y0 = 1e9, y1 = -1e9; for (const p of c) { if (p.x < a) a = p.x; if (p.x > b) b = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; } c._bb = [a, b, y0, y1]; } return c._bb; };
+  const around = (tp, list) => { const B = boxOf(tp.slice()); return list.filter((c) => { const C = boxOf(c); return C[0] < B[1] + 420 && C[1] > B[0] - 420 && C[2] < B[3] + 420 && C[3] > B[2] - 420; }); };
+  finals.forEach((R, fi) => {
+    const nth = isNorth(R[Math.min(R.length - 1, 12)]), sg = nth ? -1 : 1, foot = (x) => (nth ? landBack(x) - 70 : landFront(x) + 70);
+    if (R.length < 60 || sg * (R[0].y - foot(R[0].x)) > 500) return;   // (it rises out in the open country)
+    for (const side of [-1, 1]) {
+      const r = rngOf(hashInt(Math.round(R[0].x) * 13 + side * 7 + 4242)); if (r() > 0.85) continue;
+      const x = Math.round(R[0].x + side * r.range(520, 1150)), src = V(x, Math.round(foot(x))), drop = r.range(420, 760);
+      let k = 0; while (k < R.length - 20 && sg * (R[k].y - src.y) < drop) k++;
+      if (k >= R.length - 20 || k < 8) continue;
+      const f = flowPath(src, R[k], r, townObst(-1).concat(peakObstOf(L.peaks.filter((pk) => Math.abs(pk.x - x) < 1600 && Math.abs(pk.y - src.y) < 1600))));
+      if (!f.ok || f.pts.length < 24 || f.pts.length > 160) continue;
+      const others = around(f.pts, finals.concat(heads.map((h) => h.pts)));
+      if (f.pts.some((p, i) => { const ts = townsBy(p, 300); if (ts.length && penAt(p, ts) > 0) return true; if (i > f.pts.length - 12) return false; for (const c of others) { if (c === R ? i < f.pts.length * 0.75 && polyDist(p, c) < 170 : polyDist(p, c) < 240) return true; } return false; })) continue;
+      heads.push({ pts: smoothCourse(easeCourse(f.pts), f.pts.map(() => 0))[0] });
+    }
+  });
+  for (const T of heads.concat(LW.tribs)) {
     let tp = T.pts;
     const end = tp[tp.length - 1];
     if (bentNear.some((i) => landGd(end, at[i]) < radii[i] + 520)) continue;   // its river was moved over to run through a town
     // it ends where it first meets a river (never running on past or doubling back along it)
     let touch = -1;
-    for (let k = Math.floor(tp.length * 0.3); k < tp.length && touch < 0; k++) if (finals.some((c) => Math.abs(c[0].x - tp[k].x) < 1e4 && polyDist(tp[k], c) < 18)) touch = k;
+    { const nf = around(tp, finals); for (let k = Math.floor(tp.length * 0.3); k < tp.length && touch < 0; k++) if (nf.some((c) => polyDist(tp[k], c) < 18)) touch = k; }
     if (touch >= 0) tp = tp.slice(0, touch + 1);
     else {   // its river now runs elsewhere: the stream runs on to meet it, from a little way back up
       tp = tp.slice(0, Math.max(10, Math.floor(tp.length * 0.8)));
@@ -6266,18 +6354,24 @@ function buildOverview(list, prov = 0) {
     tp = ease(tp, 110);
     // a stream ends where it first comes near a river: it never runs on alongside it, nor leaves a river and comes back
     // to it (a loop round an island of land), and one that starts on a river is no stream at all
-    const meets = (k) => finals.concat(streams).some((c) => Math.abs(c[0].x - tp[k].x) < 1e4 && (polyDist(tp[k], c) < 60 || (k > 0 && c.some((q, j) => j > 0 && segX(tp[k - 1], tp[k], c[j - 1], q)))));
+    const nb = around(tp, finals.concat(streams));
+    const meets = (k) => nb.some((c) => (polyDist(tp[k], c) < 150 || (k > 0 && c.some((q, j) => j > 0 && segX(tp[k - 1], tp[k], c[j - 1], q)))));
     { let k = 0; while (k < tp.length - 1 && !meets(k)) k++; tp = tp.slice(0, k + 1); }
     // and it rises well away from any other water, so it never looks like a branch leaving a river
-    { const others = finals.concat(streams), gap = (q) => Math.min(...others.filter((c) => Math.abs(c[0].x - q.x) < 1e4).map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
+    { const gap = (q) => Math.min(...nb.map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
     if (tp.length < 10) continue;
     tp = despike(skirt(tp, () => 10, new Set()));
     // and runs right into it: on to the middle of the river it joins, so the two channels meet with no gap
-    { const e = tp[tp.length - 1]; let bq = null, bd = 80;
-      // straight on the way it is flowing, if that meets the river within a short reach (no hook back to the nearest bank)
-      { const b0 = tp[Math.max(0, tp.length - 5)], ge = GP(e), gb = GP(b0), l = Math.hypot(ge.x - gb.x, ge.y - gb.y) || 1, f = SP(V(ge.x + (ge.x - gb.x) / l * 220, ge.y + (ge.y - gb.y) / l * 220));
-        let bt = Infinity; for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const x = segX(e, f, c[j], c[j + 1]); if (x && dist(e, x) < bt) { bt = dist(e, x); bq = V(x.x, x.y); } } }
-        if (bq) { const dx = bq.x - e.x, dy = bq.y - e.y; tp = tp.concat([V(Math.round(e.x + dx * 0.5), Math.round(e.y + dy * 0.5)), V(Math.round(bq.x), Math.round(bq.y))]); bq = null; bd = 0; } } for (const c of finals.concat(streams)) { if (Math.abs(c[0].x - e.x) > 1e4) continue; for (let j = 0; j < c.length - 1; j++) { const a2 = c[j], b2 = c[j + 1], dx = b2.x - a2.x, dy = b2.y - a2.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((e.x - a2.x) * dx + (e.y - a2.y) * dy) / l2)), q = V(a2.x + dx * t, a2.y + dy * t), d = dist(q, e); if (d < bd) { bd = d; bq = q; } } } if (bq && bd > 1) tp = tp.concat([V(Math.round(bq.x), Math.round(bq.y))]); }
+    // (worn to easy bends, then turned down the valley to run into the water it meets)
+    { let C = tp.map((p) => V(p.x, p.y)); const n = C.length, near = C.map((p) => townsBy(p, 500)), pen0 = C.map((p, k) => (near[k].length ? penAt(p, near[k]) : 0));
+      for (let it = 0; it < 30; it++) { const Q = C.slice(); for (let k = 1; k < n - 1; k++) { const q = V((C[k - 1].x + 2 * C[k].x + C[k + 1].x) / 4, (C[k - 1].y + 2 * C[k].y + C[k + 1].y) / 4); if (!near[k].length || penAt(q, near[k]) <= Math.max(pen0[k - 1], pen0[k], pen0[k + 1]) + 0.5) Q[k] = q; } C = Q; }
+      tp = C.map((p) => V(Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10)); }
+    { const e = tp[tp.length - 1]; let bc = null, bj = -1, bd = 320;
+      for (const c of nb) { for (let k = 0; k < c.length; k++) { const d = dist(c[k], e); if (d < bd) { bd = d; bc = c; bj = k; } } }
+      if (bc) {   // (one that comes in against the current would be running uphill: it is no stream of this river)
+        const b0 = GP(tp[Math.max(0, tp.length - 12)]), ge = GP(e), q0 = GP(bc[Math.max(0, bj - 4)]), q1 = GP(bc[Math.min(bc.length - 1, bj + 4)]), l1 = Math.hypot(ge.x - b0.x, ge.y - b0.y) || 1, l2 = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1;
+        if (((ge.x - b0.x) * (q1.x - q0.x) + (ge.y - b0.y) * (q1.y - q0.y)) / (l1 * l2) < -0.3) continue;
+        tp = joinInto(tp, bc, bj); } }
     streams.push(unhairpin(tp, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7)));
   }
   // Every river and stream rises narrow and widens steadily on its way down to the sea, never narrowing again; below
