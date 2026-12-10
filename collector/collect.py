@@ -4,7 +4,8 @@
 Scans ~/.claude/projects/*/ transcripts and writes data/activity.json.
 
 METADATA ONLY. From each JSON line it reads just: type, timestamp,
-isSidechain, message.id and message.usage token counts. It never copies
+isSidechain, message.id and message.usage token counts (and, on a user line,
+whether its content parts are tool results: their "type" only). It never copies
 message text, prompts, tool output, titles or any other content.
 
 Reads incrementally: per-file byte offsets live in data/collector-state.json,
@@ -14,10 +15,12 @@ Usage:
   python3 collect.py            # one pass
   python3 collect.py --loop 15  # a pass every 15 seconds
 """
+import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 import zlib
 from datetime import datetime, timezone
@@ -28,33 +31,65 @@ OUT = os.path.join(ROOT, "data", "activity.json")
 STATE = os.path.join(ROOT, "data", "collector-state.json")
 CONFIG = os.path.join(ROOT, "config", "projects.json")
 LIVE_WINDOW = 5 * 60  # seconds
-STATE_VERSION = 3
+STATE_VERSION = 4   # 4: prompts no longer count tool results
 GROWTH = os.path.join(ROOT, "data", "growth.json")
 GROWTH_FIELDS = ("tokens", "sessions", "turns", "subagent_runs", "prompts", "output_tokens", "subagent_tokens")
 GROWTH_GAP = 5 * 60  # samples at least 5 minutes apart; the newest is brought up to date in between
 GROWTH_KEEP = 100    # samples kept per project
+STATE_EVERY = 60     # the byte offsets are saved at most this often (a restart re-reads at most that much)
+ACTIVITY_BEAT = 60   # with nothing new, activity.json is still written this often (the page shows how fresh it is)
+REMOTE_EVERY = 60    # other Macs are asked this often, on a thread of their own
+
+
+def _digest(text):
+    return hashlib.md5(text.encode()).hexdigest()
+
+
+_written = {}   # path -> digest of what this process last wrote there (or found there)
+
+
+def write_if_changed(path, text):
+    """Write text to path (whole, through a temporary file) unless the file already holds it. True if written."""
+    d = _digest(text)
+    if path not in _written:
+        try:
+            with open(path) as f:
+                _written[path] = _digest(f.read())
+        except (OSError, ValueError):
+            _written[path] = None
+    if _written[path] == d:
+        return False
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    _written[path] = d
+    return True
 
 
 def record_growth(villages, now):
     """How each project's totals have grown, in samples of [time, *GROWTH_FIELDS] (numbers only). The page builds a
     town at a steady pace from these, so the same town stands on every device however fast the tokens came."""
     g = load_json(GROWTH, {})
+    if not isinstance(g, dict):
+        g = {}
     g.setdefault("since", now)
-    log = g.setdefault("v", {})
+    if not isinstance(g.get("v"), dict):
+        g["v"] = {}
+    log = g["v"]
     for p in villages:
         row = [round(now)] + [int(p.get(f, 0) or 0) for f in GROWTH_FIELDS]
-        s = log.setdefault(p["key"], [])
+        s = log.get(p["key"])
+        if not isinstance(s, list) or not all(isinstance(r, list) and len(r) == len(row) for r in s):
+            s = log[p["key"]] = []
         if s and s[-1][1:] == row[1:]:
             continue
-        if len(s) >= 2 and s[-1][0] - s[-2][0] < GROWTH_GAP:   # the newest sample is kept up to date until it is GROWTH_GAP after the one before
+        if len(s) >= 2 and 0 <= now - s[-1][0] < GROWTH_GAP:   # the newest sample is kept up to date for GROWTH_GAP from its own time
             s[-1] = [s[-1][0]] + row[1:]   # keeping the time of its first change: one building at a time, the schedule comes out the same
-        else:
+        else:   # (the first sample is where the record starts, and is never changed)
             s.append(row)
         del s[:-GROWTH_KEEP]
-    tmp = GROWTH + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(g, f, separators=(",", ":"))
-    os.replace(tmp, GROWTH)
+    write_if_changed(GROWTH, json.dumps(g, separators=(",", ":")))
     return g
 
 
@@ -94,13 +129,53 @@ def short_name(key):
     return s[:28] or key[-20:]
 
 
+TS_MIN, TS_MAX = 946684800.0, 4102444800.0   # 2000 to 2100: anything else is no time of ours
+
+
 def parse_ts(s):
-    if not s:
-        return None
+    """A line's time in seconds: from an ISO string, or a number of seconds or milliseconds. None for anything else."""
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        if isinstance(s, str) and s:
+            ts = datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+        elif isinstance(s, (int, float)) and not isinstance(s, bool):
+            ts = float(s)
+            if ts > 1e11:   # milliseconds
+                ts /= 1000.0
+        else:
+            return None
+    except (ValueError, OverflowError, OSError):
         return None
+    return ts if TS_MIN <= ts <= TS_MAX else None
+
+
+def _int(x):
+    """A count read from a log line: a whole number, 0 or more; 0 for anything that isn't one."""
+    if isinstance(x, bool):
+        return 0
+    if isinstance(x, str) and x.isdigit() and len(x) < 16:
+        return int(x)
+    if isinstance(x, (int, float)) and 0 <= x < 1e15:   # (never true of a NaN)
+        return int(x)
+    return 0
+
+
+def _dict(x):
+    return x if isinstance(x, dict) else {}
+
+
+def _add_day(st, ts, tok):
+    if ts:
+        day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+        days = st.setdefault("days", {})
+        days[day] = days.get(day, 0) + tok
+
+
+def _tool_result(d):
+    """Is this user line a tool's answer and not something the person sent? (Looks at the parts' types only.)"""
+    if "toolUseResult" in d:
+        return True
+    c = _dict(d.get("message")).get("content")
+    return isinstance(c, list) and any(isinstance(i, dict) and i.get("type") == "tool_result" for i in c)
 
 
 def load_json(path, default):
@@ -132,42 +207,42 @@ def scan_file(path, st):
     for raw in chunk.split(b"\n"):
         if not raw.strip():
             continue
-        try:
+        try:   # a line that isn't what we expect is passed over: it must never stop the collector
             d = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(d, dict):
-            continue
-        ts = parse_ts(d.get("timestamp"))
-        if ts:
-            st["first"] = min(st.get("first", ts), ts)
-            st["last"] = max(st.get("last", 0), ts)
-        cwd = d.get("cwd")
-        if isinstance(cwd, str) and cwd:
-            cw = st.setdefault("cw", {})
-            cw[cwd] = cw.get(cwd, 0) + 1
-        t = d.get("type")
-        if t == "assistant":
-            msg = d.get("message") or {}
-            mid = msg.get("id") or d.get("requestId")
-            if mid and (mid == last_mid or mid in recent):
-                continue  # same API message split over several lines (now and then with another line between)
-            last_mid = mid
-            if mid:
-                recent.append(mid)
-                if len(recent) > 64:
-                    del recent[0]
-            u = msg.get("usage") or {}
-            tok = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
-            st["tok"] = st.get("tok", 0) + tok
-            st["out"] = st.get("out", 0) + int(u.get("output_tokens") or 0)
-            st["turns"] = st.get("turns", 0) + 1
+            if not isinstance(d, dict):
+                continue
+            ts = parse_ts(d.get("timestamp"))
             if ts:
-                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
-                days = st.setdefault("days", {})
-                days[day] = days.get(day, 0) + tok
-        elif t == "user" and not d.get("isSidechain"):
-            st["prompts"] = st.get("prompts", 0) + 1  # a count only
+                st["first"] = min(st.get("first", ts), ts)
+                st["last"] = max(st.get("last", 0), ts)
+            cwd = d.get("cwd")
+            if isinstance(cwd, str) and cwd:
+                cw = st.setdefault("cw", {})
+                cw[cwd] = cw.get(cwd, 0) + 1
+            t = d.get("type")
+            if t == "assistant":
+                msg = _dict(d.get("message"))
+                mid = msg.get("id") or d.get("requestId")
+                if not isinstance(mid, str):
+                    mid = None
+                if mid and (mid == last_mid or mid in recent):
+                    continue  # same API message split over several lines (now and then with another line between)
+                u = _dict(msg.get("usage"))
+                out = _int(u.get("output_tokens"))
+                tok = _int(u.get("input_tokens")) + out + _int(u.get("cache_creation_input_tokens"))
+                last_mid = mid
+                if mid:
+                    recent.append(mid)
+                    if len(recent) > 64:
+                        del recent[0]
+                st["tok"] = st.get("tok", 0) + tok
+                st["out"] = st.get("out", 0) + out
+                st["turns"] = st.get("turns", 0) + 1
+                _add_day(st, ts, tok)
+            elif t == "user" and not d.get("isSidechain") and not _tool_result(d):
+                st["prompts"] = st.get("prompts", 0) + 1  # a count only
+        except Exception:
+            continue
     st["mid"] = last_mid
     st["mids"] = recent[-64:]
 
@@ -247,8 +322,10 @@ def scan(state):
                 try:
                     scan_file(path, st)
                     mtime = os.path.getmtime(path)
-                except OSError:
+                except Exception:   # unreadable, or not a transcript at all: leave this one file out
                     continue
+                if now - mtime > 3600:   # (a transcript long since finished: no need to keep the ids that guard against a message's lines read twice)
+                    st.pop("mids", None)
                 sub = os.sep + "subagents" + os.sep in path
                 last = max(st.get("last", 0), 0)
                 live = (now - mtime) < LIVE_WINDOW and st.get("turns", 0) > 0
@@ -347,35 +424,32 @@ def _codex_file(path, st):
     for raw in data[: end + 1].split(b"\n"):
         if not raw.strip():
             continue
-        try:
+        try:   # (a line that isn't what we expect is passed over)
             d = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(d, dict):
-            continue
-        ts = parse_ts(d.get("timestamp"))
-        if ts:
-            st["first"] = min(st.get("first", ts), ts)
-            st["last"] = max(st.get("last", 0), ts)
-        t, pl = d.get("type"), d.get("payload") if isinstance(d.get("payload"), dict) else {}
-        if t in ("session_meta", "turn_context") and isinstance(pl.get("cwd"), str):
-            cw = st.setdefault("cw", {})
-            cw[pl["cwd"]] = cw.get(pl["cwd"], 0) + 1
-        elif t == "event_msg" and pl.get("type") == "task_started":
-            st["prompts"] = st.get("prompts", 0) + 1
-        elif t == "event_msg" and pl.get("type") == "token_count":
-            u = ((pl.get("info") or {}).get("last_token_usage")) or {}
-            if not u:
+            if not isinstance(d, dict):
                 continue
-            inp, cached, out = int(u.get("input_tokens") or 0), int(u.get("cached_input_tokens") or 0), int(u.get("output_tokens") or 0)
-            tok = max(0, inp - cached) + out + int(u.get("cache_write_input_tokens") or 0)
-            st["tok"] = st.get("tok", 0) + tok
-            st["out"] = st.get("out", 0) + out
-            st["turns"] = st.get("turns", 0) + 1
+            ts = parse_ts(d.get("timestamp"))
             if ts:
-                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
-                days = st.setdefault("days", {})
-                days[day] = days.get(day, 0) + tok
+                st["first"] = min(st.get("first", ts), ts)
+                st["last"] = max(st.get("last", 0), ts)
+            t, pl = d.get("type"), _dict(d.get("payload"))
+            if t in ("session_meta", "turn_context") and isinstance(pl.get("cwd"), str):
+                cw = st.setdefault("cw", {})
+                cw[pl["cwd"]] = cw.get(pl["cwd"], 0) + 1
+            elif t == "event_msg" and pl.get("type") == "task_started":
+                st["prompts"] = st.get("prompts", 0) + 1
+            elif t == "event_msg" and pl.get("type") == "token_count":
+                u = _dict(_dict(pl.get("info")).get("last_token_usage"))
+                if not u:
+                    continue
+                inp, cached, out = _int(u.get("input_tokens")), _int(u.get("cached_input_tokens")), _int(u.get("output_tokens"))
+                tok = max(0, inp - cached) + out + _int(u.get("cache_write_input_tokens"))
+                st["tok"] = st.get("tok", 0) + tok
+                st["out"] = st.get("out", 0) + out
+                st["turns"] = st.get("turns", 0) + 1
+                _add_day(st, ts, tok)
+        except Exception:
+            continue
 
 
 def _gemini_file(path, st):
@@ -390,26 +464,27 @@ def _gemini_file(path, st):
         return
     st.clear()
     st["mt"] = mt
-    for m in (d.get("messages") or []) if isinstance(d, dict) else []:
-        if not isinstance(m, dict):
-            continue
-        ts = parse_ts(m.get("timestamp"))
-        if ts:
-            st["first"] = min(st.get("first", ts), ts)
-            st["last"] = max(st.get("last", 0), ts)
-        if m.get("type") == "user":
-            st["prompts"] = st.get("prompts", 0) + 1
-        tk = m.get("tokens")
-        if isinstance(tk, dict):
-            out = int(tk.get("output") or 0) + int(tk.get("thoughts") or 0)
-            tok = max(0, int(tk.get("input") or 0) - int(tk.get("cached") or 0)) + out
-            st["tok"] = st.get("tok", 0) + tok
-            st["out"] = st.get("out", 0) + out
-            st["turns"] = st.get("turns", 0) + 1
+    msgs = _dict(d).get("messages")
+    for m in msgs if isinstance(msgs, list) else []:
+        try:   # (a message that isn't what we expect is passed over)
+            if not isinstance(m, dict):
+                continue
+            ts = parse_ts(m.get("timestamp"))
             if ts:
-                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
-                days = st.setdefault("days", {})
-                days[day] = days.get(day, 0) + tok
+                st["first"] = min(st.get("first", ts), ts)
+                st["last"] = max(st.get("last", 0), ts)
+            if m.get("type") == "user":
+                st["prompts"] = st.get("prompts", 0) + 1
+            tk = m.get("tokens")
+            if isinstance(tk, dict):
+                out = _int(tk.get("output")) + _int(tk.get("thoughts"))
+                tok = max(0, _int(tk.get("input")) - _int(tk.get("cached"))) + out
+                st["tok"] = st.get("tok", 0) + tok
+                st["out"] = st.get("out", 0) + out
+                st["turns"] = st.get("turns", 0) + 1
+                _add_day(st, ts, tok)
+        except Exception:
+            continue
 
 
 def _local_file(path, st):
@@ -429,30 +504,27 @@ def _local_file(path, st):
         return
     st["off"] = off + end + 1
     for raw in data[: end + 1].split(b"\n"):
-        try:
+        try:   # (a line that isn't what we expect is passed over)
             d = json.loads(raw) if raw.strip() else None
-        except ValueError:
-            continue
-        if not isinstance(d, dict):
-            continue
-        ts = parse_ts(d.get("timestamp")) if isinstance(d.get("timestamp"), str) else (float(d["timestamp"]) if isinstance(d.get("timestamp"), (int, float)) else None)
-        if ts:
-            st["first"] = min(st.get("first", ts), ts)
-            st["last"] = max(st.get("last", 0), ts)
-        if isinstance(d.get("cwd"), str):
-            cw = st.setdefault("cw", {})
-            cw[d["cwd"]] = cw.get(d["cwd"], 0) + 1
-        inp = int(d.get("input_tokens") or d.get("prompt_eval_count") or 0)
-        out = int(d.get("output_tokens") or d.get("eval_count") or 0)
-        if inp or out:
-            st["tok"] = st.get("tok", 0) + inp + out
-            st["out"] = st.get("out", 0) + out
-            st["turns"] = st.get("turns", 0) + 1
-            st["prompts"] = st.get("prompts", 0) + 1
+            if not isinstance(d, dict):
+                continue
+            ts = parse_ts(d.get("timestamp"))   # an ISO time, or a number of seconds or of milliseconds
             if ts:
-                day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
-                days = st.setdefault("days", {})
-                days[day] = days.get(day, 0) + inp + out
+                st["first"] = min(st.get("first", ts), ts)
+                st["last"] = max(st.get("last", 0), ts)
+            if isinstance(d.get("cwd"), str):
+                cw = st.setdefault("cw", {})
+                cw[d["cwd"]] = cw.get(d["cwd"], 0) + 1
+            inp = _int(d.get("input_tokens")) or _int(d.get("prompt_eval_count"))
+            out = _int(d.get("output_tokens")) or _int(d.get("eval_count"))
+            if inp or out:
+                st["tok"] = st.get("tok", 0) + inp + out
+                st["out"] = st.get("out", 0) + out
+                st["turns"] = st.get("turns", 0) + 1
+                st["prompts"] = st.get("prompts", 0) + 1
+                _add_day(st, ts, inp + out)
+        except Exception:
+            continue
 
 
 def scan_other(state, known):
@@ -480,7 +552,7 @@ def scan_other(state, known):
                 try:
                     reader(path, st)
                     mtime = os.path.getmtime(path)
-                except OSError:
+                except Exception:   # unreadable, or not a session log at all: leave this one file out
                     continue
                 if not st.get("turns"):
                     continue
@@ -494,7 +566,7 @@ def scan_other(state, known):
                     key = key_for_cwd(cwd, known) if cwd else "gemini-" + os.path.basename(os.path.dirname(dirpath))[:12]
                 else:
                     cw = st.get("cw")
-                    key = key_for_cwd(max(cw.items(), key=lambda kv: kv[1])[0], known) if cw else None
+                    key = key_for_cwd(max(cw.items(), key=lambda kv: kv[1])[0], known) if isinstance(cw, dict) and cw else None
                 if not key or classify(key)[0] != "project":   # scratch and temporary folders are no village
                     continue
                 p = projs.setdefault(key, {f: 0 for f in SRC_FIELDS} | {"first_active": 0, "last_active": 0, "days": {}})
@@ -530,53 +602,159 @@ def merge_into(dst, src):
         dst["days"][day] = dst["days"].get(day, 0) + tok
 
 
+def _remote_cache(name):
+    return os.path.join(ROOT, "data", "remote-%s.json" % re.sub(r"[^A-Za-z0-9]", "_", name))
+
+
+def remotes_of(cfg):
+    """The other Macs named in the config: [{name, host}], leaving out any entry that isn't one."""
+    out = []
+    for r in cfg.get("remotes") or [] if isinstance(cfg, dict) else []:
+        if isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"] and isinstance(r.get("host"), str) \
+                and r["host"] and not r["host"].startswith("-"):
+            out.append(r)
+    return out
+
+
+def _ssh_keep():
+    """SSH options that keep one connection to each Mac open between passes, so a pass does not log in again."""
+    d = os.path.expanduser("~/.cache/kingdom-of-claude/ssh")
+    if len(d) + 42 > 100:   # (a socket's path can only be so long; %C is 40 characters)
+        return []
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        st = os.lstat(d)
+        if st.st_uid != os.getuid() or (st.st_mode & 0o077) or not os.path.isdir(d) or os.path.islink(d):
+            return []
+    except OSError:
+        return []
+    return ["-o", "ControlMaster=auto", "-o", "ControlPath=" + d + "/%C", "-o", "ControlPersist=600"]
+
+
+def _remote_ok(out):
+    return isinstance(out, dict) and isinstance(out.get("outskirts"), dict) and isinstance(out.get("projects"), dict) \
+        and all(isinstance(p, dict) for p in out["projects"].values())
+
+
+_remote_tried = {}   # name -> [when it was last asked, whether it answered]
+_remote_thread = None
+
+
 def fetch_remote(remote):
     """Run this collector on another Mac over SSH (metadata only) and return its projects.
     The remote keeps its own byte offsets in ~/.cache/kingdom-of-claude/. The last good answer is
     cached in data/, so a sleeping or unreachable Mac keeps its villages (with no live villagers)."""
     import subprocess
+    import tempfile
     name = remote["name"]
-    cache = os.path.join(ROOT, "data", "remote-%s.json" % re.sub(r"[^A-Za-z0-9]", "_", name))
+    cache = _remote_cache(name)
+    out = None
     try:
         with open(os.path.abspath(__file__), "rb") as f:
             src = f.read()
-        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", remote["host"],
-                            "python3 - --emit"], input=src, capture_output=True, timeout=600)
-        out = json.loads(r.stdout.decode("utf-8")) if r.returncode == 0 else None
+        # (the answer goes to a file, not a pipe: the connection ssh keeps open afterwards must hold nothing of ours)
+        with tempfile.TemporaryFile() as got:
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", *_ssh_keep(), remote["host"],
+                                "python3 - --emit"], input=src, stdout=got, stderr=subprocess.DEVNULL, timeout=600)
+            if r.returncode == 0:
+                got.seek(0)
+                out = json.loads(got.read().decode("utf-8"))
     except (OSError, ValueError, subprocess.SubprocessError):
         out = None
+    if not _remote_ok(out):
+        out = None
+    _remote_tried[name] = [time.time(), out is not None]
     if out is not None:
         out["fetched_at"] = time.time()
         tmp = cache + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(out, f)
+            json.dump(out, f, separators=(",", ":"))
         os.replace(tmp, cache)
-        out["online"] = True
-        return out
-    out = load_json(cache, None)
-    if out is None:
+    return read_remote(remote)
+
+
+def read_remote(remote):
+    """A Mac's last good answer, from the cache. One not heard from within LIVE_WINDOW has nobody live: not in its
+    villages, and not in its camps out in the wilds either."""
+    name = remote["name"]
+    out = load_json(_remote_cache(name), None)
+    if not _remote_ok(out):
         return None
-    out["online"] = False
-    if time.time() - out.get("fetched_at", 0) > LIVE_WINDOW:
+    age = time.time() - (out.get("fetched_at") or 0 if isinstance(out.get("fetched_at"), (int, float)) else 0)
+    tried = _remote_tried.get(name)
+    out["online"] = tried[1] if tried else age < LIVE_WINDOW
+    if age > LIVE_WINDOW:
         for p in out["projects"].values():
             p["live"] = p["live_subagents"] = 0
-        out["outskirts"]["live"] = out["outskirts"]["subagents_live"] = 0
+        o = out["outskirts"]
+        o["live"] = o["subagents_live"] = 0
+        for row in o.get("loose") or [] if isinstance(o.get("loose"), list) else []:
+            if isinstance(row, list) and len(row) >= 5:
+                row[4] = 0
     return out
 
 
+def remote_latest(remote):
+    """What a pass shows of another Mac: its cached answer while the remotes thread is asking (see start_remotes);
+    without that thread (a single pass from the command line), asked here, REMOTE_EVERY apart at most."""
+    tried = _remote_tried.get(remote["name"])
+    if (_remote_thread is not None and _remote_thread.is_alive()) or (tried and time.time() - tried[0] < REMOTE_EVERY):
+        return read_remote(remote)
+    return fetch_remote(remote)
+
+
+def remote_loop(every=REMOTE_EVERY):
+    while True:
+        t = time.time()
+        for remote in remotes_of(load_json(CONFIG, {})):
+            try:
+                fetch_remote(remote)
+            except Exception as e:   # keep asking the others
+                print("remote error:", e, file=sys.stderr)
+        time.sleep(max(1.0, every - (time.time() - t)))
+
+
+def start_remotes():
+    """Ask the other Macs on a thread of their own, every REMOTE_EVERY seconds, so a slow or sleeping Mac never
+    holds up this machine's own pass."""
+    global _remote_thread
+    if _remote_thread is None or not _remote_thread.is_alive():
+        _remote_thread = threading.Thread(target=remote_loop, daemon=True)
+        _remote_thread.start()
+
+
+_state = None        # the byte offsets and per-file totals, kept between passes
+_state_saved = 0.0   # when they were last saved
+_activity = [None, 0.0]   # what activity.json last said (but for its time), and when it was written
+
+
+def save_state(state, now, force=False):
+    global _state_saved
+    if force or now - _state_saved >= STATE_EVERY:
+        _state_saved = now
+        write_if_changed(STATE, json.dumps(state, separators=(",", ":")))
+
+
 def run_once():
-    state = load_json(STATE, {})
+    global _state
+    if _state is None:
+        _state = load_json(STATE, {})
+        if not isinstance(_state, dict):
+            _state = {}
+    state = _state
     cfg = load_json(CONFIG, {})
-    rename = cfg.get("rename", {})
-    hide = set(cfg.get("hide", []))
-    fold = cfg.get("fold", {})
+    if not isinstance(cfg, dict):
+        cfg = {}
+    rename = cfg.get("rename") if isinstance(cfg.get("rename"), dict) else {}
+    hide = set(h for h in cfg.get("hide") or [] if isinstance(h, str)) if isinstance(cfg.get("hide"), list) else set()
+    fold = cfg.get("fold") if isinstance(cfg.get("fold"), dict) else {}
     now = time.time()
     projects, outskirts = scan(state)
 
     # other Macs: same-named projects merge into one village; the rest become their own
     remotes_seen = []
-    for remote in cfg.get("remotes", []):
-        got = fetch_remote(remote)
+    for remote in remotes_of(cfg):
+        got = remote_latest(remote)
         if got is None:
             remotes_seen.append({"name": remote["name"], "online": False})
             continue
@@ -599,9 +777,10 @@ def run_once():
                     projects[key]["name"] = (remote["name"] + " " + rname) if rname == "Home" else rname
             merge_into(projects[key], rp)
         for f in ("sessions", "tokens", "live", "subagents_live", "folders"):
-            outskirts[f] += got["outskirts"].get(f, 0)
-        outskirts["loose"] = sorted(outskirts.get("loose", []) + got["outskirts"].get("loose", []), key=lambda r: (r[1], r[0]))[-300:]
-        outskirts["last_active"] = max(outskirts["last_active"], got["outskirts"].get("last_active", 0))
+            outskirts[f] += _int(got["outskirts"].get(f))
+        rloose = [r for r in got["outskirts"].get("loose") or [] if isinstance(r, list) and len(r) >= 5 and all(isinstance(x, (int, float)) for x in r[:5])]
+        outskirts["loose"] = sorted(outskirts.get("loose", []) + rloose, key=lambda r: (r[1], r[0]))[-300:]
+        outskirts["last_active"] = max(outskirts["last_active"], parse_ts(got["outskirts"].get("last_active")) or 0)
 
     # every project keeps what each service gave it, so a kingdom can count one service, some, or all of them
     for key, p in projects.items():
@@ -644,8 +823,6 @@ def run_once():
     growth = record_growth([{"key": v["key"], **v["by_src"]["claude"]} for v in villages if v.get("by_src", {}).get("claude", {}).get("tokens")], now)
 
     out = {
-        "generated_at": now,
-        "generated_iso": datetime.now(timezone.utc).isoformat(),
         "live_window_s": LIVE_WINDOW,
         "villages": villages,
         "outskirts": None if "outskirts" in hide else outskirts,
@@ -653,15 +830,17 @@ def run_once():
         "growth": growth,
         "sources": {s: {"found": bool(found.get(s)), "used": bool(used.get(s))} for s in ("claude", "codex", "gemini", "local")},
     }
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    tmp = OUT + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(out, f, indent=1)
-    os.replace(tmp, OUT)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f, separators=(",", ":"))
-    os.replace(tmp, STATE)
+    # written only when something in it has changed (or ACTIVITY_BEAT has passed, so the page can tell it is fresh),
+    # and on one line: the page fetches this file every few seconds
+    body = json.dumps(out, separators=(",", ":"))
+    out = {"generated_at": now, "generated_iso": datetime.now(timezone.utc).isoformat(), **out}
+    if body != _activity[0] or now - _activity[1] >= ACTIVITY_BEAT or not os.path.exists(OUT):
+        tmp = OUT + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(out, f, separators=(",", ":"))
+        os.replace(tmp, OUT)
+        _activity[0], _activity[1] = body, now
+    save_state(state, now)
     return out
 
 
@@ -670,12 +849,11 @@ def emit():
     path = os.path.expanduser("~/.cache/kingdom-of-claude/state.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     state = load_json(path, {})
+    if not isinstance(state, dict):
+        state = {}
     projects, outskirts = scan(state)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f, separators=(",", ":"))
-    os.replace(tmp, path)
-    json.dump({"projects": projects, "outskirts": outskirts}, sys.stdout)
+    write_if_changed(path, json.dumps(state, separators=(",", ":")))
+    json.dump({"projects": projects, "outskirts": outskirts}, sys.stdout, separators=(",", ":"))
 
 
 def main():
@@ -684,9 +862,13 @@ def main():
         return
     if len(sys.argv) > 2 and sys.argv[1] == "--loop":
         period = float(sys.argv[2])
+        start_remotes()
         while True:
             t = time.time()
-            run_once()
+            try:
+                run_once()
+            except Exception as e:   # one bad pass must not end the loop
+                print("collector error:", e, file=sys.stderr)
             time.sleep(max(1.0, period - (time.time() - t)))
     else:
         t = time.time()

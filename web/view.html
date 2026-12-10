@@ -83,6 +83,12 @@ function load() {
   const x0 = v.x, y0 = v.y, x1 = v.x + W() / v.k, y1 = v.y + H() / v.k;
   if (v.k >= MID_K) for (const m of idx.mid || []) if (meets(m, x0, y0, x1, y1)) put("m" + m.k, m, 2);
   if (v.k >= TOWN_K) for (const [key, t] of Object.entries(idx.villages || {})) if (meets(t, x0, y0, x1, y1)) put("v:" + key, t, 3);
+  // a town the picture service no longer publishes (hidden or removed) is taken off the land, and a countryside square likewise
+  const mids = new Set((idx.mid || []).map((m) => "m" + m.k));
+  for (const [slot, it] of imgs) {
+    if (slot.startsWith("v:") ? Object.hasOwn(idx.villages || {}, slot.slice(2)) : slot === "map" || mids.has(slot)) continue;
+    if (it.el) it.el.remove(); it.next = ""; imgs.delete(slot);
+  }
   for (const [slot, it] of imgs) if (it.el) {   // a closer picture not wanted at this scale is hidden (kept for zooming back)
     const show = slot === "map" || (slot[0] === "m" && v.k >= MID_K * 0.85) || (slot.startsWith("v:") && v.k >= TOWN_K * 0.85);
     it.el.style.display = show ? "" : "none";
@@ -166,7 +172,8 @@ function tagsUp() {
 let first = true, tagSig = "";
 async function poll() {
   try {
-    const r = await fetch("/view/index.json", { cache: "no-store" });
+    const r = await fetch("/view/index.json", { cache: "no-cache" });   // (asked each time; "not modified" costs nothing)
+    if (r.status === 401) { location.replace("/login?next=" + encodeURIComponent(location.pathname + location.search)); return; }   // signed out: sign in again
     if (!r.ok) throw 0;
     const n = await r.json();
     if (!n.map || n.v !== 2) throw 0;

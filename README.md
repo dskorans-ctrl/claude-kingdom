@@ -81,12 +81,15 @@ only new sessions (it starts as blank land). The gear's **Kingdom** buttons foun
 current one to rename it or connect another service, again with prior or new sessions. The box beside the gear
 switches between kingdoms. Only counts are read, never what was said.
 
-The server runs the collector every 15 seconds, and the page reloads the feed every 3
-seconds, so villages update live while you work in Claude Code.
+The server runs the collector every 15 seconds, and the page checks the feed every 3 seconds (a tiny "not
+changed" reply when nothing has), so villages update live while you work in Claude Code. Local projects are read
+every pass; other machines (see below) once a minute over one kept SSH connection.
 
 - `--port 9000` changes the port.
 - `--lan` opens it to other devices on your network, for example your phone on the same Wi-Fi (`http://<your-mac>.local:8770/`).
-  Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this machine.
+  Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this
+  machine. To reach it from your own devices, `--tailscale` (below) is the safer choice: it stays off your local
+  network. Either way, a password (below) keeps everyone else out.
 - `--tailscale` also opens it to your own devices on your [Tailscale](https://tailscale.com) network (tailnet), from
   anywhere, and to no one else: it listens on this machine's Tailscale address as well as on this machine. Install
   Tailscale on this machine and on your phone or laptop, sign both in to the same account, then open
@@ -98,6 +101,16 @@ seconds, so villages update live while you work in Claude Code.
     `tailscale serve reset` stops it.
   - To start it with `--tailscale` at login, add `<string>--tailscale</string>` after the `serve.py` line in the
     launchd template below before installing it.
+- `--allow-host NAME` lets the page be opened under a name the server does not know, such as a router's name for
+  the machine or a reverse proxy. The server only answers requests addressed to its own names, and only takes
+  changes from its own page, so other websites cannot reach it through your browser.
+- **Password (optional).** Settings (the gear) → **Password** → "Protect this page with a password". Once set, every
+  device that opens the page, this one included, must sign in; "Keep me signed in" lasts 30 days. The first password
+  can only be set on the machine that runs the server (open `http://127.0.0.1:8770/` there); after that it can be
+  changed or removed from any signed-in device with the current password. The server keeps only a salted hash, in
+  `data/auth.json`, and ten wrong passwords lock that device out for a minute. The picture service on the same
+  machine needs no password: it uses a local key in `data/auth-local.token`. **Lost the password?** Stop the server,
+  delete `data/auth.json`, and start it again.
 - `#v=<project key>` in the URL opens a town directly. The key is the folder name under `~/.claude/projects/`.
   `#p=1` opens a province (see [Provinces](#provinces)); the address keeps both up to date as you move.
 - `?season=summer&hour=21.5` forces a season or time. `?season=winter>spring&tday=2` holds a day of the turn between
@@ -119,9 +132,10 @@ one map: zoom in on a town (or click it) to come into the town itself, and press
 
 The page builds the whole scene on your device behind a loading screen (surveying, painting the ground, raising the
 houses, planting the woods, lighting the lamps), which stays up until the first frames are drawn. On a recent Mac the
-first load takes roughly 20 seconds and a later load roughly 14. The difference is the ground: once painted it is kept
+first load takes roughly 16 seconds and a later load roughly 11. The difference is the ground: once painted it is kept
 in the browser (IndexedDB), square by square, and only squares that changed are painted again. The land itself (its
-mountains, rivers and town plots) is worked out once and kept in the browser's local storage. The half of the map
+mountains, rivers and town plots) and each town's size are worked out once and kept in the browser's local storage.
+A first visit downloads about 6 MB of pictures, only the current season's trees among them. The half of the map
 beyond the mountains, and the close-up detail, load in the background after the map is on show.
 
 ### Start at login (macOS, optional)
@@ -142,7 +156,7 @@ launchctl bootout gui/$(id -u)/com.kingdomofclaude.web && rm ~/Library/LaunchAge
 
 The front address opens the full page, which builds the whole scene on each device (see [Loading](#loading)). For
 devices that should just look, run the picture service on the machine that serves the site. It keeps the kingdom
-loaded in a hidden Chrome and saves pictures to `data/view/`: the whole map every 15 seconds, the map in squares at
+loaded in a hidden Chrome and saves pictures to `data/view/`: the whole map whenever it changes (checked every 15 seconds), the map in squares at
 half size every 10 minutes, and each town at full size (every minute while it has live work, else every 20 minutes or
 as soon as it changes). **`/view.html`** shows those pictures at once as one map: zooming in brings the closer
 pictures in over it (drag, scroll or pinch to zoom, click a village to fly in). Needs Google Chrome and Node 22 or newer.
@@ -168,8 +182,8 @@ when a new picture arrives. Its log is `~/Library/Logs/kingdom-of-claude-render.
 ## What the collector reads (metadata only)
 
 `collector/collect.py` scans `~/.claude/projects/*/**.jsonl`. From each line it reads only `type`, `timestamp`,
-`isSidechain`, `cwd` (the working folder, to tell which project a session belongs to), the message's id and the token
-counts in `message.usage`. It never copies message text, prompts, tool output, titles (`customTitle`) or `lastPrompt`.
+`isSidechain`, `cwd` (the working folder, to tell which project a session belongs to), the message's id, the token
+counts in `message.usage`, and whether a user line is a tool result (so that only real prompts are counted). It never copies message text, prompts, tool output, titles (`customTitle`) or `lastPrompt`.
 Byte offsets are saved in `data/collector-state.json`, so later runs read only new lines. The generated feed is
 `data/activity.json`, and `data/growth.json` keeps how each project's totals grew (numbers only: a sample at most
 every 5 minutes, the last 100). All of `data/` is git-ignored: never commit it.

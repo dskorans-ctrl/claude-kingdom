@@ -34,7 +34,7 @@ const hexRGB = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16),
 function fmtTokens(t) { if (t >= 1e9) return (t / 1e9).toFixed(2) + "B"; if (t >= 1e6) return (t / 1e6).toFixed(1) + "M"; if (t >= 1e3) return Math.round(t / 1e3) + "k"; return String(Math.round(t)); }
 function fmtAgo(ts) {
   if (!ts) return "never";
-  const s = (SIM && data ? data.generated_at : Date.now() / 1000) - ts;
+  const s = (DBG && data ? data.generated_at : Date.now() / 1000) - ts;
   if (s < 90) return "just now"; if (s < 3600) return Math.floor(s / 60) + " min ago";
   if (s < 172800) return Math.floor(s / 3600) + " h ago"; return Math.floor(s / 86400) + " days ago";
 }
@@ -242,7 +242,7 @@ const localDay = () => { const d = new Date(); return Math.floor((d.getTime() - 
 let spanAt = -1e9, spanV = null, spanK = "", spanTick = 0, spanSeen = -1;
 function seasonSpan() {
   const n = performance.now();
-  if (!spanV || n - spanAt > 400 || (SIM && spanSeen !== spanTick)) {
+  if (!spanV || n - spanAt > 400 || (DBG && spanSeen !== spanTick)) {
     const v = seasonSpan0(), k = v[2] ? `${v[0]}>${v[1]}:${v[2]}` : v[0]; spanAt = n; spanSeen = spanTick;
     // a season whose trees have not been fetched yet (only the set in use is): the one on show stays a moment longer, until they are here
     if (spanV && k !== spanK && !A3.treesReady(k)) A3.loadTrees(k).then(() => { spanAt = -1e9; });
@@ -256,14 +256,14 @@ function seasonSpan0() {
     if (p.length === 2 && SEASONS.includes(p[0]) && SEASONS.includes(p[1]) && p[0] !== p[1]) { const d = params.has("tday") ? Math.max(0, Math.min(4, parseInt(params.get("tday")) || 0)) : 2; return d === 0 ? [p[0], p[0], 0] : d === 4 ? [p[1], p[1], 0] : [p[0], p[1], d]; }
     return [p[0], p[0], 0];
   }
-  if (!SIM && settings.seasons === "lock" && SEASONS.includes(settings.seasonLock)) return [settings.seasonLock, settings.seasonLock, 0];
-  if (!SIM && settings.seasons === "daily") { const s = SEASONS[localDay() % 4]; return [s, s, 0]; }
-  if (!SIM && settings.seasons === "weekly") {   // weeks starting on Monday: Sunday begins the turn, Monday and Tuesday finish it
+  if (!DBG && settings.seasons === "lock" && SEASONS.includes(settings.seasonLock)) return [settings.seasonLock, settings.seasonLock, 0];
+  if (!DBG && settings.seasons === "daily") { const s = SEASONS[localDay() % 4]; return [s, s, 0]; }
+  if (!DBG && settings.seasons === "weekly") {   // weeks starting on Monday: Sunday begins the turn, Monday and Tuesday finish it
     const d = localDay() + 3, w = Math.floor(d / 7), dow = d % 7, cur = SEASONS[w % 4];
     return dow === 6 ? [cur, SEASONS[(w + 1) % 4], 1] : dow <= 1 ? [SEASONS[(w + 3) % 4], cur, dow + 2] : [cur, cur, 0];
   }
   const of = (m) => m === 12 || m <= 2 ? "winter" : m <= 5 ? "spring" : m <= 8 ? "summer" : "autumn";
-  if (SIM) { const s = of(Math.min(12, Math.floor(simDay() / 30.42) + 1)); return [s, s, 0]; }
+  if (DBG) { const s = of(DBG.month()); return [s, s, 0]; }
   const now = new Date(), m = now.getMonth() + 1, dt = now.getDate(), cur = of(m);
   const next = of(new Date(now.getFullYear(), now.getMonth(), dt + 1).getMonth() + 1), prev = of(m === 1 ? 12 : m - 1);
   return next !== cur ? [cur, next, 1] : dt <= 2 && prev !== cur ? [prev, cur, dt + 1] : [cur, cur, 0];
@@ -275,7 +275,7 @@ function hour() {
   if (clock.forcedHour >= 0) return clock.forcedHour;
   if (settings.time === "lock" && TIMES[settings.timeLock] != null) return TIMES[settings.timeLock];
   if (settings.time === "cycle") return (Date.now() / (90 * 60e3) % 1) * 24;
-  if (SIM && SIM.test) return (simSecs() / 3600 + 8) % 24;   // the test kingdom's own clock, from eight in the morning
+  if (DBG) { const h = DBG.hour(); if (h != null) return h; }   // (a made-up kingdom's own clock)
   const d = new Date(); return d.getHours() + d.getMinutes() / 60;
 }
 function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
@@ -404,7 +404,7 @@ const pennantOf = (key) => { let i = penIdx.get(key); if (i == null) { const c =
 const penLocal = () => { try { const o = JSON.parse(localStorage.getItem("kv-pennants") || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } };
 async function setPennant(key, i) {
   pennantPick[key] = i; penIdx.clear(); refreshUI();   // (the pennants are drawn afresh every frame: they change colour at once)
-  if (SIM) return;   // a test kingdom's towns are not the owner's: nothing kept
+  if (DBG) return;   // a made-up kingdom's towns are not the owner's: nothing kept
   let kept = false;
   try {
     const r = await fetch("kingdoms/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pennant: { key, colour: i } }) });
@@ -478,41 +478,6 @@ async function openSetup(kind) {
 if (setupEl) setupEl.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") setupBox.querySelector("#su-ok").click(); if (e.key === "Escape" && setupBox.querySelector("#su-cancel")) closeSetup(); });
 function closeSetup() { if (setupEl) setupEl.hidden = true; }
 for (const [id, kind] of [["k-new", "new"], ["k-edit", "edit"]]) { const b = document.getElementById(id); if (b) b.addEventListener("click", (e) => { e.stopPropagation(); openSetup(kind); }); }
-// ---- the test kingdom's bar (bottom middle): start, pause, speed, a new one
-const TEST_RATES = [[1, "1×"], [10, "10×"], [60, "1 min/s"], [600, "10 min/s"], [3600, "1 hr/s"], [86400, "1 day/s"]];
-let testEl = null;
-function testPause() {
-  if (!SIM || !SIM.test) return;
-  if (!SIM.running && !SIM.frozen && simSecs() === 0) return testStart();
-  const run = !SIM.running; simSet({ running: run }); SIM.frozen = !run; testBar(); poll();
-}
-function testStart() { simSet({ running: true }); SIM.frozen = false; testBar(); poll(); }
-function testBar() {
-  if (!testEl) return;
-  const t = simSecs(), d = Math.floor(t / 86400), h = hour(), started = t > 0 || SIM.running;
-  const M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  testEl.querySelector("#tclock").textContent = started ? `${M[Math.min(11, Math.floor(d / 30.42))]}, day ${Math.min(365, d + 1)}  ·  ${String(Math.floor(h)).padStart(2, "0")}:${String(Math.floor((h % 1) * 60)).padStart(2, "0")}  ·  ${data.villages.length} project${data.villages.length === 1 ? "" : "s"}${SIM.running ? "" : "  ·  paused"}` : "Blank. Press Start to begin.";
-  const go = testEl.querySelector("#tgo"); go.textContent = !started ? "▶ Start" : SIM.running ? "❚❚ Pause" : "▶ Resume";
-  for (const b of testEl.querySelectorAll("button[data-r]")) b.classList.toggle("on", +b.dataset.r === SIM.rate);
-}
-function testInit() {
-  if (!SIM || !SIM.test) return;
-  document.title = "Test · Kingdom of Claude";
-  testEl = document.createElement("div"); testEl.id = "testbar"; testEl.className = "panel";
-  testEl.innerHTML = `<b>${SIM.review ? "Layout review" : "Test kingdom"}</b> <span id="tclock"></span><div class="row"><button id="tgo"></button>${TEST_RATES.map(([r, l]) => `<button data-r="${r}" title="${l === "1×" ? "real time" : "kingdom time per real second"}">${l}</button>`).join("")}<button id="tend" title="Jump to the end of the year: everything built">⏭ Built</button><button id="tnew" title="${SIM.review ? "Start the layouts again from bare ground" : "Start again with other projects"}">${SIM.review ? "Restart" : "New"}</button></div><div class="tip">Space pauses everything, for pictures</div>`;
-  document.body.appendChild(testEl);
-  testEl.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const b = e.target.closest("button"); if (!b) return;
-    if (b.id === "tgo") testPause();
-    else if (b.id === "tnew") location.search = SIM.review ? "?layouts" : "?test&seed=" + ((Date.now() % 9973) + 1);
-    else if (b.id === "tend") { simSet({ vt: 365 * 86400, running: false }); SIM.frozen = true; SIM.instant = true; builders.clear(); testBar(); poll(); }
-    else if (b.dataset.r) { simSet({ rate: +b.dataset.r }); testBar(); }
-    b.blur();
-  });
-  for (const ev of ["pointerdown", "wheel", "touchstart"]) testEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
-  setInterval(testBar, 250); testBar();
-}
 // ---- the settings panel: the gear opens it; a choice applies at once and is kept on this device
 const gearEl = document.getElementById("gear"), setEl = document.getElementById("settings");
 function fillSettings() {
@@ -565,45 +530,14 @@ function findVillage(key) { if (key === "__outskirts__") return outskirtsVillage
 // see addHomesteads)
 function settlementList() { return data.villages.slice(); }
 
-// ------------------------------------------------------------ growth simulation (?sim, ?sim=days-per-second, &seed=n)
-// Made-up projects instead of the live feed, started one after another and worked at their own pace, so you can watch a
-// kingdom grow over a year. Every kingdom has the same village spots, filled oldest project first; what differs is how big
-// each village gets. &seed picks another person's year; &day starts part way through.
-// ?test (the /test address): a blank test kingdom. Nothing is there until Start; then made-up projects begin one after
-// another and spend tokens, on a clock that runs at a chosen speed and stops with the space bar (for pictures)
-const SIM = params.has("test") || params.has("layouts") || location.pathname === "/test" ? { test: true, review: params.has("layouts"), seed: parseInt(params.get("seed") || "", 10) || (params.has("layouts") ? 7 : (Date.now() % 9973) + 1), rate: params.has("layouts") ? 86400 : 60, running: false, frozen: params.has("built"), instant: params.has("built"), vt: params.has("built") ? 365 * 86400 : 0, at: performance.now() }
-  : params.has("sim") ? { speed: isNaN(parseFloat(params.get("sim"))) ? 2 : parseFloat(params.get("sim")), seed: parseInt(params.get("seed") || "1", 10) || 1, day: numParam("day", 0, 365) || 0, t0: performance.now() } : null;
-const SIM_NAMES = ["website", "notes", "api", "game", "budget", "blog", "scraper", "dashboard", "chat bot", "recipes", "photos", "garden log", "music", "cli tools", "mobile app", "docs", "tracker", "homework"];
-// the layout review (?layouts): one city of each street plan, all founded on day one and fully built by the year's end
-const REVIEW = [[0, "Market Cross"], [1, "High Street"], [2, "Crescent"], [3, "Winding Lanes"], [4, "Planned Grid"], ["river", "River Town"], ["mountain", "Mountain Town"], ["port", "Port Town"]];
-function simProjects(seed) {
-  if (SIM && SIM.review) return REVIEW.map(([style, name], i) => ({ key: `layout-${i}`, name, style, start: 0, perDay: 7.2e6, life: 400, busy: 1, perSession: 3.6e7 }));
-  const r = rngOf(hashInt(seed * 7919 + 13)), n0 = 12 + r.int(5), n = Math.max(1, Math.min(120, parseInt(params.get("towns") || "", 10) || n0)), out = [];   // (&towns=45: a kingdom big enough for several provinces)
-  for (let i = 0; i < n; i++) {
-    const start = i === 0 ? 0 : Math.round(Math.pow(r(), 1.3) * 330), heavy = r();
-    const perDay = Math.pow(10, 5.2 + Math.pow(heavy, 3) * 2.8);   // 160K to 100M tokens a working day, most at the low end
-    out.push({ key: `sim-${seed}-${i}`, name: SIM_NAMES[(i + seed * 5) % SIM_NAMES.length] + (i >= SIM_NAMES.length ? " " + (Math.floor(i / SIM_NAMES.length) + 1) : ""), start, perDay, life: 20 + Math.round(r() * 340), busy: 0.3 + r() * 0.6, perSession: Math.pow(10, 6.2 + r() * 1.3) });
-  }
-  return out.sort((a, b) => a.start - b.start);
-}
-function simData(day) {
-  const base = 1767225600, ps = simProjects(SIM.seed), villages = [];
-  for (const p of ps) {
-    if (day < p.start || (SIM.test && day <= p.start)) continue;   // the test kingdom starts blank
-    const worked = Math.max(0, Math.min(day, p.start + p.life) - p.start) * p.busy, tokens = Math.round(p.perDay * worked * (1 + worked / 120));
-    const active = day < p.start + p.life, sessions = Math.max(1, Math.round(tokens / p.perSession));
-    villages.push({ key: p.key, name: p.name, style: p.style, tokens, sessions, turns: Math.round(tokens / 15000), prompts: Math.round(tokens / 90000), subagent_runs: Math.round(tokens / 1.6e6), subagent_tokens: 0, output_tokens: Math.round(tokens / 40), folders: 1, worktrees: 0,
-      first_active: base + p.start * 86400, last_active: base + Math.min(day, p.start + p.life) * 86400, live: active && hashInt(p.start * 31 + Math.floor(day)) % 3 === 0 ? 1 : 0, live_subagents: 0, recent_tokens: [] });
-  }
-  const rows = [];   // a stray session every few days, each a homestead out in the wilds
-  for (let k = 0; k * 3 + 2 <= day && rows.length < 300; k++) { const h = hashInt(SIM.seed * 7919 + k), at = base + (k * 3 + 2) * 86400; rows.push([h % 1000000007, at, at + 3600, Math.round(Math.pow(10, 3.4 + (h % 1000) / 1000 * 3.2)), 0]); }
-  const loose = rows.reduce((t, r) => t + r[3], 0);
-  return { generated_at: base + day * 86400, villages, outskirts: rows.length ? { sessions: rows.length, tokens: loose, live: 0, subagents_live: 0, last_active: base + day * 86400, folders: 1, loose: rows } : null, remotes: [] };
-}
-const simDay = () => SIM.test ? Math.min(365, simSecs() / 86400) : Math.min(365, SIM.day + (performance.now() - SIM.t0) / 1000 * SIM.speed);
-// the test kingdom's own clock, in seconds since it was started: it runs at SIM.rate times real time, and stops while paused
-function simSecs() { return SIM.vt + (SIM.running ? (performance.now() - SIM.at) / 1000 * SIM.rate : 0); }
-function simSet(ch) { SIM.vt = simSecs(); SIM.at = performance.now(); Object.assign(SIM, ch); spanTick++; }
+// ------------------------------------------------------------ the debug hook
+// A second file, kept only in the owner's own copy, can stand a made-up kingdom in place of the live feed. It is asked
+// for in boot, and only when the page's address names it; once loaded it sets DBG. Without it DBG stays null, every
+// hook below does nothing, and the page shows the live kingdom. What DBG gives: id (a name for what is kept apart from
+// the real kingdoms), data() (the feed), paceNow() and fresh() (for the builders), month() and hour() (its calendar and
+// clock; hour() null to keep the real one), frozen() (its clock is stopped), clockText(), space() (the space bar; may
+// be absent) and init() (once, at boot).
+let DBG = null;
 
 // ---- building at a steady pace: however fast the tokens come, a town puts up one thing at a time, each taking
 // BUILD_S of the kingdom's time. More tokens only lengthen its list of things to build. What a town is built from is its
@@ -680,16 +614,16 @@ class Builder {
   frac(t) { return this.next == null ? 0 : Math.max(0, Math.min(1, 1 - (this.next - t) / this.bs)); }
 }
 const builders = new Map();
-const paced = (d) => d && d.villages ? { ...d, villages: paceVillages(d.villages, SIM ? (SIM.test ? simSecs() : simDay() * 86400) : Date.now() / 1000, d.growth) } : d;
+const paced = (d) => d && d.villages ? { ...d, villages: paceVillages(d.villages, DBG ? DBG.paceNow() : Date.now() / 1000, d.growth) } : d;
 // the villages as built so far: each keeps its real totals in .real (for the labels and the panel); one with something going
 // up is laid out with it, and .cons says how far along it is
 function paceVillages(villages, now, growth) {
   const hist = growth && growth.v, since = growth ? growth.since : -Infinity;
   return villages.map((v) => {
     if (v.outskirts) return v;
-    const bk = (SIM ? "sim" : kingdomId) + "|" + v.key;
+    const bk = (DBG ? DBG.id : kingdomId) + "|" + v.key;
     let B = builders.get(bk);
-    const KK = !SIM && curKingdom();
+    const KK = !DBG && curKingdom();
     if (!B && KK && KK.services && (KK.replay || KK.replay_src)) {   // past work brought in: the town goes up from it, a building a minute
       const R = KK.replay_src ? Math.max(...Object.values(KK.replay_src)) : KK.created;
       const from = v._pre && KK.replay_src ? pickStats(v._pre) : { ...ZERO }, n = Math.max(1, townSize(v) - townSize({ ...v, ...from }));
@@ -699,8 +633,8 @@ function paceVillages(villages, now, growth) {
       B = new Builder(now, pickStats(v)); builders.set(bk, B);
     }
     if (!B) {
-      const fresh = SIM ? !SIM.instant : (+v.first_active || 0) >= since;   // (the layout review's jump to the end: all standing at once)   // begun since the record started: built from nothing
-      const K = !SIM && curKingdom(), BL = (K && K.baseline && K.baseline[v.key]) || {};   // a later kingdom counts from its founding
+      const fresh = DBG ? DBG.fresh() : (+v.first_active || 0) >= since;   // begun since the record started: built from nothing
+      const K = !DBG && curKingdom(), BL = (K && K.baseline && K.baseline[v.key]) || {};   // a later kingdom counts from its founding
       const s = hist && hist[v.key], row = (r) => Object.fromEntries(PACED.map((k, i) => [k, Math.max(0, (+r[i + 1] || 0) - (+BL[k] || 0))]));
       if (s && s.length) { B = new Builder(s[0][0], fresh ? { ...ZERO } : row(s[0])); for (const r of fresh ? s : s.slice(1)) B.advance(r[0], row(r), v); }
       else B = new Builder(now, fresh ? { ...ZERO } : pickStats(v));
@@ -2010,6 +1944,17 @@ function segDist(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
   return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
 }
+// does any water run over a piece of ground: a river's line inside the polygon, across one of its edges, or with its
+// bank within pad of one (only the water whose own bounds reach the polygon is looked at)
+function waterOnPoly(waters, poly, pad = 0) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of poly) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  const closed = poly.concat([poly[0]]);
+  for (const wt of waters) { const b = wt._bx || (wt._bx = Ground.bboxOf(wt.pts)), d = wt.w / 2 + pad; if (b[0] > x1 + d || b[1] < x0 - d || b[2] > y1 + d || b[3] < y0 - d) continue;
+    for (let j = 0; j < wt.pts.length; j++) { const q = wt.pts[j]; if (pointInPoly(q, poly) || polyDist(q, closed) < d) return true; if (j) for (let i = 1; i < closed.length; i++) if (segX(wt.pts[j - 1], q, closed[i - 1], closed[i])) return true; } }
+  return false;
+}
+// how far a point lies from the nearest river bank (less than nothing: in the water); Infinity with none within reach
+function bankDist(waters, p, reach = 200) { let m = Infinity; for (const wt of waters) { const b = wt._bx || (wt._bx = Ground.bboxOf(wt.pts)), d = wt.w / 2 + reach; if (p.x < b[0] - d || p.x > b[1] + d || p.y < b[2] - d || p.y > b[3] + d) continue; const v = polyDist(p, wt.pts) - wt.w / 2; if (v < m) m = v; } return m; }
 function polyDist(p, pts) { let d = Infinity; for (let i = 0; i < pts.length - 1; i++) d = Math.min(d, segDist(p, pts[i], pts[i + 1])); return d; }
 function segX(a, b, c, d) {
   const r = V(b.x - a.x, b.y - a.y), s = V(d.x - c.x, d.y - c.y), den = r.x * s.y - r.y * s.x;
@@ -3621,6 +3566,8 @@ function planFarms(world, K, st, ring, seed, max, rmax) {
       if (K.roadIn(box, 18, 12)) return null;
       if (all.some((p2) => K.wnear(p2, 16, 1))) return null;
       if (placed.some((o) => rectsHit(grow(box, 24), o)) || K.sblock.hit(box, 10)) return null;
+      // (nor does any water run in under its hedge between those points: every edge, a few paces at a time)
+      for (let i = 0; i < 4; i++) { const a = quad[i], b = quad[(i + 1) % 4], n = Math.max(1, Math.ceil(dist(a, b) / 10)); for (let t = 1; t < n; t++) if (K.wnear(V(a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n), 6)) return null; }
       return { quad, box };
     };
     const f0 = fieldAt(fc, du, dv) || fieldAt(fc, du * 0.7, dv * 0.7) || fieldAt(fc, du * 0.45, dv * 0.45); if (!f0) continue;   // a smaller one where a broad field won't fit
@@ -3805,10 +3752,11 @@ const P_PAD = (kind) => PEN_KIND[kind].U + PEN_KIND[kind].V + 40;
 function planMills(world, K, S) {
   const waters = K.waters, mills = [], used = new Set(); let fall = null;
   const segX2 = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b); };
-  const pd = (q) => Math.min(...waters.map((wt) => polyDist(q, wt.pts) - wt.w / 2));
+  const pd = (q) => bankDist(waters, q, 120);
   const bridges = world.objects.filter((ob) => ob.type === "bridge");
-  for (const wt of waters) {
-    if (wt.w < 10) continue;
+  // (on a river broad enough to turn a wheel first; a town with none in reach makes do with a brook, its mill set back on the bank with only the wheel over the water)
+  for (const brook of [false, true]) for (const wt of waters) {
+    if (brook ? wt.w < 10 || wt.w >= 20 : wt.w < 20) continue;
     for (let i = 2; i < wt.pts.length - 2; i++) {
       const c = wt.pts[i], st = S.find((s2) => { const d = Math.hypot(c.x - s2.center.x, (c.y - s2.center.y) * 2); return d > s2.radius + 160 && d < s2.radius + 760; });
       if (!st || used.has(st.key) || !st.v || st.v.outskirts) continue;
@@ -3820,7 +3768,7 @@ function planMills(world, K, S) {
         const da = axis === "u" ? (tx + ty * 0.5) : (-tx + ty * 0.5);   // which way the river runs along the wheel's plane
         const o = { type: "watermill", x: c.x, y: c.y, axis, side, phase: (i * 7) % 10 / 10, flow: da >= 0 ? 1 : -1 };
         // walk the mill back from mid-stream until its wheel's inner rim is at the bank: the wheel then hangs over the water
-        const bank = -wt.w * 0.25;   // (the outer part of a river's band is its sandy bank: the water itself runs down the middle)
+        const bank = brook ? -2 : -4;   // (the mill house stands on the dry bank, its wheel alone out over the water)
         for (let k = 0; k < 40 && pd(WM_XY(o, 1, -0.5)) < bank; k++) { const q = WM_XY(o, 0, -1); o.x = q.x; o.y = q.y; }
         if (pd(WM_XY(o, 1, 4)) > bank - 2) continue;   // the wheel must stand well out in the water
         const foot = []; for (const a of [-14, -7, 0, 7, 14]) for (const n of [-22, -12, -4]) foot.push(WM_XY(o, a, n));
@@ -4078,12 +4026,12 @@ function addYards(world, rng, waters) {
         const qx = a.x + (b.x - a.x) * s / L0, qy = a.y + (b.y - a.y) * s / L0, cl = 0.5 + 0.25 * Math.sin(qx / 53 + (qy - DY) / 91) + 0.25 * Math.sin(qx / 37 - (qy - DY) / 61 + 2);   // rushes grow in beds, with long open stretches between
         const rock = sd % 1000 < 22;
         if (!rock && (cl < 0.72 || sd % 100 > 30 + (cl - 0.72) * 160)) continue;   // only the odd bed of rushes
-        const side = sd & 1 ? 1 : -1, off = rock ? wt.w / 2 - 1 + ((sd >> 4) % 4) : wt.w / 2 + 1 + ((sd >> 4) % 7), p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off);
+        const side = sd & 1 ? 1 : -1, off = rock ? wt.w / 2 + 6 + ((sd >> 4) % 4) : wt.w / 2 + 1 + ((sd >> 4) % 7), p = V(a.x + (b.x - a.x) * s / L0 + nx * side * off, a.y + (b.y - a.y) * s / L0 + ny * side * off);
         if (p.x < 20 || p.y < 20 || p.x > world.w - 20 || p.y > world.h - 20) continue;
         if (world.sea && seaG(world.sea, p) > -80) continue;
         if (world.objects.some((o) => (o.type === "bridge" && Math.hypot(o.x - p.x, o.y - p.y) < o.len * 0.6 + 20) || (o.type === "watermill" && Math.hypot(o.x - p.x, (o.y - p.y) * 2) < 56))) continue;
         if (world.ground.paths.some(([pp, w]) => polyDist(p, pp) < w / 2 + 6)) continue;
-        if (rock) { if (!waters.some((w2) => w2 !== wt && polyDist(p, w2.pts) < w2.w / 2 + 6)) world.objects.push({ type: "prop", kind: "rocks", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" }); continue; }   // a boulder at the water's edge
+        if (rock) { if (bankDist(waters, p, 20) >= 5.5) world.objects.push({ type: "prop", kind: "rocks", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: "" }); continue; }   // a boulder at the water's edge
         if (waters.some((w2) => polyDist(p, w2.pts) < w2.w / 2 + 1)) continue;   // not in this or another stream
         world.objects.push({ type: "prop", kind: "reeds", seed: sd % 4, x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: (sd >> 2) & 1 ? "v" : "" });
       }
@@ -4605,7 +4553,7 @@ function tidyRoads(world, roadPts) {
   // (a footpath or lane comes to the road, never to the end of a bridge)
   for (let i = G.paths.length - 1; i >= 0; i--) { const en = G.paths[i], P = en[0]; if (en[1] >= 12 || P.length < 2) continue;
     const byEnd = (p) => bridges.some((b) => { const px = p.x - b.x, py = (p.y - b.y) * 2; return Math.abs(px * b.dx + py * b.dy) < b.len / 2 + 34 && Math.abs(-px * b.dy + py * b.dx) < (b.hw || 16) + 22; });
-    for (const rev of [false, true]) { if (rev) P.reverse(); let k = P.length - 1; if (byEnd(P[k])) { while (k >= 0 && byEnd(P[k])) k--; P.length = k + 1; } if (rev) P.reverse(); }
+    for (const rev of [false, true]) { if (rev) P.reverse(); let k = P.length - 1; if (k >= 0 && byEnd(P[k])) { while (k >= 0 && byEnd(P[k])) k--; P.length = k + 1; } if (rev) P.reverse(); }
     if (P.length < 2) G.paths.splice(i, 1); }
   // (nor does a track or a side road: one that comes in across a bridge's end is led along to the road a little way off it)
   for (let i = G.paths.length - 1; i >= 0; i--) { const en = G.paths[i], P = en[0]; if (en[1] < 12 || P.length < 3) continue;
@@ -4620,13 +4568,74 @@ function tidyRoads(world, roadPts) {
         if (curve.some((q) => waters.some((wt, wi) => inB(wbb[wi], q, 40) && polyDist(q, wt.pts) < wt.w / 2 + 6))) { let t = P.length - 1; while (t > 0 && gd(P[t], p) < 60) t--; for (let q = t + 1; q < P.length; q++) gone.push(P[q]); P.length = t + 1; break; }
         for (let q = m + 1; q < P.length; q++) gone.push(P[q]); P.length = m + 1; P.push(...curve); break; }
       if (rev) P.reverse(); } }
-  // (a footpath or cart track turns no sharper than a road: a hard corner in one is worn round)
-  for (const en of G.paths) { if ((en[1] !== 7 && en[1] !== 14) || en[0].length < 3) continue; const P = en[0];
-    const R = [P[0]]; let acc = 0; for (let k = 1; k < P.length; k++) { const a = P[k - 1], b = P[k], L = Math.hypot(b.x - a.x, b.y - a.y); let t = 30 - acc; while (t <= L) { R.push(V(a.x + (b.x - a.x) * t / L, a.y + (b.y - a.y) * t / L)); t += 30; } acc = (acc + L) % 30; } if (Math.hypot(R[R.length - 1].x - P[P.length - 1].x, R[R.length - 1].y - P[P.length - 1].y) > 8) R.push(P[P.length - 1]); else R[R.length - 1] = P[P.length - 1];
-    const hard = () => { const out = []; for (let k = 2; k < R.length - 2; k++) { const a = R[k - 2], b = R[k], c = R[k + 2]; let d = Math.abs(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x)); if (d > Math.PI) d = 2 * Math.PI - d; if (d > 0.87) out.push(k); } return out; };
+  // (a footpath or cart track turns no sharper than a road: a hard corner in one is worn round. First, what makes a hook
+  // in one is taken out: a point set down twice, a way that goes out and comes back over itself, and a point that lies
+  // behind the one before it, left where a lane was led round a house or carried on over a road taken up)
+  const unhook = (P) => {
+    for (let k = P.length - 1; k > 0; k--) if (Math.abs(P[k].x - P[k - 1].x) < 0.5 && Math.abs(P[k].y - P[k - 1].y) < 0.5) P.splice(k, 1);
+    if (P.length > 4 && gd(P[0], P[P.length - 1]) < 44) { let m = 0; for (let k = 1; k < P.length; k++) if (gd(P[k], P[0]) > gd(P[m], P[0])) m = k;
+      if (m > 1 && m < P.length - 2) { const half = P.slice(0, m + 1); if (P.slice(m + 1).every((q) => polyDist(q, half) < 22)) P.length = m + 1; } }
+    for (let it = 0, again = true; again && it < 30; it++) { again = false;
+      for (let k = 1; k < P.length - 1; k++) { const a = P[k - 1], b = P[k], c = P[k + 1], ax = b.x - a.x, ay = (b.y - a.y) * 2, bx = c.x - b.x, by = (c.y - b.y) * 2, la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+        if (Math.min(la, lb) < 70 && ax * bx + ay * by < -0.7 * la * lb) { P.splice(k, 1); again = true; break; } } } };
+  const wear = () => { for (const en of G.paths) { if (!(en[1] < 12 || en[1] === 14) || en[2] || en[0].length < 3) continue; const P = en[0];   // (every earth way narrower than a road: a farm's lane as much as a footpath)
+    if (!(en[1] === 6 && P.length < 4)) unhook(P); if (P.length < 3) continue;
+    const R = [P[0]]; let acc = 0; for (let k = 1; k < P.length; k++) { const a = P[k - 1], b = P[k], L = Math.hypot(b.x - a.x, b.y - a.y); let t = 10 - acc; while (t <= L) { R.push(V(a.x + (b.x - a.x) * t / L, a.y + (b.y - a.y) * t / L)); t += 10; } acc = (acc + L) % 10; } if (Math.hypot(R[R.length - 1].x - P[P.length - 1].x, R[R.length - 1].y - P[P.length - 1].y) > 3) R.push(P[P.length - 1]); else R[R.length - 1] = P[P.length - 1];
+    // (hard: a turn of more than 50 degrees in a stone's throw, or a tight corner of 43 in a few paces that the longer look passes over)
+    const turn = (k, m) => { const a = R[k - m], b = R[k], c = R[k + m]; let d = Math.abs(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x)); if (d > Math.PI) d = 2 * Math.PI - d; return d; };
+    const hard = () => { const out = []; for (let k = 2; k < R.length - 2; k++) if ((k >= 6 && k < R.length - 6 && turn(k, 6) > 0.87) || turn(k, 2) > 0.75) out.push(k); return out; };
     let hs = hard(); if (!hs.length || hs.some((k) => (world.settlements || []).some((t) => Math.hypot((t.center.x - R[k].x) / 1.2, (t.center.y - R[k].y) / 0.72) < (t.radius || 0) * 0.75))) continue;
-    for (let it = 0; it < 60 && hs.length; it++) { for (const h of hs) for (let k = Math.max(1, h - 4); k <= Math.min(R.length - 2, h + 4); k++) R[k] = V((R[k - 1].x + 2 * R[k].x + R[k + 1].x) / 4, (R[k - 1].y + 2 * R[k].y + R[k + 1].y) / 4); hs = hard(); }
-    P.length = 0; for (const q of R) P.push(V(Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10)); }
+    for (let it = 0; it < 300 && hs.length; it++) { const hot = new Uint8Array(R.length); for (const h of hs) for (let k = Math.max(1, h - 9); k <= Math.min(R.length - 2, h + 9); k++) hot[k] = 1;
+      for (let rep = 0; rep < 3; rep++) for (let k = 1; k < R.length - 1; k++) if (hot[k]) R[k] = V((R[k - 1].x + 2 * R[k].x + R[k + 1].x) / 4, (R[k - 1].y + 2 * R[k].y + R[k + 1].y) / 4); hs = hard(); }
+    { const T = [R[0]]; for (let k = 1; k < R.length - 1; k++) if (k % 2 === 0) T.push(R[k]); T.push(R[R.length - 1]); R.length = 0; R.push(...T); }   // (kept at every other point: close enough for the curve)
+    P.length = 0; for (const q of R) P.push(V(Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10)); } };
+  wear();
+  // Two ways do not run side by side, nor one on top of the other: where a lesser way (a narrower one, or of two alike
+  // the later laid) keeps within a few paces of another and goes its way for a stone's throw or more, it joins that way
+  // where the two come together, turning in to meet it, and leaves it again where they part. A town's own streets, the
+  // pass roads and the short paths in a yard are left as they were laid; so is a stretch on a bridge, or one with water
+  // or a wall between the two.
+  { const wallsS = world.objects.filter((o) => o.type === "wall" && o.pa && o.pb), C = 64;
+    const lesser = (en) => !en.pass && !(en[1] >= 12 && !((en[3] || 1) >= 1.5 || (en[1] === 14 && !en[2])));
+    const samp = (P) => { const R = [{ x: P[0].x, y: P[0].y, s: 0 }]; let need = 6, s = 0; for (let k = 1; k < P.length; k++) { const a = P[k - 1], b = P[k], L = gd(a, b); let t = need; while (t <= L) { R.push({ x: a.x + (b.x - a.x) * t / L, y: a.y + (b.y - a.y) * t / L, s: s + t }); t += 6; } need = t - L; s += L; } R.L = s; return R; };
+    const tan = (R, k) => { const a = R[Math.max(0, k - 3)], b = R[Math.min(R.length - 1, k + 3)], x = b.x - a.x, y = (b.y - a.y) * 2, l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+    const between = (B, J) => waters.some((wt, wi) => { if (!inB(wbb[wi], B, 90)) return false; for (let q = 0; q < wt.pts.length - 1; q++) if (segX(B, J, wt.pts[q], wt.pts[q + 1])) return true; return false; }) || wallsS.some((w) => Math.abs(w.x - B.x) < 140 && Math.abs(w.y - B.y) < 90 && segX(B, J, w.pa, w.pb));
+    for (let round = 0; round < 2; round++) {
+      const S = G.paths.map((en) => (en[0].length > 1 && en[1] >= 5 ? samp(en[0]) : null)), hw = G.paths.map((en) => pathHalf(en)), grid = new Map(), cutPaths = new Set(), repl = new Map(), taken = [];
+      const yard = (i) => G.paths[i][1] === 6 && S[i].L <= 95;
+      S.forEach((R, i) => { if (!R || yard(i)) return; for (let k = 0; k < R.length; k++) { const key = Math.floor(R[k].x / C) * 65536 + Math.floor(R[k].y * 2 / C); let c = grid.get(key); if (!c) grid.set(key, c = []); c.push(i, k); } });
+      const order = G.paths.map((en, i) => i).filter((i) => S[i] && lesser(G.paths[i]) && !yard(i) && S[i].L >= 40).sort((a, b) => hw[b] - hw[a] || a - b);
+      for (const i of order) { const en = G.paths[i], R = S[i], hr = hw[i], runs = new Map(); let cuts = [];
+        const fin = (j, o) => { if (R[o.k1].s - R[o.k0].s >= 70) cuts.push({ ja: j, jb: j, k0: o.k0, k1: o.k1 }); };
+        for (let k = 0; k < R.length; k++) { const p = R[k], t = tan(R, k), hit = new Set();
+          for (let cx = Math.floor((p.x - 44) / C); cx <= Math.floor((p.x + 44) / C); cx++) for (let cy = Math.floor((p.y * 2 - 44) / C); cy <= Math.floor((p.y * 2 + 44) / C); cy++) { const c = grid.get(cx * 65536 + cy); if (!c) continue;
+            for (let n = 0; n < c.length; n += 2) { const j = c[n]; if (j === i || hit.has(j) || cutPaths.has(j) || !(hw[j] > hr || (hw[j] === hr && (j < i || !lesser(G.paths[j]))))) continue; const q = S[j][c[n + 1]]; if (gd(p, q) > hr + hw[j] + 8) continue; const u = tan(S[j], c[n + 1]); if (Math.abs(t[0] * u[0] + t[1] * u[1]) >= 0.906) hit.add(j); } }
+          for (const j of hit) { let o = runs.get(j); if (!o || k - o.k1 > 3) { if (o) fin(j, o); o = { k0: k, k1: k }; runs.set(j, o); } o.k1 = k; } }
+        for (const [j, o] of runs) fin(j, o);
+        if (!cuts.length) continue;
+        cuts.sort((a, b) => a.k0 - b.k0); { const m = []; for (const c of cuts) { const l = m[m.length - 1]; if (l && c.k0 <= l.k1 + 12) { if (c.k1 > l.k1) { l.k1 = c.k1; l.jb = c.jb; } } else m.push(c); } cuts = m; }
+        const P = en[0], cs = [0]; for (let k = 1; k < P.length; k++) cs.push(cs[k - 1] + gd(P[k - 1], P[k]));
+        const at = (s) => { let k = 1; while (k < P.length - 1 && cs[k] < s) k++; const a = P[k - 1], b = P[k], f = Math.max(0, Math.min(1, (s - cs[k - 1]) / (cs[k] - cs[k - 1] || 1))); return V(Math.round((a.x + (b.x - a.x) * f) * 10) / 10, Math.round((a.y + (b.y - a.y) * f) * 10) / 10); };
+        const link = (s, j, fwd) => { const B = at(s), Q = S[j]; let n = 0; for (let k = 1; k < Q.length; k++) if (gd(Q[k], B) < gd(Q[n], B)) n = k; const d = gd(Q[n], B), a = at(Math.max(0, s - 12)), b = at(Math.min(R.L, s + 12)), u = tan(Q, n);
+          const sg = ((b.x - a.x) * u[0] + (b.y - a.y) * 2 * u[1]) * fwd >= 0 ? 1 : -1, J = Q[Math.max(0, Math.min(Q.length - 1, n + sg * Math.round(d / 6)))], Jp = V(Math.round(J.x * 10) / 10, Math.round(J.y * 10) / 10);
+          return d > 80 || between(B, Jp) || onBridge(Jp, 30) ? null : Jp; };
+        const pieces = []; let from = 0, head = null, any = false;
+        const piece = (s0, s1, h, t) => { if (s1 - s0 < 20) return; const q = [at(s0)]; for (let k = 0; k < P.length; k++) if (cs[k] > s0 + 1 && cs[k] < s1 - 1) q.push(P[k]); q.push(at(s1)); if (h) q.unshift(h); if (t) q.push(t); pieces.push(q); };
+        for (const c of cuts) { let wetRun = false; for (let k = c.k0; k <= c.k1 && !wetRun; k++) if (onBridge(R[k], 20)) wetRun = true; if (wetRun) continue;
+          const sA = R[c.k0].s - 30, sB = R[c.k1].s + 30, needA = sA - from >= 20, needB = R.L - sB >= 20, jA = needA ? link(sA, c.ja, 1) : null, jB = needB ? link(sB, c.jb, -1) : null;
+          if ((needA && !jA) || (needB && !jB)) continue;
+          piece(from, sA, head, jA); from = sB; head = jB; any = true; if (en[1] >= 12) for (let k = c.k0; k <= c.k1; k++) gone.push(V(R[k].x, R[k].y));
+          for (const [k0, k1, j] of [[c.k0, Math.min(c.k1, c.k0 + 40), c.ja], [Math.max(c.k0, c.k1 - 40), c.k1, c.jb]]) taken.push({ pts: R.slice(Math.max(0, k0 - 5), k1 + 6), q: G.paths[j] }); }
+        if (!any) continue; piece(from, R.L, head, null); cutPaths.add(i);
+        repl.set(i, pieces.map((q) => { const e2 = [q, en[1], en[2], en[3]]; return e2; })); }
+      if (!repl.size) break;
+      const next = []; G.paths.forEach((en, i) => { if (repl.has(i)) next.push(...repl.get(i)); else next.push(en); }); G.paths.length = 0; G.paths.push(...next);
+      // (a lane or a path that came to the stretch taken up now comes on to the way that stretch joined)
+      for (const en of G.paths) { const P = en[0]; if (P.length < 2 || en.pass) continue;
+        for (const rev of [false, true]) { const E = rev ? P[0] : P[P.length - 1]; const t = taken.find((t) => t.q !== en && Math.abs(t.pts[0].x - E.x) < 400 && t.pts.some((q) => gd(q, E) < 14)); if (!t) continue;
+          const Q = t.q[0]; let best = null; for (let k = 0; k < Q.length - 1; k++) { const a = Q[k], b = Q[k + 1], dx = b.x - a.x, dy = (b.y - a.y) * 2, f = Math.max(0, Math.min(1, ((E.x - a.x) * dx + (E.y - a.y) * 2 * dy) / (dx * dx + dy * dy || 1))), c = V(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f), d = gd(c, E); if (!best || d < best.d) best = { d, c }; }
+          if (!best || best.d < 8 || best.d > 80 || between(E, best.c) || onBridge(best.c, 30)) continue; const J = V(Math.round(best.c.x * 10) / 10, Math.round(best.c.y * 10) / 10); if (rev) P.unshift(J); else P.push(J); } }
+      wear(); } }
   // (and every end at a place)
   const dest = [], work = [];
   for (const o of world.objects) { if (o.type === "building" || o.type === "watermill" || o.type === "gatehouse" || o.type === "campfire") dest.push(o); else if (o.type === "prop" && /logpile|woodpile|stump|trough|haystack|handcart|signpost|dock|pier|jetty|mine|mill|quarry|boat/.test(o.kind || "")) work.push(o); }
@@ -4637,9 +4646,9 @@ function tidyRoads(world, roadPts) {
   const extendLane = (ln, pts) => { const L = ln[0], J = pts[pts.length - 1], cp = pts.slice(0, -1).map((q) => V(q.x, q.y)); if (!cp.length) return;
     if (gd(L[0], J) <= gd(L[L.length - 1], J)) L.unshift(...cp); else L.push(...cp.reverse()); };
   const atDest = (p) => dest.some((o) => Math.abs(o.x - p.x) < 90 && gd(o, p) < 90) || work.some((o) => Math.abs(o.x - p.x) < 60 && gd(o, p) < 60);
-  const place = (p) => p.x < 110 || p.y < 110 || p.x > world.w - 110 || p.y > world.h - 110 || walled.some((W) => pointInPoly(p, W) || polyDist(p, W) < 40)
+  const place = (p, w = 0) => p.x < 110 || p.y < 110 || p.x > world.w - 110 || p.y > world.h - 110 || walled.some((W) => pointInPoly(p, W) || polyDist(p, W) < 40)
     || atDest(p)
-    || G.fields.some((f) => { for (let k = 0; k < f.length; k++) if (segD(p, f[k], f[(k + 1) % f.length]) < 40) return true; return false; })
+    || (w < 20 && G.fields.some((f) => { for (let k = 0; k < f.length; k++) if (segD(p, f[k], f[(k + 1) % f.length]) < 40) return true; return false; }))   // (a cart track ends at a field; a road does not)
     || ends.some((q) => gd(q, p) < 200);
   let pbb = G.paths.map((en) => box(en[0]));
   const inBr = (b, p, pad) => { const px = p.x - b.x, py = (p.y - b.y) * 2; return Math.abs(px * b.dx + py * b.dy) < b.len / 2 + pad && Math.abs(-px * b.dy + py * b.dx) < (b.hw || 16) + 8; };
@@ -4649,13 +4658,21 @@ function tidyRoads(world, roadPts) {
   const bankD = (p) => { let m = 1e9; waters.forEach((wt, wi) => { if (inB(wbb[wi], p, wt.w / 2 + 60)) m = Math.min(m, polyDist(p, wt.pts) - wt.w / 2); }); return m; };
   // A road that comes down to a bank with the way going on beyond it (another road, or a house or a mill) is carried
   // over on a bridge of its own, straight across, to join it. Only a road with nothing over the water is taken up.
-  const bridgeOn = (en, P) => { const E = P[P.length - 1], B = P[Math.max(0, P.length - 4)], dx = E.x - B.x, dy = (E.y - B.y) * 2, dl = Math.hypot(dx, dy) || 1; let best = null;
+  const bridgeOn = (en, P) => { let E = P[P.length - 1]; const B = P[Math.max(0, P.length - 4)], dx = E.x - B.x, dy = (E.y - B.y) * 2, dl = Math.hypot(dx, dy) || 1; let best = null;
     const tryT = (T, why) => { const tx = T.x - E.x, ty = (T.y - E.y) * 2, tl = Math.hypot(tx, ty); if (tl < 30 || tl > 260 || (tx * dx + ty * dy) / (tl * dl) < 0.6 || (best && tl >= best.tl)) return;
       let X = null, n = 0, W = null; waters.forEach((wt, wi) => { if (!inB(wbb[wi], E, 300)) return; for (let j = 0; j < wt.pts.length - 1; j++) { const x = segX(E, T, wt.pts[j], wt.pts[j + 1]); if (x) { n++; X = x; W = wt; } } });
       if (n !== 1 || bankD(T) < 20) return; best = { T, tl, X, W, why }; };
     for (let j = 0; j < G.paths.length; j++) { const e2 = G.paths[j]; if (e2 === en || e2[1] < 12 || !inB(pbb[j], E, 270)) continue; const Q = e2[0], q0 = Q[0], q1 = Q[Q.length - 1]; for (const q of Q) if (Math.abs(q.x - E.x) < 270 && gd(q, q0) > 80 && gd(q, q1) > 80) tryT(q, "road"); }   // (onto a road as it runs, not onto the loose end of one)
     if (!best) for (const o of dest) if (Math.abs(o.x - E.x) < 270 && Math.abs(o.y - E.y) < 140 && o.type !== "campfire") { const tx = o.x - E.x, ty = (o.y - E.y) * 2, tl = Math.hypot(tx, ty) || 1; tryT(V(o.x - tx / tl * 44, o.y - ty / tl * 22), "place"); }
     if (!best) return false;
+    // (the road comes onto its bridge in a straight run: where it would turn at the bank to go over, it sets out for the far side from further back)
+    { const { T, X } = best; let k = P.length - 1, run = 0;
+      while (k > 1 && run < 80) { run += gd(P[k], P[k - 1]); k--; const S0 = P[k]; if (bankD(S0) < 8) break;
+        let n = 0; waters.forEach((wt, wi) => { if (!inB(wbb[wi], X, 300)) return; for (let j = 0; j < wt.pts.length - 1; j++) if (segX(S0, T, wt.pts[j], wt.pts[j + 1])) n++; }); if (n !== 1) break;
+        const a = P[k - 1], ax = S0.x - a.x, ay = (S0.y - a.y) * 2, bx = T.x - S0.x, by = (T.y - S0.y) * 2, turn = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+        const e0 = P[P.length - 2], cx = E.x - e0.x, cy = (E.y - e0.y) * 2, dx2 = T.x - E.x, dy2 = (T.y - E.y) * 2, now = Math.abs(Math.atan2(cx * dy2 - cy * dx2, cx * dx2 + cy * dy2));
+        if (now < 0.3) break;
+        if (turn < now - 0.1) { for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; E = P[k]; best.tl = Math.hypot(T.x - E.x, (T.y - E.y) * 2); waters.forEach((wt, wi) => { if (!inB(wbb[wi], X, 300)) return; for (let j = 0; j < wt.pts.length - 1; j++) { const x = segX(E, T, wt.pts[j], wt.pts[j + 1]); if (x) best.X = x; } }); } } }
     const { T, tl, X, W } = best, n = Math.max(2, Math.ceil(tl / 24)), gx = T.x - E.x, gy = (T.y - E.y) * 2, gl = Math.hypot(gx, gy) || 1;
     for (let t = 1; t <= n; t++) P.push(V(Math.round(E.x + (T.x - E.x) * t / n), Math.round(E.y + (T.y - E.y) * t / n)));
     const b = { type: "bridge", x: Math.round(X.x), y: Math.round(X.y), sort: Math.round(X.y) - 400, len: W.w * 1.6 + 40, hw: en[1] / 2 + 5, stone: en[1] >= 30, dx: gx / gl, dy: gy / gl, ww: W.w };
@@ -4666,11 +4683,23 @@ function tidyRoads(world, roadPts) {
     for (let i = G.paths.length - 1; i >= 0; i--) { const en = G.paths[i], P = en[0]; if (en[1] < 12) continue; let cut = false;
       for (const rev of [false, true]) { if (P.length < 2) break; if (rev) P.reverse(); const P0 = P.slice();
         let k = P.length - 1; if (onBridge(P[k], 10) && !onShared(P[k], en)) { while (k > 0 && onBridge(P[k], 34)) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }   // (a road that stops on a bridge has no bridge)
-        if (!onBridge(P[k], 30) && !meets(P[k], en, k) && bankD(P[k]) < 46 && !atDest(P[k])) { if (bridgeOn(en, P)) { k = P.length - 1; pbb[i] = box(P); } else { while (k > 1 && bankD(P[k]) < 46) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }   // (a road that comes down to the water with no bridge to cross by stops short of the bank, not at its edge)
-        if (!(place(P[k]) || onShared(P[k], en) || meets(P[k], en, k))) { while (k > 0 && !(place(P[k]) || meets(P[k], en, k, true))) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }
+        const offMap = (p) => p.x < 60 || p.y < 60 || p.x > world.w - 60 || p.y > world.h - 60;   // (a road that runs off the map's edge into the next province ends there, river or no river)
+        if (!onBridge(P[k], 30) && !meets(P[k], en, k) && bankD(P[k]) < 46 && !atDest(P[k]) && !offMap(P[k])) { if (bridgeOn(en, P)) { k = P.length - 1; pbb[i] = box(P); } else { while (k > 1 && bankD(P[k]) < 46) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }   // (a road that comes down to the water with no bridge to cross by stops short of the bank, not at its edge)
+        if (!(place(P[k], en[1]) || onShared(P[k], en) || meets(P[k], en, k))) { while (k > 0 && !(place(P[k], en[1]) || meets(P[k], en, k, true))) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }
         if (P.length < P0.length) { const ln = laneAt(P0[P0.length - 1]); if (ln) { extendLane(ln, P0.slice(Math.max(0, P.length - 1))); (en._lanes || (en._lanes = [])).push([ln, rev]); } }
         if (rev) P.reverse(); }
       if (cut) { again = true; let L = 0; for (let k = 1; k < P.length; k++) L += gd(P[k - 1], P[k]); if (P.length < 2 || L < 40) { if (P.length > 1) for (const [ln, rv] of en._lanes || []) extendLane(ln, rv ? P.slice().reverse() : P.slice()); gone.push(...P); G.paths.splice(i, 1); pbb.splice(i, 1); } else pbb[i] = box(P); } } }
+  // (a road that runs on a little way past the last road it meets, to nowhere, ends at that meeting)
+  { const other = (p, self, wmin = 12) => { for (let j = 0; j < G.paths.length; j++) { const en = G.paths[j]; if (en === self || en[1] < wmin || !inB(pbb[j], p, 16)) continue; const q = en[0]; for (let k = 0; k < q.length - 1; k++) if (segD(p, q[k], q[k + 1]) < 11) return true; } return false; };
+    const inWalls = (p) => walled.some((W) => pointInPoly(p, W));
+    const fieldBy = (p) => G.fields.some((f) => { for (let k = 0; k < f.length; k++) if (segD(p, f[k], f[(k + 1) % f.length]) < 40) return true; return false; });
+    for (let i = 0; i < G.paths.length; i++) { const en = G.paths[i], P = en[0]; if (en[1] < 12 || P.length < 3) continue;
+      for (const rev of [false, true]) { if (rev) P.reverse(); const E = P[P.length - 1];
+        if (!(other(E, en, 7) || atDest(E) || inWalls(E) || onBridge(E, 30) || E.x < 110 || E.y < 110 || E.x > world.w - 110 || E.y > world.h - 110 || (en[1] < 20 && fieldBy(E)) || ends.some((q) => gd(q, E) < 200))) {
+          let k = P.length - 1, run = 0, at = -1; while (k > 0 && run < 95) { run += gd(P[k], P[k - 1]); k--; if (other(P[k], en)) { at = k; break; } }
+          if (at >= 1 && run > 14) { for (let q = at + 1; q < P.length; q++) gone.push(P[q]); P.length = at + 1; pbb[i] = box(P); } }
+        if (rev) P.reverse(); } } }
+  wear();   // (a lane carried on over the ground of a road taken up may have a corner where the two met)
   // (what stood on the roads taken up)
   const kept = (p, w, d) => { for (let j = 0; j < G.paths.length; j++) { const en = G.paths[j]; if (en[1] < w || !inB(pbb[j], p, d + 4)) continue; const q = en[0]; for (let k = 0; k < q.length - 1; k++) if (segD(p, q[k], q[k + 1]) < d) return true; } return false; };
   pbb = G.paths.map((en) => box(en[0]));
@@ -4905,7 +4934,7 @@ function addRiver(world, pts, wAt) {
 // in from the centre out in a fixed order, and the walls go up on the grown town's line (timber first, then stone,
 // then the outer ring). So the streets, walls and houses never move as the town grows; they are only added to.
 const grownOf = (v) => ({ ...v, tokens: Math.max(+v.tokens || 0, 1e10), sessions: 28, turns: Math.max(v.turns | 0, 1e5), subagent_runs: 240 });
-// what a town means to be: the test kingdom's layout review says outright; otherwise about one town in six is a port
+// what a town means to be: its feed may say outright (style); otherwise about one town in six is a port
 // and one in six a mountain town, if a plot for it is free (see placeVillages); the rest take one of the five plans
 function styleIntent(v) {
   if (v.style != null) return v.style;
@@ -5013,7 +5042,14 @@ function addBridges(world, roads, water, hw = 9, stone = false) {
     // nor by a town's wall (as it will stand when the town is grown), where a bend would carry the road off its gate and through the wall
     const built = world.objects.some((o) => o.type === "building" && Math.hypot(o.x - x.x, (o.y - x.y) * 2) < len * 1.6 + 60)
       || (world.settlements || []).some((st) => Math.abs(st.center.x - x.x) < 2200 && Math.abs(st.center.y - x.y) < 1500 && [st.grown, st.reach].some((rg) => rg && rg.length > 2 && polyDist(x, rg.concat([rg[0]])) < (len / 2 + 56) * 1.5 + 40));
-    if (built && !reuse) { const rl = Math.hypot(rd.x, rd.y) || 1; world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: rd.x / rl, dy: rd.y / rl, ww: water.w }); continue; }
+    if (built && !reuse) { const rl = Math.hypot(rd.x, rd.y) || 1, ux = rd.x / rl, uy = rd.y / rl;
+      // (a street that goes over at a slant has further to go from bank to bank: its deck is as much longer)
+      const len2 = Math.round(water.w * 1.6 / Math.max(0.5, Math.abs(ux * n.x + uy * n.y)) + 40);
+      // (and two streets that cross side by side share one broad bridge: never two decks one on top of the other)
+      const twin = world.objects.find((o) => { if (o.type !== "bridge" || o.draw || Math.abs(o.dx * ux + o.dy * uy) < 0.8) return false; const g = GP(V(x.x - o.x, x.y - o.y)); return Math.abs(g.x * o.dx + g.y * o.dy) < (o.len + len2) / 2 && Math.abs(g.x * o.dy - g.y * o.dx) < (o.hw || 16) + hw + 9; });
+      if (twin) { const g = GP(V(x.x - twin.x, x.y - twin.y)), pp = -g.x * twin.dy + g.y * twin.dx, lo = Math.min(-twin.hw, pp - hw - 3), hi = Math.max(twin.hw, pp + hw + 3), m = (lo + hi) / 2;
+        twin.x = Math.round(twin.x - m * twin.dy); twin.y = Math.round(twin.y + m * twin.dx / 2); twin.sort = twin.y - 400; twin.hw = Math.round((hi - lo) / 2); twin.len = Math.max(twin.len, len2); continue; }
+      world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len: len2, hw: hw + 3, stone, dx: ux, dy: uy, ww: water.w }); continue; }
     if (!reuse) world.objects.push({ type: "bridge", x: Math.round(x.x), y: Math.round(x.y), sort: Math.round(x.y) - 400, len, hw: hw + 3, stone, dx: n.x, dy: n.y, ww: water.w });
     // and the road is bent to meet it head on: a straight run onto each end of the bridge
     const reach = len / 2 + 56, ends = len / 2 + 26, A = SP(V(gx.x - n.x * ends, gx.y - n.y * ends)), B = SP(V(gx.x + n.x * ends, gx.y + n.y * ends));
@@ -5324,6 +5360,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
         const back = [0.3, 0.7].map((f) => V(p.x - out.x * U * f, p.y - out.y * U * f - 10)).concat([V(p.x - (face === "v" ? -1 : 1) * 30, p.y - 22)]);
         if (!back.every((q) => free(q, false) && seaG(world.sea, q) < 0)) continue;
         if (!clearBox(p.x - 60, p.y - 50, p.x + 60, p.y + 10)) continue;
+        if (bankDist(waters, p, 90) < 80 || bankDist(waters, V(p.x + out.x * 70, p.y + out.y * 70), 90) < 60) continue;   // (never across a river's mouth: the quay and its pier stand well to one side of it)
         const sc = dist(p, c);
         if (!best || sc < best.sc) best = { p, sc, face };
       }
@@ -5339,7 +5376,7 @@ function addLandmarks(world, st, v, roadPts, waters, toLocal) {
           const fc = V(p.x, p.y + U / 2 - ftY(mt)), rch = st.reach || st.poly;
           if (insideTown(own, p, R + 40) || insideTown(own, fc, R + 40) || pointInPoly(fc, rch) || polyDist(fc, rch.concat([rch[0]])) < R + 40) continue;
           const ring = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => SP(V(GP(fc).x + Math.cos(k * Math.PI / 4) * R, GP(fc).y + Math.sin(k * Math.PI / 4) * R)));
-          if (!free(p) || !ring.every((q) => free(q))) continue;
+          if (!free(p) || !ring.every((q) => free(q)) || waterOnPoly(waters, ring, 12) || nearRoad(rpts, fc, R + 16, (R + 16) / 2)) continue;   // (nor any road, laid or to come, across its ground)   // (no stream runs in under the hill between those points)
           if (!clearBox(p.x - R * 1.05, p.y - R / 2 - 30, p.x + R * 1.05, p.y + R / 2 + 6)) continue;
           // close to the town, and on the side of the mountains (a mine) or away from the busy south (a keep)
           const lean = (dir.x * tw.x + dir.y * tw.y) / tl, sc = d - lean * (mk.id === "mine" ? 500 : 260);
@@ -5445,6 +5482,7 @@ function keepSite(world, st, v, roadPts, waters, grown) {
       else if (!freeOut(q) || nearRoad(roadPts, q, 22, 14)) return null;
     }
     for (const q of poly) if (!inT(q) && !freeOut(q)) return null;
+    if (waterOnPoly(waters, poly, 14)) return null;   // (no river or stream under its wall or through its court: the wall's whole line, not its corners alone)
     if (solid.some((o) => !o.lm && (inWard({ poly }, V(o.x, o.y - 4), 16)))) return null;
     if (G && G.feet.some((f) => !f[4] && inWard({ poly }, V(f[0], f[1] + f[3] * 0.6), 16))) return null;
     if (world.blockers.some((bk) => bk.peak && poly.some((q) => q.x > bk.x && q.x < bk.x + bk.w && q.y > bk.y && q.y < bk.y + bk.h))) return null;
@@ -5983,13 +6021,13 @@ function placeVillages(list) {
     c = cands.filter((q) => q.p.x >= a && q.p.x <= b);
     if (Math.abs(k) > 1) c = c.map((q) => { const cy = q.n ? q.cy : q.p.y - 150; return [Math.hypot((q.p.x - mid) / 2.2, cy) + (q.cost - Math.hypot(q.p.x / 2.2, cy)), q]; }).sort((x, y) => x[0] - y[0]).map((e) => e[1]);
     candsIn.set(k, c); return c; };
-  const pin = (v) => !SIM && PINNED[(hashStr(v.key) >>> 0).toString(36)];
+  const pin = (v) => !DBG && PINNED[(hashStr(v.key) >>> 0).toString(36)];
   for (const v of order) { const P = pin(v); if (!P) continue; const p = V(P[0], P[1]), c = cands.find((q) => q.p.x === p.x && q.p.y === p.y), k = provOf(p.x); taken(k).push({ p, r: P[2] }); map.set(v.key, { p, river: !!(c && c.river), ...(P[3] ? { kind: P[3] } : {}), prov: k }); }
   order.forEach((v, i) => {
     if (pin(v)) return;
     // a port takes a plot on the shore, a mountain town one under the peaks, a river town one on a river, if one is free;
     // every other town (and those when none is) an ordinary plot, never one kept for a port or a mountain town
-    const want = styleIntent(v), fits = (q) => want === "port" ? q.coast : want === "mountain" ? q.hill : want === "river" ? q.river && !q.coast && !q.hill : false;
+    const want = styleIntent(v), fits = (q) => want === "port" ? q.coast && !q.river : want === "mountain" ? q.hill && !q.river : want === "river" ? q.river && !q.coast && !q.hill : false;   // (a port or a mountain town has no channel for a river: never a plot one runs over)
     const r = reach[i];
     // the provinces in turn, from home outward (east, then west): the first with a plot free for it, all of it inside
     for (let n = 0; n < PROV_MAX; n++) {
@@ -6309,7 +6347,7 @@ function buildOverview(list, prov = 0) {
   list = list.filter((v) => place.has(v.key) && place.get(v.key).prov === prov);   // one province of the land (see provSpan)
   const n = list.length, towns = [], radii = [], big = [], at = list.map((v) => place.get(v.key).p), LW = landWaters(L);
   // a river town only where one of the land's rivers still runs (its channel is no use with the river laid elsewhere)
-  const onRiver = (v) => place.get(v.key).river && LW.rivers.some((r) => polyDist(place.get(v.key).p, r.pts) < 200);
+  const onRiver = (v) => place.get(v.key).river && (v.outskirts || townStyle(v, "town") === "river") && LW.rivers.some((r) => polyDist(place.get(v.key).p, r.pts) < 200);   // (and only a town laid out round a channel: a port or a mountain town that stands by a river is skirted by it like any other)
   list.forEach((v) => {
     const plan = planBuildings(v), o = townOpts(v, plan);   // every town whole: zooming in on the map shows the town itself
     const t = townLayout(v, hashStr(v.key), onRiver(v) ? "town" : false);
@@ -6442,11 +6480,39 @@ function buildOverview(list, prov = 0) {
       return SP(V(g.x + (x / t - g.x) * w, g.y + (y / t - g.y) * w));
     });
   };
-  const skirt = (pts, hw, skip) => {
+  // A course that the push outward could not clear (it ran too deep through a town's ground, where the town has grown
+  // far over the plot it was given) is led round the town's ring by the shorter way, a little off the wall, and eased
+  // into the course either side. Not on a land laid out by hand: its rivers stay as they were drawn.
+  const roundRing = (pts, hw, skip, hold = 0) => {
+    for (let i = 0; i < towns.length; i++) {
+      const Q = ringOf[i]; if (!Q || skip.has(i)) continue;
+      const c = at[i], bad = (q, k) => pointInPoly(q, Q) || polyDist(q, Q) < hw(k) + 50;
+      for (let guard = 0; guard < 3; guard++) {
+        let a = -1, b = -1;
+        for (let k = 0; k < pts.length - hold; k++) { if (landGd(pts[k], c) > radii[i] + 600 || !bad(pts[k], k)) { if (a >= 0 && k - b > 10) break; continue; } if (a < 0) a = k; b = k; }
+        if (a < 0) break;
+        if (a === 0) { if (pts.length - b < 12) break; pts = pts.slice(b + 1); continue; }   // (it rose on the town's ground: it rises beyond it)
+        if (b >= pts.length - 1 - hold) break;
+        const off = (hw(a) + 74) * 1.25, ring = [];
+        for (let j = 0; j < Q.length - 1; j++) { const p = Q[j], q = Q[j + 1], n = Math.max(1, Math.round(dist(p, q) / 30)); for (let t = 0; t < n; t++) { const m = V(p.x + (q.x - p.x) * t / n, p.y + (q.y - p.y) * t / n), g = GP(V(m.x - c.x, m.y - c.y)), l = Math.hypot(g.x, g.y) || 1, o = SP(V(g.x / l * (l + off), g.y / l * (l + off))); ring.push(V(c.x + o.x, c.y + o.y)); } }
+        const n = ring.length, nearest = (p) => { let bi = 0, bd = Infinity; ring.forEach((q, j) => { const d = dist(q, p); if (d < bd) { bd = d; bi = j; } }); return bi; };
+        const A = pts[a - 1], B = pts[b + 1], ja = nearest(A), jb = nearest(B);
+        const way = (dir) => { const w = []; for (let j = ja; ; j = (j + dir + n) % n) { w.push(ring[j]); if (j === jb) break; } return w; };
+        const len = (w) => { let L = dist(A, w[0]) + dist(w[w.length - 1], B); for (let j = 1; j < w.length; j++) L += dist(w[j - 1], w[j]); return L; };
+        const w1 = way(1), w2 = way(-1), w = len(w1) <= len(w2) ? w1 : w2;
+        pts = pts.slice(0, a).concat(w, pts.slice(b + 1));
+        const lo = Math.max(1, a - 10), hi = Math.min(pts.length - 2 - hold, a + w.length + 10);
+        for (let it = 0; it < 14; it++) for (let k = lo; k <= hi; k++) { const q = V((pts[k - 1].x + 2 * pts[k].x + pts[k + 1].x) / 4, (pts[k - 1].y + 2 * pts[k].y + pts[k + 1].y) / 4); if (!bad(q, k)) pts[k] = q; }
+      }
+    }
+    return pts;
+  };
+  const skirt = (pts, hw, skip, hold = 0) => {
     pts = pts.slice();
     for (let pass = 0; pass < 3; pass++) {
       const moved = new Uint8Array(pts.length);
       pts.forEach((p, k) => {
+        if (k >= pts.length - hold) return;   // (the last of a course that has been run into another: its join stays)
         for (let i = 0; i < towns.length; i++) {
           const Q = ringOf[i]; if (!Q || skip.has(i) || landGd(p, at[i]) > radii[i] + 600) continue;
           const bad = (q) => pointInPoly(q, Q) || polyDist(q, Q) < hw(k) + 50;
@@ -6457,9 +6523,9 @@ function buildOverview(list, prov = 0) {
       });
       if (!moved.some((m) => m)) break;
       // ease the bend in and out over the neighbouring points
-      for (let it = 0; it < 6; it++) for (let k = 1; k < pts.length - 1; k++) { let near = 0; for (let d = -8; d <= 8; d++) if (moved[k + d]) near = 1; if (near && !moved[k]) pts[k] = V((pts[k - 1].x + pts[k].x * 2 + pts[k + 1].x) / 4, (pts[k - 1].y + pts[k].y * 2 + pts[k + 1].y) / 4); }
+      for (let it = 0; it < 6; it++) for (let k = 1; k < pts.length - 1 - hold; k++) { let near = 0; for (let d = -8; d <= 8; d++) if (moved[k + d]) near = 1; if (near && !moved[k]) pts[k] = V((pts[k - 1].x + pts[k].x * 2 + pts[k + 1].x) / 4, (pts[k - 1].y + pts[k].y * 2 + pts[k + 1].y) / 4); }
     }
-    return pts;
+    return HAND ? pts : roundRing(pts, hw, skip, hold);
   };
   for (const R of LW.rivers) {
     let pts = R.pts.slice();
@@ -6530,6 +6596,7 @@ function buildOverview(list, prov = 0) {
     let [up] = on.length ? unloop(pts, pts.map(() => 0)) : [pts];
     const keep = despike(up, true); up = keep.map((k) => up[k]);
     up = unhairpin(up, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7));
+    if (!HAND) up = skirt(up, (k) => 12 + 12 * k / up.length, new Set(on));   // (and what the cutting of loops and corners brought back inside a ring goes out again)
     finals.push(up); owns.push(on); chans.push(chan);
   }
   // ---- The last hand over the rivers. The steps above leave a course that is in the right place but not yet a river:
@@ -6537,24 +6604,28 @@ function buildOverview(list, prov = 0) {
   // doubled back, and two rivers that cross and run on side by side. Here two rivers that meet become one from there
   // down (the lesser ends in the greater, as a tributary), loops are cut across, and every corner is worn to a bend.
   // A town's own channel stays exactly as it is, and no point is moved nearer another town than the course already ran.
-  const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
+  const gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2), joins = [];   // (joins: which river ends in which, and where along it)
   const penAt = (q, ts, own) => { let m = 0; for (const i of ts) { if (own && own.includes(i)) continue; const Q = ringOf[i]; let v; if (Q) { const d = polyDist(q, Q); v = pointInPoly(q, Q) ? 90 + d : 90 - d; } else v = radii[i] + 90 - landGd(q, at[i]); if (v > m) m = v; } return m; };
   const townsBy = (p, pad = 800) => { const out = []; for (let i = 0; i < at.length; i++) if (landGd(p, at[i]) < radii[i] + pad) out.push(i); return out; };
   const inOwn = (p, own) => own.some((i) => landGd(p, at[i]) < radii[i] + 140);
   // a join: the last of a course turned down the valley to run into the water it meets, a little way downstream, coming
   // in alongside the current (never square on, never against it, never across)
-  const joinInto = (tp, c, bj) => {
+  const joinInto = (tp, c, bj, free = !HAND) => {
     let n = tp.length; while (n > 8 && polyDist(tp[n - 1], c) < 110) n--;
     tp = tp.slice(0, n);
     const e = tp[n - 1], bd = Math.max(60, dist(e, c[bj]));
-    let k = bj, run = 0; while (k < c.length - 2 && run < Math.max(180, bd * 1.5)) { run += gd(c[k], c[k + 1]); k++; }
-    const q = c[k], ge = GP(e), gq = GP(q), b0 = GP(tp[Math.max(0, n - 5)]), q0 = GP(c[Math.max(0, k - 3)]), q1 = GP(c[Math.min(c.length - 1, k + 3)]);
-    const l1 = Math.hypot(ge.x - b0.x, ge.y - b0.y) || 1, l2 = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1, L = Math.hypot(gq.x - ge.x, gq.y - ge.y);
-    for (const h of [0.9, 0.6, 0.35, 0.15]) {
-      const t1 = V((ge.x - b0.x) / l1 * L * h, (ge.y - b0.y) / l1 * L * h), t2 = V((q1.x - q0.x) / l2 * L * h * 1.2, (q1.y - q0.y) / l2 * L * h * 1.2), m = Math.max(4, Math.round(L / 22)), add = [];
-      for (let i = 1; i <= m; i++) { const u = i / m, u2 = u * u, u3 = u2 * u, a = 2 * u3 - 3 * u2 + 1, b = u3 - 2 * u2 + u, cc = -2 * u3 + 3 * u2, d = u3 - u2; add.push(i === m ? V(q.x, q.y) : V(Math.round((a * ge.x + b * t1.x + cc * gq.x + d * t2.x) * 10) / 10, Math.round((a * ge.y + b * t1.y + cc * gq.y + d * t2.y) * 5) / 10)); }
-      let bad = false; for (let i = 0; i < add.length - 2 && !bad; i++) { const a = i ? add[i - 1] : e; for (let j = Math.max(1, bj - 40); j < Math.min(c.length, k + 40) && !bad; j++) if (segX(a, add[i], c[j - 1], c[j])) bad = true; }
-      if (!bad || h === 0.15) return tp.concat(add);
+    // (a little way downstream; where the water bends away just below, so that the way in would cut across it, nearer)
+    const runs = free ? [Math.max(180, bd * 1.5), 110, 50, 0] : [Math.max(180, bd * 1.5)];   // (the map laid out by hand keeps the joins it has as they are)
+    for (const [ri, want] of runs.entries()) {
+      let k = bj, run = 0; while (k < c.length - 2 && run < want) { run += gd(c[k], c[k + 1]); k++; }
+      const q = c[k], ge = GP(e), gq = GP(q), b0 = GP(tp[Math.max(0, n - 5)]), q0 = GP(c[Math.max(0, k - 3)]), q1 = GP(c[Math.min(c.length - 1, k + 3)]);
+      const l1 = Math.hypot(ge.x - b0.x, ge.y - b0.y) || 1, l2 = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1, L = Math.hypot(gq.x - ge.x, gq.y - ge.y);
+      for (const h of [0.9, 0.6, 0.35, 0.15]) {
+        const t1 = V((ge.x - b0.x) / l1 * L * h, (ge.y - b0.y) / l1 * L * h), t2 = V((q1.x - q0.x) / l2 * L * h * 1.2, (q1.y - q0.y) / l2 * L * h * 1.2), m = Math.max(4, Math.round(L / 22)), add = [];
+        for (let i = 1; i <= m; i++) { const u = i / m, u2 = u * u, u3 = u2 * u, a = 2 * u3 - 3 * u2 + 1, b = u3 - 2 * u2 + u, cc = -2 * u3 + 3 * u2, d = u3 - u2; add.push(i === m ? V(q.x, q.y) : V(Math.round((a * ge.x + b * t1.x + cc * gq.x + d * t2.x) * 10) / 10, Math.round((a * ge.y + b * t1.y + cc * gq.y + d * t2.y) * 5) / 10)); }
+        let bad = false; for (let i = 0; i < add.length - 2 && !bad; i++) { const a = i ? add[i - 1] : e; for (let j = Math.max(1, bj - 40); j < Math.min(c.length, k + 40) && !bad; j++) if (segX(a, add[i], c[j - 1], c[j])) bad = true; }
+        if (!bad || (h === 0.15 && ri === runs.length - 1)) return tp.concat(add);
+      }
     }
     return tp;
   };
@@ -6569,9 +6640,21 @@ function buildOverview(list, prov = 0) {
         let ok = false; for (const p of A) if (p.x > xa && p.x < xb) { ok = true; break; } if (!ok) continue;
         for (let k = 6; k < B.length && (!hit || k < hit.k); k++) { const p = B[k]; for (let j = 1; j < A.length; j++) { const q = A[j]; if (Math.abs(q.x - p.x) > 80 || Math.abs(q.y - p.y) > 80) continue; if (dist(p, q) < 46 || segX(B[k - 1], p, A[j - 1], q)) { hit = { k, j, ai }; break; } } }
       }
-      if (hit && !B.slice(hit.k).some((p) => inOwn(p, owns[bi])) && seaG(L.sea, B[hit.k]) < 60) { B = joinInto(B.slice(0, hit.k + 1), finals[hit.ai], hit.j); finals[bi] = B; }
+      if (hit && !B.slice(hit.k).some((p) => inOwn(p, owns[bi])) && seaG(L.sea, B[hit.k]) < 60) { B = joinInto(B.slice(0, hit.k + 1), finals[hit.ai], hit.j); if (!HAND) B = skirt(B, (k) => 12 + 12 * k / B.length, new Set(owns[bi]), 5); finals[bi] = B; joins.push([bi, hit.ai, hit.j]); }
+      else if (hit && seaG(L.sea, B[hit.k]) < 60) {   // (this one runs on to a town of its own: then the other ends here, in it, unless it too has a town below or another river has already joined it further down. Two rivers never cross and both carry on)
+        const A = finals[hit.ai];
+        if (hit.j > 8 && !A.slice(hit.j).some((p) => inOwn(p, owns[hit.ai])) && !joins.some(([, ai, j]) => ai === hit.ai && j > hit.j - 12) && !joins.some(([b2]) => b2 === hit.ai)) {
+          let A2 = joinInto(A.slice(0, hit.j + 1), B, hit.k); if (!HAND) A2 = skirt(A2, (k) => 12 + 12 * k / A2.length, new Set(owns[hit.ai]), 5); finals[hit.ai] = A2; joins.push([hit.ai, bi, hit.k]); }
+      }
       done.push(bi);
     }
+    // (and a river that stops in the open country a little short of another, as one drawn by hand may, runs on into it)
+    finals.forEach((B, bi) => {
+      if (joins.some(([b2]) => b2 === bi) || B.length < 12) return; const e = B[B.length - 1]; if (seaG(L.sea, e) > -80) return;
+      let ba = -1, bj = -1, bd = 240; finals.forEach((A, ai) => { if (ai === bi || Math.abs(A[0].x - e.x) > 9000) return; for (let j = 4; j < A.length - 2; j++) { const d = dist(A[j], e); if (d < bd) { bd = d; ba = ai; bj = j; } } });
+      if (ba < 0 || joins.some(([b2, a2]) => b2 === ba && a2 === bi)) return;
+      finals[bi] = joinInto(B, finals[ba], bj, true); joins.push([bi, ba, bj]);
+    });
     finals.forEach((P0, fi) => {
       const chan = chans[fi], mine = owns[fi], own = null, inCh = (p) => chan.some((sg) => Math.abs(sg[0].x - p.x) < 3000 && polyDist(p, sg) < 10) || mine.some((i) => { if (landGd(p, at[i]) > radii[i] + 300) return false; const Q = ringOf[i]; return Q ? pointInPoly(p, Q) || polyDist(p, Q) < 40 : landGd(p, at[i]) < radii[i] + 40; });
       // loops and hooks: where the water runs more than twice as far as the crow flies, it goes straight across (if
@@ -6599,6 +6682,38 @@ function buildOverview(list, prov = 0) {
       finals[fi] = C.map((p, i) => (held[i] ? P[i] : V(Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10)));
     });
   }
+  // (no sharp V left in a course by its last edits, a push clear of a wall or the turn into a join: where it turns more
+  // than an eighth of a circle within a stone's throw, the bend is worn round. hold: the last points, a join; fixed: a town's channel)
+  const wearBends = (C0, hold = 0, fixed0 = null) => {
+    let C = C0.slice(), fixed = fixed0;
+    // (a spike, where the course runs out and doubles straight back on itself, is cut off at its root first)
+    for (let pass = 0; pass < 6; pass++) {
+      const G = C.map(GP), n = C.length; let k = -1, worst = 1.75;
+      for (let i = 3; i < n - 3 - hold; i++) { const a = G[i - 3], b = G[i], c = G[i + 3], t = Math.abs(Math.atan2((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x), (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y))); if (t > worst) { worst = t; k = i; } }
+      if (k < 0) break;
+      let m = 3, arc = 0; for (let q = k - 2; q <= k + 3; q++) arc += Math.hypot(G[q].x - G[q - 1].x, G[q].y - G[q - 1].y);
+      while (k - m - 1 >= 1 && k + m + 1 <= n - 2 - hold && m < 70) { const a2 = arc + Math.hypot(G[k - m].x - G[k - m - 1].x, G[k - m].y - G[k - m - 1].y) + Math.hypot(G[k + m + 1].x - G[k + m].x, G[k + m + 1].y - G[k + m].y); if (Math.hypot(G[k - m - 1].x - G[k + m + 1].x, G[k - m - 1].y - G[k + m + 1].y) > 0.55 * a2) break; arc = a2; m++; }
+      if (fixed && fixed.slice(k - m, k + m + 1).some(Boolean)) break;
+      const A = C[k - m], B = C[k + m], cnt = Math.max(1, Math.round(Math.hypot(G[k + m].x - G[k - m].x, G[k + m].y - G[k - m].y) / 28)), mid = []; for (let q = 1; q < cnt; q++) mid.push(V(Math.round(A.x + (B.x - A.x) * q / cnt), Math.round(A.y + (B.y - A.y) * q / cnt)));
+      C = C.slice(0, k - m + 1).concat(mid, C.slice(k + m)); if (fixed) fixed = fixed.slice(0, k - m + 1).concat(mid.map(() => false), fixed.slice(k + m));
+    }
+    const n = C.length, from = C.slice();   // (no point is carried more than a few paces from where it lay: the bend is eased, the course not moved)
+    for (let pass = 0; pass < 60; pass++) {
+      const G = C.map(GP), hot = new Uint8Array(n); let any = false;
+      for (const s of [2, 3]) for (let i = s; i < n - s; i++) { const a = G[i - s], b = G[i], c = G[i + s], t = Math.abs(Math.atan2((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x), (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y))); if (t > 0.78) { any = true; for (let k = Math.max(1, i - s - 1); k <= Math.min(n - 2 - hold, i + s + 1); k++) hot[k] = 1; } }
+      if (!any) break;
+      const Q = C.slice(); let moved = false; for (let k = 1; k < n - 1 - hold; k++) if (hot[k] && !(fixed && fixed[k])) { let q = V((C[k - 1].x + 2 * C[k].x + C[k + 1].x) / 4, (C[k - 1].y + 2 * C[k].y + C[k + 1].y) / 4); const d = dist(q, from[k]); if (d > 22) q = V(from[k].x + (q.x - from[k].x) * 22 / d, from[k].y + (q.y - from[k].y) * 22 / d); q = V(Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10); if (q.x !== C[k].x || q.y !== C[k].y) moved = true; Q[k] = q; } C = Q;
+      if (!moved) break;
+    }
+    return C;
+  };
+  // (a river that ends in another was run into it before that one was worn to its last shape: where the wearing has
+  // moved the greater river off the lesser one's end, the join is made again)
+  for (const [bi, ai] of joins) { const B = finals[bi], A = finals[ai], e = B[B.length - 1]; if (polyDist(e, A) < 4) continue;
+    let bj = -1, bd = 400; for (let j = 2; j < A.length - 2; j++) { const d = dist(A[j], e); if (d < bd) { bd = d; bj = j; } } if (bj < 0) continue;
+    let n = B.length; while (n > 8 && B.length - n < 14 && polyDist(B[n - 1], A) < 150) n--;
+    finals[bi] = joinInto(B.slice(0, n), A, Math.max(2, bj - 4), true); }
+  finals.forEach((C, fi) => { const chan = chans[fi]; finals[fi] = wearBends(C, joins.some(([b]) => b === fi) ? 2 : 0, chan.length ? C.map((p) => chan.some((sg) => Math.abs(sg[0].x - p.x) < 3000 && polyDist(p, sg) < 10)) : null); });
   const streams = [];
   // headwaters: beside a river's own spring, one or two more streams come down off the mountain front and fall into it
   // a little way down, where the land lies clear for them (so a river gathers from several streams before it sets out)
@@ -6668,7 +6783,7 @@ function buildOverview(list, prov = 0) {
           else if (seaG(L.sea, q) > -160) v = 1e9;
           else {
             if (dist(q, src) > 300) for (const pk of rocks) if (Math.hypot(q.x - pk.x, 2 * q.y - (2 * pk.y - pk.w * 0.3)) < pk.w * 0.75) { v = 1e9; break; }
-            if (v < 1e9) { const ts = townsBy(q, 300); if (ts.length) { if (ts.some((i) => { const Q = curr[i]; return Q ? pointInPoly(q, Q) || polyDist(q, Q) < 130 : landGd(q, at[i]) < radii[i] * 0.6; })) v = 1e9; else { const pn = penAt(q, ts); if (pn > 0) v += 4 + pn * 0.05; } } }
+            if (v < 1e9) { const ts = townsBy(q, 300); if (ts.length) { if (ts.some((i) => { const Q = curr[i], G2 = HAND ? null : ringOf[i]; return (G2 && (pointInPoly(q, G2) || polyDist(q, G2) < 70)) || (Q ? pointInPoly(q, Q) || polyDist(q, Q) < 130 : landGd(q, at[i]) < radii[i] * 0.6); })) v = 1e9; else { const pn = penAt(q, ts); if (pn > 0) v += 4 + pn * 0.05; } } }
           }
           return (cost[g] = v);
         };
@@ -6718,7 +6833,7 @@ function buildOverview(list, prov = 0) {
     // and it rises well away from any other water, so it never looks like a branch leaving a river
     { const gap = (q) => Math.min(...nb.map((c) => polyDist(q, c)), Infinity); let k = 0; while (k < tp.length - 1 && gap(tp[k]) < 200) k++; tp = tp.slice(k); }
     if (tp.length < 10) continue;
-    tp = T.routed ? despike(tp) : despike(skirt(tp, () => 10, new Set()));
+    tp = T.routed && HAND ? despike(tp) : despike(skirt(tp, () => 10, new Set()));
     // and runs right into it: on to the middle of the river it joins, so the two channels meet with no gap
     // (worn to easy bends, then turned down the valley to run into the water it meets)
     { let C = tp.map((p) => V(p.x, p.y)); const n = C.length, near = C.map((p) => townsBy(p, 500)), pen0 = C.map((p, k) => (near[k].length ? penAt(p, near[k]) : 0));
@@ -6729,8 +6844,8 @@ function buildOverview(list, prov = 0) {
       if (bc) {   // (one that comes in against the current would be running uphill: it is no stream of this river)
         const b0 = GP(tp[Math.max(0, tp.length - 12)]), ge = GP(e), q0 = GP(bc[Math.max(0, bj - 4)]), q1 = GP(bc[Math.min(bc.length - 1, bj + 4)]), l1 = Math.hypot(ge.x - b0.x, ge.y - b0.y) || 1, l2 = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1;
         if (((ge.x - b0.x) * (q1.x - q0.x) + (ge.y - b0.y) * (q1.y - q0.y)) / (l1 * l2) < -0.3) continue;
-        tp = joinInto(tp, bc, bj); } }
-    streams.push(unhairpin(tp, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7)));
+        tp = joinInto(tp, bc, bj); if (!HAND) tp = skirt(tp, () => 10, new Set(), 5); } }
+    streams.push(wearBends(unhairpin(tp, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7)), 2));
   }
   // Every river and stream rises narrow and widens steadily on its way down to the sea, never narrowing again; below
   // the place where another joins it, it is at least as wide as the one that joined (a little wider)
@@ -6739,14 +6854,17 @@ function buildOverview(list, prov = 0) {
     for (let pass = 0; pass < 4; pass++) all.forEach((c, ci) => {
       const e = c[c.length - 1], we = ww[ci][c.length - 1];
       let bj = -1, bk = -1, bd = 90;
-      all.forEach((d, di) => { if (di === ci || Math.abs(d[0].x - e.x) > 1e4) return; for (let j = 0; j < d.length; j++) { const q = dist(d[j], e); if (q < bd) { bd = q; bj = di; bk = j; } } });
+      // (the water it runs into: never the last of another course that ends at the same place, which would swell just before its own join)
+      all.forEach((d, di) => { if (di === ci || Math.abs(d[0].x - e.x) > 1e4) return; for (let j = 0; j < d.length - 6; j++) { const q = dist(d[j], e); if (q < bd) { bd = q; bj = di; bk = j; } } });
       if (bj < 0) return;
-      const w = ww[bj]; for (let k = Math.max(0, bk - 1); k < w.length; k++) w[k] = Math.max(w[k], Math.min(48, we + 2));
+      // (below the join the river is as wide as what joined it, a little wider: widening over a stone's throw, not at a step)
+      const w = ww[bj], d = all[bj], k0 = Math.max(0, bk - 1), w0 = w[k0], tgt = Math.min(48, we + 2); let run = 0;
+      for (let k = k0; k < w.length; k++) { if (k > k0) run += Math.hypot(GP(d[k]).x - GP(d[k - 1]).x, GP(d[k]).y - GP(d[k - 1]).y); w[k] = Math.max(w[k], w0 + (tgt - w0) * Math.min(1, run / 300)); }
     });
     all.forEach((c, ci) => {
       const nth = isNorth(c[c.length - 1]); let lp = c.map(loc), lw = ww[ci];
       if (nth) { let k = 0; while (k < lp.length - 8 && lp[k].y > D - 520) k++; lp = lp.slice(k); lw = lw.slice(k); }   // (a northern river shows from behind the mountains, clear of the ground the old map had)
-      const [cp, cw] = clip(lp, lw, nth ? -400 : D - 400); if (cp.length > 1) waters.push(...addRiver(world, cp, (k) => cw[k])); });
+      const [cp, cw] = clip(lp, lw, nth ? -400 : D - 400); if (cp.length > (nth && cp.length < c.length ? 11 : 1)) { const ps = addRiver(world, cp, (k) => cw[k]);   /* (a northern course of which the map's edge leaves only a stub is not shown at all) */ for (const wt of ps) { wt.ci = ci; if (ci >= finals.length) wt.stream = true; } waters.push(...ps); } });
   }
 
   // whole river courses, from the pieces they were drawn in (each course's pieces share their end points)
@@ -6874,8 +6992,8 @@ function buildOverview(list, prov = 0) {
           if (!dx && !dy) continue; const X = gx + dx, Y = gy + dy; if (X < x0 || X > x1 || Y < y0 || Y > y1) continue;
           const h = Y * nx + X, bl = blk[h], tw = town[h];
           if (!isEnd[h]) { if (bl & 1 || (bl & 2 && open[h] !== 1)) continue; if (open[h] === 2 || (tw && !open[h])) continue; }
-          let c = road[h] ? 0.42 : base[h] + (nearRd[h] ? 2.2 : 0) + (bl & 8 ? 4 : 0) + (bl & 16 && tw !== a + 1 && tw !== b + 1 ? 2.5 : 0) + (bl & 32 ? 1.6 : 0) + (bl & 64 ? 7 : 0) + glacis[h] + (bl & 128 ? 9 : 0);
-          if (bl & 4 && !road[h]) { if (dry === true) continue; c += dry || 42; }   // (dry: true, never over water; a number, what a crossing costs)
+          let c = road[h] ? 0.42 : base[h] + (nearRd[h] ? 2.2 : 0) + (bl & 8 && dry !== -1 ? 4 : 0) + (bl & 16 && tw !== a + 1 && tw !== b + 1 ? 2.5 : 0) + (bl & 32 ? 1.6 : 0) + (bl & 64 ? 7 : 0) + glacis[h] + (bl & 128 ? 9 : 0);
+          if (bl & 4 && !road[h]) { if (dry === true) continue; c += dry === -1 ? 0 : dry || 42; }   // (dry: true, never over water; a number, what a crossing costs; -1, water and its banks cost nothing)
           const nd = d + c * (dx && dy ? 1.414 : 1); if (nd < dd[h]) { dd[h] = nd; from[h] = g; push(nd, h); }
         }
       }
@@ -6928,11 +7046,14 @@ function buildOverview(list, prov = 0) {
     let path = RG.find(starts, ends, a, bi, sPen, ePen, null, !!ext, !!(spur && spur.dry)); if (!path || path.length < 2) return null;
     // (a way that goes out and round and back again, to save itself a bridge, takes the bridge instead)
     { const bend = (pth) => { const M = pth.map((g) => GP(RG.mid(g))), cum = [0]; for (let q = 1; q < M.length; q++) cum.push(cum[q - 1] + dist(M[q - 1], M[q])); let worst = 1; for (let u = 0; u < M.length; u++) for (let v = u + 4; v < M.length; v++) { const L = cum[v] - cum[u], r = L / Math.max(1, dist(M[u], M[v])); if (r > worst) worst = r; } return worst; };
-      const b0 = bend(path); if (b0 > 1.5 && !(spur && spur.dry)) { const alt = RG.find(starts, ends, a, bi, sPen, ePen, null, !!ext, 6); if (alt && alt.length > 1 && bend(alt) < b0 - 0.1) path = alt; } }
+      const b0 = bend(path); if (b0 > 1.5 && !(spur && spur.dry)) { const alt = RG.find(starts, ends, a, bi, sPen, ePen, null, !!ext, 6); if (alt && alt.length > 1 && bend(alt) < b0 - 0.1) path = alt;
+        // (and one that still goes half as far again as it need, round the head of a stream, goes straight over it)
+        const b1 = path === alt ? bend(alt) : b0; if (b1 > 1.5) { const alt2 = RG.find(starts, ends, a, bi, sPen, ePen, null, !!ext, -1); if (alt2 && alt2.length > 1 && bend(alt2) < Math.min(b1 - 0.1, 1.35)) path = alt2; } /* (only where that way is close to straight: a road that is long whichever way it goes keeps to dry ground) */ } }
     if (spur) { let L = 0; for (let q = 1; q < path.length; q++) L += dist(GP(RG.mid(path[q - 1])), GP(RG.mid(path[q]))); if (L > 1500 || L > 1.5 * dist(GP(RG.mid(path[0])), GP(RG.mid(path[path.length - 1]))) + 160) return null; }   // (only a near and fairly straight way counts)
     const n = path.length, sh = path.map((g) => RG.road[g]), [ea, ka] = gateA.get(path[0]), [eb, kb] = gateB.get(path[n - 1]) || [null, 0], gb = eb != null ? Sb.gexits[eb] : null, pieces = [];
     // (the way a road sets off from a street, or comes into it: along the street where it is going that way, a fork, and square off it otherwise)
-    const yDir = (D, k, go) => { if (D.length < 2) return null; const o = unit(D[Math.max(0, k - 1)], D[Math.max(1, k)]), d = o.x * go.x + o.y * go.y; if (Math.abs(d) < 0.25) return null; const sg = Math.sign(d), x = o.x * sg + go.x, y = o.y * sg + go.y, l = Math.hypot(x, y) || 1; return V(x / l, y / l); };
+    // (out: +1 setting off, -1 coming in. From the end of a gate's street the road runs straight on as the street was going, and only then bends for where it is bound: no corner at the street's end)
+    const yDir = (D, k, go, out = 0) => { if (D.length < 2) return null; const o = unit(D[Math.max(0, k - 1)], D[Math.max(1, k)]), d = o.x * go.x + o.y * go.y; if (out && k >= D.length - 1 && d * out > -0.35) return V(o.x * out, o.y * out); if (Math.abs(d) < 0.25) return null; const sg = Math.sign(d), x = o.x * sg + go.x, y = o.y * sg + go.y, l = Math.hypot(x, y) || 1; return V(x / l, y / l); };
     const herm = (P0, T0, P1, T1) => { const A = GP(P0), B = GP(P1), L = Math.hypot(B.x - A.x, B.y - A.y), m = Math.max(3, Math.round(L / 26)), out = []; for (let i = 1; i < m; i++) { const u = i / m, u2 = u * u, u3 = u2 * u, h0 = 2 * u3 - 3 * u2 + 1, h1 = u3 - 2 * u2 + u, h2 = -2 * u3 + 3 * u2, h3 = u3 - u2; out.push(SP(V(h0 * A.x + h1 * T0.x * L + h2 * B.x + h3 * T1.x * L, h0 * A.y + h1 * T0.y * L + h2 * B.y + h3 * T1.y * L))); } return out; };
     const unit = (A, B) => { const a2 = GP(A), b2 = GP(B), l = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1; return V((b2.x - a2.x) / l, (b2.y - a2.y) / l); };
     const fork = (rid, by, toward, away) => {   // where a stretch meets road rid near cell `by`: the place on that road, and the way along it (toward a cell, or away from one)
@@ -6950,10 +7071,10 @@ function buildOverview(list, prov = 0) {
       i = i1 + 1;
       const atGateA = i0 === 0 || (i0 === 1 && sh[0] && false), atGateB = i1 === n - 1;
       const cells = path.slice(i0, i1 + 1).map(RG.mid); let head = [], tail = [], f0 = null, f1 = null;
-      if (i0 === 0) { const P1 = cells[Math.min(cells.length - 1, 2)], p = apOf(a, ea)[ka]; f0 = { p, t: yDir(apOf(a, ea), ka, unit(p, P1)), own: 1 }; }
+      if (i0 === 0) { const P1 = cells[Math.min(cells.length - 1, 2)], p = apOf(a, ea)[ka]; f0 = { p, t: yDir(apOf(a, ea), ka, unit(p, P1), 1), own: 1 }; }
       else { let k = i0 - 1; while (k > 0 && sh[k - 1] === sh[i0 - 1] && i0 - k < 5) k--; f0 = fork(sh[i0 - 1] - 1, path[i0 - 1], null, path[k]); if (k === i0 - 1) f0.t = null; }
       if (atGateB && ext) { cells.pop(); if (ext.t && cells.length > 4) f1 = { p: gb, t: ext.t, own: 2 }; else tail = [gb]; }   // (ext.t: the way it must come in by)
-      else if (atGateB) { const P0 = cells[Math.max(0, cells.length - 3)], p = apOf(b, eb)[kb]; f1 = { p, t: yDir(apOf(b, eb), kb, unit(P0, p)), own: 1 }; }
+      else if (atGateB) { const P0 = cells[Math.max(0, cells.length - 3)], p = apOf(b, eb)[kb]; f1 = { p, t: yDir(apOf(b, eb), kb, unit(P0, p), -1), own: 1 }; }
       else { let k = i1 + 1; while (k < n - 1 && sh[k + 1] === sh[i1 + 1] && k - i1 < 5) k++; f1 = fork(sh[i1 + 1] - 1, path[i1 + 1], path[k], null); if (k === i1 + 1) f1.t = null; }
       // (a short way between a gate's street and the road or street it meets: one easy curve from the one to the other)
       const short = cells.length < (f0 && f1 ? 4 : 2), link = short && f0 && f1 && (f0.own || f1.own) && dist(f0.p, f1.p) > 30;
@@ -7164,7 +7285,8 @@ function buildOverview(list, prov = 0) {
     const road = roads[roads.length - 1], edge = dir > 0 ? w : 0; road.off = true;   // (its last point lies off the map)
     let k = road.length - 1; while (k > 1 && Math.abs(road[k].x - edge) < 210) k--;
     const q0 = road[k], q1 = road[k + 1], ql = Math.hypot(q1.x - q0.x, (q1.y - q0.y) * 2) || 1, nx = -(q1.y - q0.y) * 2 / ql, ny = (q1.x - q0.x) / ql, sd = ny < 0 ? -1 : 1;   // on the verge, the near side of the road
-    const q = V(Math.round(q0.x + nx * sd * 27), Math.round(q0.y + ny * sd * 27 / 2));
+    const so = pathHalf(world.ground.paths[world.ground.paths.length - 1]) + 12;   // (clear of the road as it is painted, verge and all)
+    const q = V(Math.round(q0.x + nx * sd * so), Math.round(q0.y + ny * sd * so / 2));
     const sign = { type: "prop", kind: "signpost", seed: 0, rot: dir > 0 ? "" : "v", x: q.x, y: q.y + 2, px: q.x, py: q.y, label: "To the " + provName(sm.to).toLowerCase(), dir };
     world.objects.push(sign); world.blockers.push({ x: q.x - 14, y: q.y - 12, w: 28, h: 24 });
     world.seams.push({ dir, to: sm.to, road, sign });
@@ -7302,8 +7424,11 @@ function buildOverview(list, prov = 0) {
     }
     dropBuildings(world, cut); }
   wallsClear(world);
+  waterClear(world, waters);
+  // (a place is called a river town only where the river does run through it: a hamlet whose river ends short of it is not one)
+  for (const st of world.settlements) if (st.style === "river" && bankDist(waters, st.center, Math.max(160, (st.radius || 300) * 0.5) + 60) > Math.max(160, (st.radius || 300) * 0.5)) st.style = "plain";
   gateNecks(world);
-  for (const t of world.terrain) t.level(world.ground.paths);   // every road, lane and track now laid: none runs under a rise in the ground
+  { const ways = world.ground.paths.concat(waters.map((wt) => [wt.pts, wt.w + 14])); for (const t of world.terrain) t.level(ways); }   // every road, lane and track now laid: none runs under a rise in the ground (nor does a river: no flank stands up over the water behind it)
   // the heights are bare: no lowland tree or bush stands drawn on the upper slopes or on the snow (the range reads as high as it is)
   { const up = (o) => { let z = 0; for (const t of world.terrain) z = Math.max(z, t.heightOn(o.x, o.y), t.heightOn(o.x, o.y - 14)); return z; };
     world.objects = world.objects.filter((o) => !((o.type === "forest" || o.type === "bush") && !o.square && up(o) > 62 + (hashInt(Math.round(o.x) * 31 + Math.round(o.y - DY)) % 30))); }
@@ -7422,28 +7547,100 @@ function gateNecks(world) {
   }
   for (const e of extra) G.paths.push(e);
 }
+// Nothing stands in a river. With every wall, yard, stall, lamp and tree set down: a town wall, a keep's ward or a
+// harbour arm that a river or a stream runs under opens for it as a water gate (the wall stops at each bank, with a
+// tower at the water's edge, as a river town's own wall does), and whatever else was set down in the water or on its
+// very edge (a market stall, a bench, a garden, a street tree, a lamp) is taken up.
+function waterClear(world, waters) {
+  if (!waters || !waters.length) return;
+  const C = 128, grid = new Map();
+  for (const wt of waters) for (let j = 0; j < wt.pts.length - 1; j++) { const a = wt.pts[j], b = wt.pts[j + 1], pad = wt.w / 2 + 24, sg = [a, b, wt.w / 2];
+    for (let cx = Math.floor((Math.min(a.x, b.x) - pad) / C); cx <= Math.floor((Math.max(a.x, b.x) + pad) / C); cx++) for (let cy = Math.floor((Math.min(a.y, b.y) - pad) / C); cy <= Math.floor((Math.max(a.y, b.y) + pad) / C); cy++) { const k = cx * 65536 + cy; let g = grid.get(k); if (!g) grid.set(k, g = []); g.push(sg); } }
+  const edge = (p) => { const g = grid.get(Math.floor(p.x / C) * 65536 + Math.floor(p.y / C)); let m = Infinity; if (g) for (const [a, b, hw] of g) { const d = segDist(p, a, b) - hw; if (d < m) m = d; } return m; };   // (how far from the nearest bank: less than nothing, in the water)
+  const crossed = (p, q) => { const g = grid.get(Math.floor((p.x + q.x) / 2 / C) * 65536 + Math.floor((p.y + q.y) / 2 / C)); if (g) for (const [a, b] of g) if (segX(p, q, a, b)) return true; return false; };
+  // ---- water gates
+  const wetWall = (o) => { for (let t = 0; t <= 1; t += 0.25) if (edge(V(o.pa.x + (o.pb.x - o.pa.x) * t, o.pa.y + (o.pb.y - o.pa.y) * t)) < 5) return true; return crossed(o.pa, o.pb); };
+  const cut = new Set(); for (const o of world.objects) if (o.type === "wall" && o.pa && o.pb && wetWall(o)) cut.add(o);
+  const jambs = [];
+  if (cut.size) {
+    const key = (p) => Math.round(p.x) + ":" + Math.round(p.y), ends = new Map();
+    for (const o of world.objects) if (o.type === "wall" && o.pa && !cut.has(o)) for (const p of [o.pa, o.pb]) ends.set(key(p), o);
+    for (const o of cut) for (const p of [o.pa, o.pb]) { const w = ends.get(key(p)); if (w && !jambs.some((q) => dist(q.p, p) < 6)) jambs.push({ p, kind: w.kind === "fort" ? "stone" : w.kind, tall: w.kind === "fort" ? 2 : false }); }
+  }
+  // ---- and everything else that stands in it
+  const HARB = /^h(pier|jetty|cog|smack|row|crane|cargo|light)|^(reeds|rocks|boat|pier|jetty)$/;
+  const wet = (o) => {
+    if (cut.has(o)) return true;
+    if (o.type === "tower") return edge(V(o.x, o.y - 4)) < 7;
+    if (o.type === "prop") { if (o.harbour || HARB.test(o.kind || "")) return false;
+      if (o.yard && o.cx && o.w) { const c = UVOF(o.cx), hu = o.w / 2, hv = o.d / 2; for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) if ((i % 4 === 0 || j % 4 === 0) && edge(ISO(c.u - hu + o.w * i / 4, c.v - hv + o.d * j / 4)) < 2) return true; return false; }
+      const big = o.kind === "cart" || o.kind === "cartload" || o.kind === "laundry" || o.kind === "fence" || o.kind === "fountain" || o.kind === "well" || o.kind === "cross" || o.kind === "statue";
+      return edge(V(o.px ?? o.x, o.py ?? o.y - 2)) < (big ? 11 : 7.5); }
+    if (o.type === "forest" || o.type === "bush" || o.type === "lottree") return (o.lone || o.park || o.square || o.type !== "forest") && edge(V(o.x, o.y - 1)) < 7;   // (a street tree, a hedge: the woods keep their own distance)
+    if (o.type === "lamp" || o.type === "folk" || o.type === "pile" || o.type === "rack" || o.type === "station") return edge(V(o.x, o.y)) < 4;
+    return false;
+  };
+  const n0 = world.objects.length; world.objects = world.objects.filter((o) => !wet(o));
+  for (const j of jambs) if (edge(j.p) >= 3 && !world.objects.some((o) => o.type === "tower" && Math.abs(o.x - j.p.x) < 7 && Math.abs(o.y - 1 - j.p.y) < 5)) { world.objects.push({ type: "tower", kind: j.kind, tall: j.tall, x: j.p.x, y: j.p.y + 1, water: true }); world.glows.push({ x: j.p.x, y: j.p.y - 10, s: 0.7 }); }
+  if (world.objects.length !== n0) world._bridges = null;
+}
 function wallsClear(world) {
   const by = new Map();
   for (const o of world.objects) if (o.type === "wall") { let g = by.get(o.town); if (!g) by.set(o.town, g = { walls: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, gates: (world.wardGates || []).slice() }); g.walls.push(o); g.x0 = Math.min(g.x0, o.pa.x, o.pb.x); g.x1 = Math.max(g.x1, o.pa.x, o.pb.x); g.y0 = Math.min(g.y0, o.pa.y, o.pb.y); g.y1 = Math.max(g.y1, o.pa.y, o.pb.y); }
   if (!by.size) return;
   for (const st of world.settlements || []) { const g = by.get(st.key); if (g) for (const q of st.wallGates || []) g.gates.push(q.p); }
   const groups = [...by.values()], len = (q) => { let t = 0; for (let i = 1; i < q.length; i++) t += dist(q[i - 1], q[i]); return t; };
-  const out = [];
+  const out = [], shut = new Set(), opened = [], cutAt = [], stOf = new Map((world.settlements || []).map((st) => [st.key, st]));
+  // A road that meets a town's wall square on, where no gate was planned for it (a road laid to the gate the town will
+  // have when it is grown), is given a gate of its own there: the wall opens for it between two towers. Never in a
+  // fortress wall, at a corner, or where the road only grazes the wall.
+  const openGate = (g, w, x, a, b) => {
+    if (opened.some((m) => dist(m, x) < 30)) return true;
+    if (w.kind === "fort") return false;
+    const wl = dist(w.pa, w.pb) || 1, ux = (w.pb.x - w.pa.x) / wl, uy = (w.pb.y - w.pa.y) / wl, rl = dist(a, b) || 1;
+    const cs = Math.abs(((b.x - a.x) * ux + (b.y - a.y) * uy) / rl); if (cs > 0.93) return false;
+    const half = cs > 0.8 ? Math.min(60, 20.4 / Math.sqrt(1 - cs * cs)) : 34;   // (a road that comes through aslant has a wider gateway)
+    const al = (p) => (p.x - x.x) * ux + (p.y - x.y) * uy, off = (p) => Math.abs(-(p.x - x.x) * uy + (p.y - x.y) * ux);
+    const take = g.walls.filter((q) => !shut.has(q) && Math.abs(al(V((q.pa.x + q.pb.x) / 2, (q.pa.y + q.pb.y) / 2))) < half && off(q.pa) < 30 && off(q.pb) < 30);
+    if (!take.length) return false;
+    if (take.some((q) => off(q.pa) > 3 || off(q.pb) > 3)) {   // (the wall turns here: the gateway takes the corner, a tower at the end of each side)
+      const tk = g.walls.filter((q) => !shut.has(q) && dist(V((q.pa.x + q.pb.x) / 2, (q.pa.y + q.pb.y) / 2), x) < 36), pts = []; for (const q of tk) pts.push(q.pa, q.pb);
+      const ends = pts.filter((p) => pts.filter((r) => dist(p, r) < 1.5).length === 1);
+      if (tk.length < 2 || ends.length !== 2 || dist(ends[0], ends[1]) < 30 || dist(ends[0], x) < 10 || dist(ends[1], x) < 10) return false;
+      const reach = Math.max(dist(ends[0], x), dist(ends[1], x)) - 2;
+      for (const q of tk) shut.add(q);
+      for (const o of world.objects) if (o.type === "tower" && dist(o, x) < reach && tk.some((q) => polyDist(V(o.x, o.y - 1), [q.pa, q.pb]) < 8)) shut.add(o);
+      for (const e of ends) { const p = V(Math.round(e.x), Math.round(e.y)); world.objects.push({ type: "tower", kind: w.kind, tall: false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
+      const el = dist(ends[0], ends[1]), mid = V(Math.round(x.x), Math.round(x.y)); g.gates.push(mid); opened.push(mid);
+      const st = stOf.get(w.town); if (st) (st.wallGates || (st.wallGates = [])).push({ p: mid, dir: V((ends[1].x - ends[0].x) / el, (ends[1].y - ends[0].y) / el), gap: el / 2, kind: w.kind, late: true });
+      return true;
+    }
+    let lo = Infinity, hi = -Infinity; for (const q of take) for (const p of [q.pa, q.pb]) { lo = Math.min(lo, al(p)); hi = Math.max(hi, al(p)); }
+    if (hi - lo < 30 || lo > -10 || hi < 10) return false;
+    for (const q of take) shut.add(q);
+    for (const o of world.objects) if (o.type === "tower" && Math.abs(al(o)) < Math.max(-lo, hi) - 2 && off(o) < 8) shut.add(o);
+    for (const t of [lo, hi]) { const p = V(Math.round(x.x + ux * t), Math.round(x.y + uy * t)); world.objects.push({ type: "tower", kind: w.kind, tall: false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
+    const mid = V(Math.round(x.x + ux * (lo + hi) / 2), Math.round(x.y + uy * (lo + hi) / 2)); g.gates.push(mid); opened.push(mid);
+    const st = stOf.get(w.town); if (st) (st.wallGates || (st.wallGates = [])).push({ p: mid, dir: V(ux, uy), gap: (hi - lo) / 2, kind: w.kind, late: true });
+    return true;
+  };
   for (const e of world.ground.paths) {
     const pts = e[0], back = Math.max(8, pathHalf(e) + 3); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
     const near = groups.filter((g) => g.x1 >= x0 && g.x0 <= x1 && g.y1 >= y0 && g.y0 <= y1);
     if (!near.length || pts.length < 2) { out.push(e); continue; }
+    // (a short street that lies along a wall's own line, under the wall, is not laid)
+    if (e[1] >= 12 && len(pts) < 300) { let on = true; for (let i = 0; i < pts.length - 1 && on; i++) { const a = pts[i], b = pts[i + 1], n = Math.max(1, Math.ceil(dist(a, b) / 8)); for (let t = 0; t <= n && on; t++) { const p = V(a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n); on = near.some((g) => g.walls.some((w) => Math.abs(w.x - p.x) < 40 && Math.abs(w.y - p.y) < 40 && segDist(p, w.pa, w.pb) < 9)); } } if (on) continue; }
     const pieces = []; let cur = [pts[0]], hit = false;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1], xs = [], sx0 = Math.min(a.x, b.x), sx1 = Math.max(a.x, b.x), sy0 = Math.min(a.y, b.y), sy1 = Math.max(a.y, b.y);
       for (const g of near) { if (g.x1 < sx0 || g.x0 > sx1 || g.y1 < sy0 || g.y0 > sy1) continue;
         for (const w of g.walls) { if (Math.max(w.pa.x, w.pb.x) < sx0 || Math.min(w.pa.x, w.pb.x) > sx1 || Math.max(w.pa.y, w.pb.y) < sy0 || Math.min(w.pa.y, w.pb.y) > sy1) continue;
-          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => { const d = dist(gq, x); return d < 32 && d >= 11; }) && !xs.some((q) => dist(q, x) < 2)) xs.push(x); } }   // (by a gate's jamb is through the gate; but a wall standing right across where a gate is only planned is a wall)
+          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => { const d = dist(gq, x); return d < 32 && d >= 11; }) && !xs.some((q) => dist(q, x) < 2) && !(e[1] >= 12 && openGate(g, w, x, a, b))) xs.push(x); } }   // (by a gate's jamb is through the gate; but a wall standing right across where a gate is only planned is a wall)
       xs.sort((p, q) => dist(a, p) - dist(a, q));
       for (const x of xs) {
         const l = dist(a, b) || 1, d = dist(a, x), at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
-        hit = true; cur.push(at(Math.max(0, d - back) / l)); pieces.push(cur); cur = [at(Math.min(l, d + back) / l)];
+        hit = true; cur.push(at(Math.max(0, d - back) / l)); pieces.push(cur); cur = [at(Math.min(l, d + back) / l)]; if (e[1] >= 12) cutAt.push(x);
       }
       cur.push(b);
     }
@@ -7451,7 +7648,27 @@ function wallsClear(world) {
     if (!hit) { out.push(e); continue; }
     for (const q of pieces) if (len(q) >= 48) out.push([q, e[1], e[2], e[3]]);
   }
-  world.ground.paths.length = 0; for (const e of out) world.ground.paths.push(e);
+  // (a road stopped by a wall that could not open for it does not run up to the wall's face and end there: it ends at the
+  // last road it met on its way, and what lit it goes with it)
+  { const bbs = out.map((e) => Ground.bboxOf(e[0])), goneP = [];
+    // (so too a short piece of street left lying outside a wall, joined to nothing: it is taken up)
+    const atWall = (E) => groups.some((g) => E.x > g.x0 - 20 && E.x < g.x1 + 20 && E.y > g.y0 - 20 && E.y < g.y1 + 20 && !g.gates.some((q) => dist(q, E) < 40) && g.walls.some((w) => Math.abs(w.x - E.x) < 40 && Math.abs(w.y - E.y) < 40 && segDist(E, w.pa, w.pb) < 20));
+    const other = (p, i) => { for (let j = 0; j < out.length; j++) { const bb = bbs[j]; if (j === i || !out[j] || out[j][1] < 12 || p.x < bb[0] - 12 || p.x > bb[1] + 12 || p.y < bb[2] - 12 || p.y > bb[3] + 12) continue; if (polyDist(p, out[j][0]) < 11) return true; } return false; };
+    for (let i = 0; i < out.length; i++) { const e = out[i]; if (!e || e[1] < 12) continue; const P = e[0];
+      for (const rev of [false, true]) { if (P.length < 2) break; if (rev) P.reverse(); const E = P[P.length - 1];
+        const cutE = cutAt.some((x) => dist(x, E) < 26);
+        if (cutE || atWall(E)) { let k = P.length - 1, run = 0, at = -1; while (k > 0 && run < 500) { run += dist(P[k], P[k - 1]); k--; if (run > 14 && other(P[k], i)) { at = k; break; } }
+          if (!cutE) { if (at < 0 && k === 0 && run < 300) { goneP.push(...P); P.length = 0; } }
+          else if (at >= 1) { for (let q = at + 1; q < P.length; q++) goneP.push(P[q]); P.length = at + 1; bbs[i] = Ground.bboxOf(P); } else if (at === 0 || (k === 0 && run < 500)) { goneP.push(...P); P.length = 0; } }
+        if (rev) P.reverse(); }
+      if (P.length < 2) out[i] = null; }
+    if (goneP.length) for (const o of world.objects) if (o.type === "lamp" && goneP.some((q) => Math.abs(q.x - o.x) < 30 && Math.abs(q.y - o.y) < 22) && !out.some((e, j) => e && e[1] >= 12 && polyDist(o, e[0]) < 30)) shut.add(o); }
+  world.ground.paths.length = 0; for (const e of out) if (e) world.ground.paths.push(e);
+  // (no tower stands on a street or a road: one whose foot the way runs over, at a corner of the wall a street passes close by, is not built)
+  { const ways = out.filter((e) => e && e[1] >= 12).map((e) => [e[0], Ground.bboxOf(e[0]), pathHalf(e) - 3]);
+    for (const o of world.objects) { if (o.type !== "tower" || shut.has(o)) continue; const p = V(o.x, o.y - 1);
+      for (const [pts, bb, h] of ways) { if (p.x < bb[0] - h || p.x > bb[1] + h || p.y < bb[2] - h || p.y > bb[3] + h) continue; if (polyDist(p, pts) < h) { shut.add(o); break; } } } }
+  if (shut.size) world.objects = world.objects.filter((o) => !shut.has(o));
 }
 
 // ------------------------------------------------------------ works and travellers
@@ -7924,7 +8141,7 @@ function clampCam() {
 function screenToWorld(sx, sy) { const vs = viewSize(); return V((sx - vs.x / 2) / cam.zoom + cam.x, (sy - vs.y / 2) / cam.zoom + cam.y); }
 
 function worldSignature(m = mode, k = villageKey) {
-  const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (SIM ? season() : "");
+  const lm = (v) => landmarksOf(v).map((m) => m.id + m.stage).join("") + (DBG ? season() : "");
   const town = (v) => { const plan = planBuildings(v);   // the centre's terraces grow with the tokens (and with them, in the end, the outer wall)
     const tk = +v.tokens || 0, o = townOpts(v, plan), wall = [WALL_AT, OUTER_AT, OUTER_STONE_AT, FORT_AT].filter((t) => tk >= t).length;   // (the wall stages, parks and boulevards come with tokens too)
     return plan.map((b) => b.id + (b.stage || "")).join(",") + lm(v) + ":" + Math.round(o.density * 40) + ":" + wall + (o.parks || 0) + (o.boulevard ? "b" : "") + o.civics.length + (o.fountains ? "f" : ""); };
@@ -7985,6 +8202,8 @@ function canvasesLost() {
     return c;
   };
 }
+let buildError = null;   // the last build that failed: { key, at, msg }
+const buildFailed = () => { if (buildError && !world) { loaderEl.style.display = "flex"; loaderBar.style.width = "0%"; loaderText.textContent = `The survey failed (${buildError.msg}). Trying again shortly…`; } else loader(false); };
 const sceneCache = new Map(), inflight = new Map();   // built scenes, most recent last; scenes being built
 // build one scene in slices; progress(p, text) if someone is watching
 async function buildScene(m, k, progress) {
@@ -8073,10 +8292,12 @@ function sceneFor(m, k, progress) {
   if (W && W.sig === worldSignature(m, k) && W.season === seasonKey()) { sceneCache.delete(key); sceneCache.set(key, W); return Promise.resolve(W); }
   if (inflight.has(key)) return inflight.get(key);
   const pr = buildScene(m, k, progress).then((W2) => {
-    inflight.delete(key);
+    if (buildError && buildError.key === key) buildError = null;
     if (W2) { W2.season = seasonKey(); sceneCache.set(key, W2); for (const old of [...sceneCache.keys()]) { if (sceneCache.size <= 2) break; const Wo = sceneCache.get(old); if (Wo !== world && Wo !== W2) { sceneCache.delete(old); freeWorld(Wo); } } }   // (two maps kept: each province is as big as the whole map once was)
     return W2;
-  });
+  }, (e) => {   // a build that failed: said (in the console and, with no map to show yet, on the loading screen) and tried again at the next news
+    console.error("build failed:", key, e); buildError = { key, at: Date.now(), msg: String((e && e.message) || e).slice(0, 120) }; return null;
+  }).finally(() => { inflight.delete(key); });
   inflight.set(key, pr);
   return pr;
 }
@@ -8147,11 +8368,11 @@ async function goTo(m, k, how = {}) {
   const title = m === "overview" ? (typeof k === "number" && k ? "the " + provName(k).toLowerCase() : "the kingdom") : (findVillage(k) || {}).name || "the village";
   if (first) { loader(true, 0.03, how.overlay || `Surveying ${title}`); await pause(); await pause(); }
   building = first;
-  const W = await sceneFor(m, k, first ? (p, t) => loader(true, p, t) : null);
+  let W = null; try { W = await sceneFor(m, k, first ? (p, t) => loader(true, p, t) : null); } finally { if (token === navToken) building = false; }
   if (token !== navToken) return;
-  building = false;
-  if (!W) { loader(false); return; }
-  swapTo(W, m, k, { fade: !first, place: how.place, reset: how.reset });
+  if (!W) { buildFailed(); return; }
+  try { swapTo(W, m, k, { fade: !first, place: how.place, reset: how.reset }); }
+  catch (e) { console.error("scene failed:", e); sceneCache.delete(sceneKey(m, k)); buildError = { key: sceneKey(m, k), at: Date.now(), msg: String((e && e.message) || e).slice(0, 120) }; buildFailed(); return; }
   if (first) {   // the loading screen stays until the scene has been drawn (its tiles painted) and the frames come quick
     loader(true, 1, "Lighting the lamps");
     if (document.hidden) {   // built while the tab was in the background: say so in its title until it is looked at
@@ -8176,10 +8397,9 @@ async function rebuild(opts = {}) {
   if (opts.overlay) { loader(true, 0.03, "Changing the season"); await pause(); }
   sceneCache.delete(sceneKey(m, k));
   building = true;
-  const W = await sceneFor(m, k, opts.overlay ? (p, t) => loader(true, p, t) : null);
-  building = false;
-  if (token !== buildToken || !W || k !== PROV) { loader(false); return; }   // (or the province was left meanwhile)
-  swapTo(W, m, k, { keepCam: true, fade: !!opts.overlay });
+  let W = null; try { W = await sceneFor(m, k, opts.overlay ? (p, t) => loader(true, p, t) : null); } finally { building = false; }
+  if (token !== buildToken || !W || k !== PROV) { loader(false); return; }   // (or the province was left meanwhile; or the build failed: the map on show stays)
+  try { swapTo(W, m, k, { keepCam: true, fade: !!opts.overlay }); } catch (e) { console.error("scene failed:", e); sceneCache.delete(sceneKey(m, k)); loader(false); return; }
   if (opts.overlay) { loader(true, 1, "Lighting the lamps"); await settle(); }   // a new season: every sprite is drawn afresh, so the cover stays until they are
   if (token === buildToken) loader(false);
 }
@@ -8231,7 +8451,7 @@ function flyTo(x, y, z) {
 function showOverview() { flyTo(cam.x, cam.y, 0.25); }
 // the province to open on: the one the town in the address stands in, else the one the address names (#p=1&v=key)
 let HASH0 = null;
-const readHash = () => ({ p: parseInt((location.hash.match(/[#&]p=(-?\d+)/) || [])[1] || "0", 10) || 0, v: decodeURIComponent((location.hash.match(/[#&]v=([^&]+)/) || [])[1] || "") });
+const readHash = () => ({ p: parseInt((location.hash.match(/[#&]p=(-?\d+)/) || [])[1] || "0", 10) || 0, v: (() => { const m = (location.hash.match(/[#&]v=([^&]+)/) || [])[1] || ""; try { return decodeURIComponent(m); } catch (e) { return ""; } })() });
 function bootProvince() { const h = HASH0 || readHash(), pv = h.v ? provOfTown(h.v) : null; return pv != null ? pv : provCounts().has(h.p) ? h.p : 0; }
 addEventListener("hashchange", () => { const h = readHash(); if (!world) return; if (h.v && findVillage(h.v)) enterVillage(h.v); else if (h.p !== PROV) goProvince(h.p); });
 // ---- from province to province: the arrows at the screen's edges, PageUp and PageDown, or a town asked for by name.
@@ -8339,7 +8559,7 @@ function trackFocus(force) {
 // ------------------------------------------------------------ UI
 function refreshUI() {
   const live = data.villages.reduce((s, v) => s + (v.live | 0), 0);
-  if (SIM) { const d = simDay(), M = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]; ui.clock.textContent = `Simulation  ·  ${M[Math.min(11, Math.floor(d / 30.42))]}, day ${Math.min(365, Math.floor(d) + 1)} of 365  ·  ${data.villages.length} projects`; }
+  if (DBG) ui.clock.textContent = DBG.clockText();
   else ui.clock.textContent = `${seasonLabel()}  ·  ${wxName()}  ·  ${String(Math.floor(hour())).padStart(2, "0")}:${String(Math.floor((hour() % 1) * 60)).padStart(2, "0")}   ·   updated ${fmtAgo(data.generated_at)}`;
   if (!villageKey) {
     ui.t1.textContent = /^Kingdom \d+$/.test(curKingdom().name) ? "The Kingdom of Claude" : curKingdom().name;
@@ -8520,11 +8740,11 @@ function stepZoom(dir, sx, sy) {
 }
 const keys = new Set();
 addEventListener("keydown", (e) => {
-  if (e.code === "Space" && SIM && SIM.test && !e.repeat && !/INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); testPause(); }
+  if (e.code === "Space" && DBG && DBG.space && !e.repeat && !/INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); DBG.space(); }
   keys.add(e.key);
   if ((e.key === "PageUp" || e.key === "PageDown") && !/INPUT|SELECT|TEXTAREA/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); if (!e.repeat) goProvince(provNext(PROV, e.key === "PageUp" ? -1 : 1)); }   // the province to the west, to the east (the arrow keys pan)
   if (e.key === "Escape" && villageKey) showOverview();
-  if (e.key === "F5") { e.preventDefault(); if (!SIM) setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings); not in a test kingdom, whose seasons are its own: there it changed nothing but the real map's setting
+  if (e.key === "F5") { e.preventDefault(); if (!DBG) setSettings({ seasons: "lock", seasonLock: SEASONS[(SEASONS.indexOf(season()) + 1) % 4] }); }   // the next season, kept (as in the settings); not in a made-up kingdom, whose seasons are its own
   if (e.key === "F6") { e.preventDefault(); const t = ["morning", "day", "evening", "night"], i = settings.time === "lock" ? t.indexOf(settings.timeLock) : -1; setSettings(i === t.length - 1 ? { time: "match" } : { time: "lock", timeLock: t[i + 1] }); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key));
@@ -8695,7 +8915,7 @@ function glowSprite() {
 let last = performance.now();
 function frame(now) {
   spanTick++;
-  const rdt = Math.min(0.1, (now - last) / 1000), dt = SIM && SIM.frozen ? 0 : rdt; last = now;   // paused in the test kingdom: everything holds still, but the view still moves (rdt)
+  const rdt = Math.min(0.1, (now - last) / 1000), dt = DBG && DBG.frozen() ? 0 : rdt; last = now;   // (a made-up kingdom's clock stopped: everything holds still, but the view still moves, by rdt)
   const dpr = Math.min(2, window.devicePixelRatio || 1), vs = viewSize();   // a phone's 3x screen paints 2.25 times the pixels for little gain
   if (cv.width !== Math.round(vs.x * dpr) || cv.height !== Math.round(vs.y * dpr)) { cv.width = Math.round(vs.x * dpr); cv.height = Math.round(vs.y * dpr); }
   if (world) {
@@ -10193,25 +10413,28 @@ function drawBirds(g, dt, view, ss) {
 
 // ------------------------------------------------------------ boot
 async function poll() {
-  if (SIM) {
-    data = paced(simData(simDay()));
-    if (building) return;
+  if (DBG) {
+    data = paced(DBG.data());
+    if (building || (buildError && Date.now() - buildError.at < 10000)) return;
     if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== seasonKey()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     return;
   }
   try {
-    const r = await fetch("activity.json", { cache: "no-store" });
+    const r = await fetch("activity.json", { cache: "no-cache" });
     if (r.ok) {
       rawData = await r.json(); data = paced(applyKingdom(rawData)); noteFinished();
-      if (building) return;
+      if (building || (buildError && Date.now() - buildError.at < 10000)) return;
       if (worldSignature("overview") !== sig || !world) rebuild(); else if (world.season && world.season !== seasonKey()) rebuild({ overlay: true }); else { syncVillagers(); refreshUI(); }
     }
   } catch (e) { /* server restarting: keep the last data */ }
 }
 (async function boot() {
-  if (!SIM) await loadLayout();
-  if (SIM) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
-  testInit();
+  // (the debug tools: asked for only when the address names one of them (?test, ?layouts, ?sim or /test), and only
+  // their own file knows what those are. Where the file is not kept the page is the live kingdom, as ever)
+  if (/[?&](test|layouts|sim)(=|&|$)/.test(location.search) || location.pathname === "/test") await new Promise((done) => { const el = document.createElement("script"); el.src = "debug.js"; el.onload = el.onerror = done; document.head.appendChild(el); });
+  if (!DBG) await loadLayout();
+  if (DBG) kingdomEl.style.display = "none"; else { await loadKingdoms(); if (kingdoms.setup === false) openSetup("first"); }
+  if (DBG) DBG.init();
   // (the mark of the page's own code, for townKept: when its two files were last changed and how long they are, asked of
   // the server without fetching them again; a server that will not say leaves no mark, and nothing is kept)
   const codeV = Promise.all(["village.js", "art3d.js"].map((f) => fetch(f, { method: "HEAD", cache: "no-store" }).then((r) => { const m = r.headers.get("etag") || r.headers.get("last-modified"); return r.ok && m ? m + "/" + (r.headers.get("content-length") || "") : Promise.reject(); })))
@@ -10221,8 +10444,8 @@ async function poll() {
   await poll();
   const hk = HASH0.v;
   if (hk && findVillage(hk)) pendingFocus = hk;
-  if (!world) rebuild();
-  setInterval(poll, SIM ? 1000 : 3000);
+  if (!world && !buildError) rebuild();
+  setInterval(poll, DBG ? 1000 : 3000);
   setInterval(refreshUI, 20000);
   requestAnimationFrame(frame);
 })();

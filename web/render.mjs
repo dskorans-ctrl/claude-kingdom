@@ -25,13 +25,22 @@ const SITE = process.env.KV_SITE || "http://127.0.0.1:8770";
 const PORT = 9333;
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PROFILE = path.join(os.homedir(), "Library", "Application Support", "KingdomOfClaude", "render-chrome");
-const MAP_EVERY = 15e3;          // the map, every 15 s
+const MAP_EVERY = 15e3;          // the map is looked at every 15 s, and its picture taken again if anything on it has changed
+const MAP_STILL = 30 * 60e3;     // with nothing changed, a new picture of it this often all the same
 const MID_EVERY = 10 * 60e3;     // the countryside squares, every 10 minutes (one at a time, between the rest)
 const MID_Z = 0.5, MID_PX = 2048;   // their scale (screen pixels per land unit) and size
 const TOWN_Z = 2, TOWN_PAD = 360;   // a town's picture: its scale, and how far round it
 const LIVE_EVERY = 60e3;         // a village with work going on, every minute
 const IDLE_EVERY = 20 * 60e3;    // a quiet one, every 20 minutes (for the light), or as soon as it changes
 const MAX_PX = 4096;             // longest side of a picture
+
+// the web server's password (Settings > Password) is not asked of this service: it shows the token the server keeps in
+// data/auth-local.token (readable by this user only), on its own requests and on those of the pages it loads in Chrome
+const TOKEN_FILE = path.join(ROOT, "data", "auth-local.token"), TOKEN_HEADER = "X-Kingdom-Local";
+const localToken = () => { try { const t = fs.readFileSync(TOKEN_FILE, "utf8").trim(); return /^[0-9a-f]{64}$/.test(t) ? t : ""; } catch { return ""; } };
+const siteHeaders = () => { const t = localToken(); return t ? { [TOKEN_HEADER]: t } : {}; };
+// (only ever sent to the site: a tab is given the header just before it is pointed there, and loads nothing else)
+async function showToken(c) { await c.send("Network.enable").catch(() => {}); await c.send("Network.setExtraHTTPHeaders", { headers: siteHeaders() }).catch(() => {}); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -122,6 +131,7 @@ async function openStream(w, h, dpr, at) {
   await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: sc, mobile: false });
   await c.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
   await c.send("Page.setWebLifecycleState", { state: "active" }).catch(() => {});
+  await showToken(c);
   const hash = at && at.key ? "#v=" + encodeURIComponent(at.key) : "";
   await c.send("Page.navigate", { url: `${SITE}/live?k=${liveKid}${hash}` });
   c.on.set("Page.screencastFrame", (p) => {
@@ -169,6 +179,8 @@ function liveServer() {
   const body = (req) => new Promise((res) => { let b = ""; req.on("data", (d) => { b += d; if (b.length > 1e5) req.destroy(); }); req.on("end", () => { try { res(JSON.parse(b || "{}")); } catch { res({}); } }); });
   const json = (res, code, o) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(o)); };
   http.createServer(async (req, res) => {
+    // only the web server on this machine asks here (it passes the page's requests on): never a web page itself
+    if (req.headers.host !== `127.0.0.1:${LIVE_PORT}` || req.headers.origin) return json(res, 403, {});
     const m = req.url.match(/^\/stream\/(new|([0-9a-f]{18})\/(mjpeg|in|state|close))$/);
     if (!m) return json(res, 404, {});
     if (m[1] === "new") {
@@ -218,37 +230,65 @@ async function run() {
   await c.send("Page.enable");
   await c.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
   await size(c, 480, 300);
-  const newest = async () => { try { return Math.max(...(await (await fetch(`${SITE}/kingdoms.json`)).json()).kingdoms.map((k) => k.id)); } catch { return 1; } };
-  const kid = await newest();   // the newest kingdom, as the site shows after "found a new kingdom"
+  // the newest kingdom's number, or null if the web server did not say (it is restarting, say): never a guess
+  const newest = async () => {
+    try {
+      const r = await fetch(`${SITE}/kingdoms.json`, { headers: siteHeaders(), signal: AbortSignal.timeout(10e3) });
+      if (!r.ok) return null;
+      const ids = ((await r.json()).kingdoms || []).map((k) => k && k.id).filter((n) => Number.isInteger(n));
+      return ids.length ? Math.max(...ids) : null;
+    } catch { return null; }
+  };
+  let kid = await newest();   // the newest kingdom, as the site shows after "found a new kingdom"
+  for (let i = 0; kid === null; i++) { if (i % 20 === 0) log("waiting for the web server"); await sleep(3000); kid = await newest(); }
   liveKid = kid; liveServer();
+  let token = localToken();
+  await showToken(c);
   await c.send("Page.navigate", { url: `${SITE}/live?ui=0&still=1&k=${kid}` });
   if (!(await until(() => ready(c).catch(() => false), 300e3))) throw new Error("the map never finished loading");
   log("map loaded");
   if (idx.kingdom !== kid || idx.v !== 2) { idx.kingdom = kid; idx.v = 2; idx.villages = {}; idx.mid = []; }
   const last = {}, drawn = {};   // village key -> when its picture was taken, and what it showed
   let sigs = {};                  // village key -> what it would show now
-  let mapAt = 0, wsig = "";
+  let mapAt = 0, wsig = "", mapSig = null, shotAt = 0;   // mapSig: what the map's last picture showed
   const midAt = new Map();        // countryside square -> when it was taken
   for (;;) {
     if (c.closed) throw new Error("lost Chrome");
     const now = Date.now();
-    if (now - mapAt >= MAP_EVERY && (await newest()) !== kid) { log("a new kingdom: starting over"); process.exit(0); }
+    if (now - mapAt >= MAP_EVERY) {
+      const nk = await newest();   // (no answer: the web server is away for a moment; carry on with what we have)
+      if (nk !== null && nk !== kid) { log("a new kingdom: starting over"); process.exit(0); }
+      if (localToken() !== token) { token = localToken(); await showToken(c); }   // the web server made a new token
+    }
     if (!(await ready(c))) { await sleep(1000); continue; }   // the map is being built again (new data): wait for it
     const d = await c.eval(`({ w: world.w, h: world.h, sig: world.sig, ox: world.origin.x, oy: world.origin.y })`);
     if (d.sig !== wsig) { wsig = d.sig; midAt.clear(); }   // the map has changed: the countryside again too, square by square
     if (now - mapAt >= MAP_EVERY) {
       const t0 = Date.now(), r = { x: 90, y: 90, w: d.w - 180, h: d.h - 180 }, z = MAX_PX / Math.max(r.w, r.h);
-      const s = await shoot(c, r, z, false);
       const tags = await c.eval(`(() => world.settlements.map((s) => {
           const v = findVillage(s.key) || {}, b = s.bbox;
           return { key: s.key, name: v.name || "", live: v.live | 0, x: s.center.x + world.origin.x, y: s.top - 6 + world.origin.y, cx: s.center.x + world.origin.x, cy: s.center.y + world.origin.y,
                    r: { x: b.x - ${TOWN_PAD} + world.origin.x, y: b.y - ${TOWN_PAD} + world.origin.y, w: b.w + ${2 * TOWN_PAD}, h: b.h + ${2 * TOWN_PAD} } };
         }))()`);
-      const name = `map-${Math.round(t0 / 1000)}.jpg`; save(name, s.jpg);
-      idx.map = { img: name, pw: s.pw, ph: s.ph, x: s.x, y: s.y, w: s.w, h: s.h, tags, t: t0 / 1000 };
-      publish(); mapAt = now;
+      // a town no longer on the map (hidden, removed, renamed away) is no longer published: neither its name nor its picture
+      const onMap = new Set(tags.map((t) => t.key));
+      let gone = 0;
+      for (const k of Object.keys(idx.villages)) if (!onMap.has(k)) { delete idx.villages[k]; delete last[k]; delete drawn[k]; gone++; }
+      // what the map's picture shows: the land and its towns, the season, the light and the hour. The same as last
+      // time: no new picture (only the index, if the towns' names or live counts have changed)
+      const look = await c.eval(`(() => [world.sig, seasonKey(), Math.round(daylight() * 16), Math.floor(hour())].join("|"))()`).catch(() => String(now));
+      const sig = [look, d.w, d.h, d.ox, d.oy, tags.map((t) => t.key).join(",")].join("|");
+      mapAt = now;
+      if (idx.map && sig === mapSig && now - shotAt < MAP_STILL && fs.existsSync(path.join(OUT, idx.map.img))) {
+        if (gone || JSON.stringify(tags) !== JSON.stringify(idx.map.tags)) { idx.map = { ...idx.map, tags }; publish(); }
+      } else {
+        const s = await shoot(c, r, z, false);
+        const name = `map-${Math.round(t0 / 1000)}.jpg`; save(name, s.jpg);
+        idx.map = { img: name, pw: s.pw, ph: s.ph, x: s.x, y: s.y, w: s.w, h: s.h, tags, t: t0 / 1000 };
+        publish(); mapSig = sig; shotAt = now;
+        log(`map ${s.pw}x${s.ph} ${(s.jpg.length / 1e6).toFixed(1)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      }
       sigs = await c.eval(`(() => { const o = {}; for (const s of world.settlements) o[s.key] = worldSignature("village", s.key); return o; })()`).catch(() => sigs);
-      log(`map ${s.pw}x${s.ph} ${(s.jpg.length / 1e6).toFixed(1)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
       continue;
     }
     // the town most overdue for its picture, if any is
