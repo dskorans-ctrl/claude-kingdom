@@ -1,16 +1,9 @@
-# Summer Engine defaults
-.godot/
-*.import
-*.translation
 .DS_Store
 Thumbs.db
 
 # AI tooling
 .claude/
 .specstory/
-
-# Summer Engine local-only state (SummerGit, caches, locks)
-.summer/local/
 
 # Dependencies & build output
 node_modules/
@@ -20,9 +13,7 @@ node_modules/
 .env*
 
 # Kingdom Village local data: everything the collector, server and renderer write, and your own config
-data/*
-!data/.gdignore
+data/
 config/projects.json
 .codex/
-project.godot.bak
 __pycache__/

@@ -206,13 +206,6 @@ Keys are folder names under `~/.claude/projects/` (your project's path with ever
 The next collector run (within 15 s) picks up changes. Start from the blank `config/projects.example.json`:
 copy it to `config/projects.json`, which git ignores, since it holds your own project names.
 
-## Desktop version (Summer Engine / Godot, optional)
-
-The same kingdom also runs as a Godot 4 game made with Summer Engine. Open this folder in
-Summer (`summer run .`) and press Play. It runs the collector itself every 15 seconds. The desktop art in `assets/` is
-cut from a painted kingdom; the web page renders its own models and is the more complete version. Everything below
-describes the web page.
-
 ## The web kingdom
 
 ### Towns
@@ -366,9 +359,7 @@ next province, and travellers leave and arrive by it.
 - `collector/collect.py`: the activity collector.
 - `config/projects.json`: renames, hides, remotes and folds (copy `config/projects.example.json`; git ignores it).
 - `data/`: generated feed, offsets, kingdoms and pictures (git-ignored).
-- `scripts/`, `shaders/`, `main.tscn`, `project.godot`: the Godot desktop game. `assets/`: its art, and the web page's
-  painted textures in `assets/gen/`. `tools/extract_art.py` rebuilt the desktop art from the source painting (not included).
-- `tests/autopilot/`: a Godot smoke test.
+- `assets/`: the painted textures, trees, animals and props in `assets/gen/`, and the villager sprite sheet.
 
 ## Contributing
 
