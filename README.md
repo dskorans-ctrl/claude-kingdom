@@ -9,7 +9,7 @@ the page is served from your own machine. A fresh clone starts empty and fills i
 - **Buildings** grow from each project's history. Every session adds a house (up to 28), and houses grow from huts to
   cottages to townhouses as tokens per session rise. A tavern appears at 150 assistant turns, and a workshop for every
   40 subagent runs. Tokens bring the rest: a chapel at 20M that grows into a cathedral, trades, a town hall, walls, a
-  keep and, for the biggest cities, guild halls, parks and fountains (see [Towns](#towns)).
+  keep and, for the biggest cities, guild halls, parks and fountains (see [The web kingdom](#the-web-kingdom)).
 - **People** fill every town, more of them in bigger ones. A town with a live session (active in the last 5 minutes)
   gets busier, and builders carry timber and stone to whatever is going up, more of them for each live subagent.
 - **Layout** is seeded by the project's folder name, so a town looks the same on every run and never moves as it grows.
@@ -17,7 +17,7 @@ the page is served from your own machine. A fresh clone starts empty and fills i
 
 ## Gallery
 
-All pictures are of the made-up test kingdom (`?test&seed=5&built`), not of real projects.
+All pictures are of a made-up kingdom, not of real projects.
 
 The same walled city at noon in each season:
 
@@ -208,150 +208,25 @@ copy it to `config/projects.json`, which git ignores, since it holds your own pr
 
 ## The web kingdom
 
-### Towns
-
-- **One plan, built up.** Each town is laid out once as it will be fully grown (every building, the square, streets,
-  terraces and walls), and what it has so far is put on that plan. A new building takes the next lot, and streets,
-  walls and houses are only ever added to, so nothing moves as the town grows.
-- **Street plans.** Each town gets one of five plans, so neighbours differ: a market cross with a ring road, a long
-  high street, a crescent round a green, winding lanes, or a planned grid inside a four-square wall. About one town in
-  six is a **port** on the shore and one in six a **mountain town** under the peaks, if such a plot is free, and a town
-  whose plot lies on a river is a **river town** with the river through its middle, a bridge and water gates.
-- **Milestones.** Tokens bring, in order: a chapel (20M), pigsty (25M), lumber camp (40M), sheepfold (50M), bakery and
-  bigger church (60M), dairy (70M), smithy (80M), hunting lodge (100M), a shop (120M, up to four by 480M), tannery and
-  stone church (150M), town hall (250M), school (300M), cathedral (400M), tree-lined boulevards (550M), parks (650M,
-  1B, 2.5B, 6B), a guild hall (1.25B), market hall (2B), college (3B), playhouse (5B), mint (7B) and fountains in the
-  parks (8B). A town by a river adds a watermill (70M). A town only gets what its ground has room for.
-- **The panel.** A town's info panel shows its counts, how far the current building is and how many are waiting, and
-  **Next** and **Then**: the next two things its tokens will bring, with a progress bar. **Also** names what does not
-  come with tokens (the tavern, the next house or workshop, the ten buildings a wall needs).
-- **Walls.** A town with ten buildings and 50M tokens walls its core in a timber palisade with towers and a gate where
-  each main road leaves. The wall turns to stone at 500M (in a town with a town hall or 22 buildings). A second, outer
-  ring comes at 1B in timber and 2.5B in stone, and a taller fortress wall at 6B. Where a river only clips the edge,
-  the wall follows the near bank; a gate that opens straight onto water gets a gatehouse and a timber drawbridge.
-- **Keeps.** A walled town builds a keep in a walled ward of its own, bulging out of the town wall with its gate
-  opening into the town. It starts as a palisaded building site, then a great keep with forebuilding and hall (500M),
-  a castle round a court (1.5B), a fortress with a taller roofed keep, chapel spire and round tower (4B), and the high
-  castle on its rock, with round towers, high curtain walls and a trestle bridge to its gate (10B).
-- **Pennants.** A walled town flies pennants from its gatehouses and its keep only. The colour is the town's own;
-  pick another from the 16 swatches in its info panel. The choice is saved by the server (in `data/kingdoms.json`),
-  or in the browser's local storage where the server cannot keep it.
-- **Port cities** keep their harbour inside the walls: the walls come down to the shore and end in sea towers, with
-  no wall along the water. The harbour grows in four stages: timber docks and a fishing jetty (30M), a stone quay
-  with a crane and warehouses (300M), basins with long quays and a customs house (1.2B), and a mole with a great
-  lighthouse (3.5B). More ships lie at the berths the more sessions the town has seen.
-- **Docks and mines.** Any other town near the sea builds a dock on the shore at the same four totals (jetty,
-  harbour, port with a lighthouse, great lighthouse), with a sea gate toward it if the town is walled. A town near the
-  mountains digs a mine (30M), then a pithead (300M) and smelting works (1.2B).
-- **The square** grows with the building count: a campfire, a trodden square (3), a small market with a well and
-  stalls (6), bigger markets (10, 18), a market round a fountain (40) and a garden market (90). Squares differ:
-  cobbles, flagstones, a village green or beaten earth.
-- **Crowded centres.** Above 100M tokens (sooner inside walls) the centre fills with terraces of narrow rowhouses
-  from the square outwards, and later lanes cut the interior into blocks. It is packed by about 1.5B.
-- **Green inside the walls.** The ground inside a wall is beaten earth or setts, and gardens and paddocks stay
-  outside. Trees still stand where there is room, clear of streets and houses (more in a young town than a packed
-  one), with a few bushes under the wall, and a big city plants its own along its boulevards and in its parks.
-- **Outside the walls** are farms with crop rows, farmhouses and windmills, and what the town has earned: pens for
-  pigs, sheep and cows on the grass by the town, and the lumber camp and hunting lodge in clearings toward the nearest
-  woods, each with a track to the road.
-- **Building takes time.** A town puts up one thing at a time, each taking 20 minutes; more tokens only lengthen its
-  list. With a live session the thing going up stands in scaffolding and rises as builders bring materials. A finished
-  building gets a puff of dust and a flag, and the town's name flashes.
-- **Wear.** Buildings weather as a town ages and, faster, while it is left unworked. They are never ruined.
-
-### The land
-
-- **Fixed land.** The land comes from a fixed seed, the same whatever projects there are: mountains, rivers and sea
-  never move. Towns settle in oldest first, each on the best free plot nearest the middle, sized for the town fully
-  grown, so a new town never moves an old one.
-- **Two halves.** A band of mountains crosses the land. South of it a lowland runs down to the southern sea; north
-  of it lies a second lowland with its own ranges, rivers, woods and sea. Two or three passes to a province cut through
-  the mountains, each with a road. Towns fill the south first. One zoom step beyond the usual widest view shows both
-  halves at once.
-- **Rivers** rise at the foot of the mountains and run to the sea in long, easy bends, finding their way round the
-  ranges. Streams from the hills and open country join them as tributaries. A river is bent locally to run through a
-  river town. At the coast it cuts the beach and fans out into the bay.
-- **Roads** run gate to gate between neighbouring towns, paved between two cities. A road leaves its gate square to
-  the wall and turns only out in the open, joins an older road at a fork instead of running beside it, and crosses
-  water as seldom as it can, always on a bridge (stone on paved roads). No road ends nowhere or in a river, and
-  nothing stands on a road: a house in the way is left unbuilt, and a lane is led round a building.
-- **Tracks and paths.** Cart tracks leave the roads for fields and woodcutters' clearings, and footpaths go on to
-  the water's edge.
-- **Homesteads.** Work that belongs to no project gets no village: each such session is a homestead in the wilds,
-  off a road with a track to it. Size follows its tokens: a camp (under 15K), a hut (under 100K), a cottage (under
-  1M) or a farmstead with its field. Each keeps its spot.
-- **Forest** covers the land on a fixed lattice, so each tree keeps its place. Towns, farms and roads clear it, and
-  it climbs the foothills to where the rock begins.
-- **Mountains** are low-poly terrain with gullied, banded rock. Snow sits on the summits in summer and comes down
-  to the valleys in winter, and the peaks cast shadows across the slopes. Valleys are carved where roads, rivers and
-  passes go through.
-- **One map.** The map holds every town whole, so zooming in simply comes close: no separate village view is loaded.
-  Once you are close, the ground on screen is painted again at full sharpness.
-
-### Provinces
-
-The kingdom is shown a province at a time. The home province is in the middle. Each province holds as many towns as
-have a free plot wholly inside it, so no town spans a border. When no plot is left, the next province opens, east
-first, then west, turn about. Arrows at the screen's edges (and PageUp and PageDown) travel to the next province that
-has a town; they show how many towns lie that way and list them on hover, and clicking a name goes to that town. The
-address keeps the province as `#p=1`, `#p=-1` and so on. A road with a signpost leads off the map's edge toward the
-next province, and travellers leave and arrive by it.
-
-### People and traffic
-
-- **Townsfolk** walk the streets of every town, more in bigger ones. They go in at doors, to the square by day and to
-  the tavern from noon (busy from five), and home at night. Fewer are out late or in bad weather.
-- **Walking.** Walkers pass walls only through gates and go round buildings, fountains, wells, stalls and benches
-  instead of through them. They walk up and over bridges.
-- **The square crowd** does not stand still: each person strolls a few paces, goes over to chat, sits on a bench,
-  looks over a stall, draws water at the well or fountain, or walks off down a lane while another comes in.
-- **Travellers.** Merchants on foot and horse-drawn carts travel the roads between towns and on through them. Carts
-  keep to the lanes and off fountains and stalls.
-- **Trades.** Woodcutters fell their camp's trees and haul the wood home (the stand grows back), miners carry ore to
-  the smithy, the smith hammers, the tanner scrapes hides, hunters go after deer and ducks, and a swineherd, a
-  shepherd with his dog and a milkmaid keep the pens.
-- **Animals.** Cows, sheep and goats graze by the fields and hens scratch round the farms. Deer graze the woods,
-  wolves and bears keep to the deep woods, ducks paddle on the rivers and flocks of birds drift over.
-
-### Seasons, weather and time
-
-- **Seasons blend.** A change of season takes three days: the last day of the old month a quarter turned, then half,
-  then three quarters. Through the turn the snowline moves day by day, trees turn, and fields change one after another.
-- **Weather.** A new spell every three hours, the same on every screen: clear, rain (snow in winter) or a storm
-  (a thunderstorm with lightning; a blizzard in winter). Cloud greys the light and fades the shadows. The weather is
-  named beside the season and the time.
-- **Fog.** Some mornings a mist lies over the land at dawn and burns off by mid-morning, most often in autumn.
-- **Winter.** Snow lies on roofs and against walls, rivers freeze from the banks, and chimneys smoke. While it snows,
-  fresh snow piles up over minutes into a veil and drifts, kept off open water, and settles back after.
-- **The sun's course.** Cast shadows turn and stretch through the day: long and to the west at sunrise, short in the
-  early afternoon, long and to the east towards sunset.
-- **Night.** Windows light up warm, each house keeping its own hours. Street lamps and campfires throw pools of
-  light, with bigger halos in rain or snow. Each season has its own moonlight.
-
-### Look
-
-- **Style.** A painted, pre-rendered look: a low sun from the north-west with crisp shadows, a warm grade by day,
-  amber dusk and lit windows at night.
-- **Art kit (`web/art3d.js`).** Every building, tree, wall, tower, mill and prop is a small 3D model rendered in the
-  page by a software rasterizer, once per season, then cached. Materials are drawn per pixel: plaster with timber
-  frames, stone courses, planks, logs, thatch, clay tile and slate.
-- **Ground.** Painted per pixel from distance fields: rolling meadow with flowers in spring and summer, dirt roads
-  with ruts and frayed verges, cobbled streets and squares, rivers with muddy banks, reeds and moving water.
-- **Bridges.** Stone bridges have arches over the water; wooden ones have a timber arch and hand rails.
-- **Shadows.** Each model's shadow is its real shape pressed onto the ground along the sunlight.
-
-### Test kingdom and simulation
-
-- **Test kingdom.** `/test` (or `?test`) opens a blank kingdom of made-up projects. Press **Start** and projects begin
-  one after another and spend tokens. The buttons set its clock to real time, 10×, 1 minute, 10 minutes, 1 hour or
-  1 day a second, **Built** jumps to the end of the year, **New** starts again with other projects, and the
-  **space bar** pauses everything for pictures.
-- **A fully grown kingdom.** `?test&seed=5&built` opens seed 5 already built. `&towns=45` sets the number of towns
-  (1 to 120; the default is 12 to 16), enough at 45 for several provinces.
-- **Street plans side by side.** `?layouts` shows one city of each street plan, river, mountain and port included.
-- **Growth simulation.** `?sim` replaces your projects with a made-up year of them. `?sim=5` runs at 5 days a second
-  (default 2), `&day=200` starts part way through, `?sim=0&day=365` holds the end of the year, and `&seed=2` shows
-  another year. The seasons follow the simulated months.
+- **Towns grow with your tokens.** A campfire becomes a hamlet, a village, a walled town and finally a great city,
+  with a church that grows into a cathedral, a town hall, trades, parks, guild halls and fountains along the way.
+  The info panel shows what the next milestones bring. Each town is planned once as it will be fully grown, so
+  nothing moves as it grows.
+- **Every town is different.** Five street plans, plus port, river and mountain towns. Walls go from a timber
+  palisade to stone to a second outer ring, and a keep grows from a building site into a castle on its rock. Ports
+  grow from a jetty to a harbour with a great lighthouse.
+- **Pennants** fly from each walled town's gatehouses and keep, in a colour you pick in its info panel.
+- **One fixed land.** Mountains, rivers and sea never move. Towns settle oldest first, the south first and then the
+  north beyond the mountain passes. When a province is full, the next one opens beside it, with arrows to travel
+  between them.
+- **Roads and rivers.** Roads run gate to gate and cross rivers on bridges. Rivers gather their tributaries on the
+  way to the sea. Forest, farms and homesteads fill the country in between.
+- **People.** Townsfolk go about their day, crowds mill round the square, merchants and carts travel between towns,
+  and woodcutters, miners, hunters and herders work. A town with a live session gets busier, with builders raising
+  its next building in scaffolding.
+- **Seasons, weather and time.** Seasons blend over a few days, weather changes every few hours (rain, storms,
+  snow, morning mist), shadows follow the sun, and at night windows, lamps and campfires light up.
+- **Look.** Every building, tree and prop is a small 3D model drawn in the page itself, over hand-painted ground.
 
 ## Files
 
