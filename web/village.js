@@ -3788,7 +3788,7 @@ function showMills(world, mills) {
     if (total >= 8 || (+ml.st.v.tokens || 0) < MILL_AT) continue;   // earned with the town's tokens, like its other buildings
     const o = ml.o; world.objects.push(o); world.blockers.push(ml.hb); total++;
     world.objects = world.objects.filter((r) => !(r.type === "prop" && (r.kind === "reeds" || r.kind === "rocks") && Math.hypot(r.x - o.x, (r.y - o.y) * 2) < 56));   // no rushes or boulders in the mill race
-    if (ml.lane) world.ground.addPath(ml.lane, 9); o.lane = !!ml.lane;
+    if (ml.lane) world.ground.addPath(ml.lane, ml.lane.road ? 12 : 9); o.lane = !!ml.lane;   // (a mill whose lane takes up where a gate's street ends has a cart road, the street's own way on)
   }
 }
 // ---- livestock: beasts out on the grass beside the fields (a few cows, a flock of sheep or a knot of goats), and hens
@@ -4455,11 +4455,12 @@ function clearRoads(world) {
   for (const en of G.paths) {
     let P = en[0]; if (P.length < 2) continue; const hw = pathHalf(en), road = en[1] >= 12, seen = new Set(), near = [];
     for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1]; for (let cx = Math.floor((Math.min(a.x, b.x) - hw) / C); cx <= Math.floor((Math.max(a.x, b.x) + hw) / C); cx++) for (let cy = Math.floor((Math.min(a.y, b.y) - hw) / C); cy <= Math.floor((Math.max(a.y, b.y) + hw) / C); cy++) { const g = grid.get(cx * 65536 + cy); if (g) for (const f of g) if (!seen.has(f)) { seen.add(f); near.push(f); } } }
+    let D = null;   // (the way as points a few paces apart: made once, and again only if the way is led round something)
     for (const b of near) {
       if (b.o && gone.has(b.o)) continue;
       const m = road ? Math.max(0, hw - 3) : hw + 2;
       // the stretch of the way that lies on it
-      const D = []; for (let k = 0; k < P.length - 1; k++) { const a = P[k], c = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / 4)); for (let t = k ? 1 : 0; t <= n; t++) D.push({ x: a.x + (c.x - a.x) * t / n, y: a.y + (c.y - a.y) * t / n, k: t === n ? k + 1 : k }); }
+      if (!D) { D = []; for (let k = 0; k < P.length - 1; k++) { const a = P[k], c = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / 4)); for (let t = k ? 1 : 0; t <= n; t++) D.push({ x: a.x + (c.x - a.x) * t / n, y: a.y + (c.y - a.y) * t / n, k: t === n ? k + 1 : k }); } }
       let i0 = -1, i1 = -1; for (let i = 0; i < D.length; i++) if (inQ(D[i], b, m)) { if (i0 < 0) i0 = i; i1 = i; }
       if (i0 < 0) continue;
       if (road) {   // a road, a street or a spur to a mine or a keep: what stands in it goes (a house out of town, a row in an unpaved spur's way, a stock pen)
@@ -4477,14 +4478,15 @@ function clearRoads(world) {
       const len = (W) => { let L = Math.hypot(W[0].x - A.x, W[0].y - A.y) + Math.hypot(W[W.length - 1].x - B.x, W[W.length - 1].y - B.y); for (let j = 1; j < W.length; j++) L += Math.hypot(W[j].x - W[j - 1].x, W[j].y - W[j - 1].y); return L; };
       const way = len(ways[0]) <= len(ways[1]) ? ways[0] : ways[1];
       P = P.slice(0, D[Math.max(0, i0 - 1)].k + 1).filter((q) => !inQ(q, b, pad * 0.6)).concat([V(Math.round(A.x), Math.round(A.y))], way.map((q) => V(Math.round(q.x), Math.round(q.y))), [V(Math.round(B.x), Math.round(B.y))], P.slice(D[Math.min(D.length - 1, i1 + 1)].k + 1).filter((q) => !inQ(q, b, pad * 0.6)));
-      en[0] = P;
+      en[0] = P; D = null;
     }
   }
   // a field a road or a spur runs across (not one it ends at) is not ploughed
-  { const cut = new Set();
+  { const cut = new Set(), fbb = new Map(); for (const f of G.fields) { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of f) { if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y; } fbb.set(f, [x0, x1, y0, y1]); }
     for (const en of G.paths) { if (en[1] < 12) continue; const P = en[0], hw = pathHalf(en); let L = 0; const D = [];
       for (let k = 0; k < P.length - 1; k++) { const a = P[k], c = P[k + 1], l = Math.hypot(c.x - a.x, c.y - a.y), n = Math.max(1, Math.ceil(l / 5)); for (let t = k ? 1 : 0; t <= n; t++) D.push([a.x + (c.x - a.x) * t / n, a.y + (c.y - a.y) * t / n, L + l * t / n]); L += l; }
-      for (const f of G.fields) { if (cut.has(f)) continue; let n = 0; for (const [x, y, at] of D) { if (at < 60 || at > L - 60) continue; const q = V(x, y); if (pointInPoly(q, f) || polyDist(q, f.concat([f[0]])) < hw - 2) n++; } if (n >= 3) cut.add(f); } }
+      let px0 = 1e9, px1 = -1e9, py0 = 1e9, py1 = -1e9; for (const q of P) { if (q.x < px0) px0 = q.x; if (q.x > px1) px1 = q.x; if (q.y < py0) py0 = q.y; if (q.y > py1) py1 = q.y; }
+      for (const f of G.fields) { if (cut.has(f)) continue; const bb = fbb.get(f); if (bb[0] > px1 + hw || bb[1] < px0 - hw || bb[2] > py1 + hw || bb[3] < py0 - hw) continue; let n = 0; for (const [x, y, at] of D) { if (at < 60 || at > L - 60 || x < bb[0] - hw || x > bb[1] + hw || y < bb[2] - hw || y > bb[3] + hw) continue; const q = V(x, y); if (pointInPoly(q, f) || polyDist(q, f.concat([f[0]])) < hw - 2) n++; } if (n >= 3) cut.add(f); } }
     if (cut.size) G.fields = G.fields.filter((f) => !cut.has(f)); }
   if (gonePens.size && world.pens) world.pens = world.pens.filter((P) => !gonePens.has(P));
   if (gone.size) {
@@ -4559,8 +4561,9 @@ function tidyRoads(world, roadPts) {
   const laneAt = (E) => G.paths.find((e2) => e2[1] >= 7 && e2[1] < 12 && e2[0].length > 1 && (gd(e2[0][0], E) < 8 || gd(e2[0][e2[0].length - 1], E) < 8));
   const extendLane = (ln, pts) => { const L = ln[0], J = pts[pts.length - 1], cp = pts.slice(0, -1).map((q) => V(q.x, q.y)); if (!cp.length) return;
     if (gd(L[0], J) <= gd(L[L.length - 1], J)) L.unshift(...cp); else L.push(...cp.reverse()); };
+  const atDest = (p) => dest.some((o) => Math.abs(o.x - p.x) < 90 && gd(o, p) < 90) || work.some((o) => Math.abs(o.x - p.x) < 60 && gd(o, p) < 60);
   const place = (p) => p.x < 110 || p.y < 110 || p.x > world.w - 110 || p.y > world.h - 110 || walled.some((W) => pointInPoly(p, W) || polyDist(p, W) < 40)
-    || dest.some((o) => Math.abs(o.x - p.x) < 90 && gd(o, p) < 90) || work.some((o) => Math.abs(o.x - p.x) < 60 && gd(o, p) < 60)
+    || atDest(p)
     || G.fields.some((f) => { for (let k = 0; k < f.length; k++) if (segD(p, f[k], f[(k + 1) % f.length]) < 40) return true; return false; })
     || ends.some((q) => gd(q, p) < 200);
   let pbb = G.paths.map((en) => box(en[0]));
@@ -4569,11 +4572,26 @@ function tidyRoads(world, roadPts) {
   const meets = (p, self, k0, all) => { for (let j = 0; j < G.paths.length; j++) { const en = G.paths[j]; if (en[1] < 12 || !inB(pbb[j], p, 30)) continue; const q = en[0];
     for (let k = 0; k < q.length - 1; k++) { if (en === self && (all || Math.abs(k - k0) < Math.max(8, q.length / 3))) continue; if (segD(p, q[k], q[k + 1]) < 22) return true; } } return false; };
   const bankD = (p) => { let m = 1e9; waters.forEach((wt, wi) => { if (inB(wbb[wi], p, wt.w / 2 + 60)) m = Math.min(m, polyDist(p, wt.pts) - wt.w / 2); }); return m; };
+  // A road that comes down to a bank with the way going on beyond it (another road, or a house or a mill) is carried
+  // over on a bridge of its own, straight across, to join it. Only a road with nothing over the water is taken up.
+  const bridgeOn = (en, P) => { const E = P[P.length - 1], B = P[Math.max(0, P.length - 4)], dx = E.x - B.x, dy = (E.y - B.y) * 2, dl = Math.hypot(dx, dy) || 1; let best = null;
+    const tryT = (T, why) => { const tx = T.x - E.x, ty = (T.y - E.y) * 2, tl = Math.hypot(tx, ty); if (tl < 30 || tl > 260 || (tx * dx + ty * dy) / (tl * dl) < 0.6 || (best && tl >= best.tl)) return;
+      let X = null, n = 0, W = null; waters.forEach((wt, wi) => { if (!inB(wbb[wi], E, 300)) return; for (let j = 0; j < wt.pts.length - 1; j++) { const x = segX(E, T, wt.pts[j], wt.pts[j + 1]); if (x) { n++; X = x; W = wt; } } });
+      if (n !== 1 || bankD(T) < 20) return; best = { T, tl, X, W, why }; };
+    for (let j = 0; j < G.paths.length; j++) { const e2 = G.paths[j]; if (e2 === en || e2[1] < 12 || !inB(pbb[j], E, 270)) continue; const Q = e2[0], q0 = Q[0], q1 = Q[Q.length - 1]; for (const q of Q) if (Math.abs(q.x - E.x) < 270 && gd(q, q0) > 80 && gd(q, q1) > 80) tryT(q, "road"); }   // (onto a road as it runs, not onto the loose end of one)
+    if (!best) for (const o of dest) if (Math.abs(o.x - E.x) < 270 && Math.abs(o.y - E.y) < 140 && o.type !== "campfire") { const tx = o.x - E.x, ty = (o.y - E.y) * 2, tl = Math.hypot(tx, ty) || 1; tryT(V(o.x - tx / tl * 44, o.y - ty / tl * 22), "place"); }
+    if (!best) return false;
+    const { T, tl, X, W } = best, n = Math.max(2, Math.ceil(tl / 24)), gx = T.x - E.x, gy = (T.y - E.y) * 2, gl = Math.hypot(gx, gy) || 1;
+    for (let t = 1; t <= n; t++) P.push(V(Math.round(E.x + (T.x - E.x) * t / n), Math.round(E.y + (T.y - E.y) * t / n)));
+    const b = { type: "bridge", x: Math.round(X.x), y: Math.round(X.y), sort: Math.round(X.y) - 400, len: W.w * 1.6 + 40, hw: en[1] / 2 + 5, stone: en[1] >= 30, dx: gx / gl, dy: gy / gl, ww: W.w };
+    world.objects.push(b); bridges.push(b); (world._bankBridges || (world._bankBridges = [])).push([Math.round(X.x), Math.round(X.y), best.why, en[1]]);
+    if (world.roads) { const R = []; for (let q = Math.max(0, P.length - n - 3); q < P.length; q++) R.push(P[q]); world.roads.push(R); }
+    return true; };
   for (let pass = 0, again = true; again && pass < 12; pass++) { again = false;
     for (let i = G.paths.length - 1; i >= 0; i--) { const en = G.paths[i], P = en[0]; if (en[1] < 12) continue; let cut = false;
       for (const rev of [false, true]) { if (P.length < 2) break; if (rev) P.reverse(); const P0 = P.slice();
         let k = P.length - 1; if (onBridge(P[k], 10) && !onShared(P[k], en)) { while (k > 0 && onBridge(P[k], 34)) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }   // (a road that stops on a bridge has no bridge)
-        if (!onBridge(P[k], 30) && !meets(P[k], en, k) && bankD(P[k]) < 46) { while (k > 1 && bankD(P[k]) < 46) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }   // (a road that comes down to the water with no bridge to cross by stops short of the bank, not at its edge)
+        if (!onBridge(P[k], 30) && !meets(P[k], en, k) && bankD(P[k]) < 46 && !atDest(P[k])) { if (bridgeOn(en, P)) { k = P.length - 1; pbb[i] = box(P); } else { while (k > 1 && bankD(P[k]) < 46) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }   // (a road that comes down to the water with no bridge to cross by stops short of the bank, not at its edge)
         if (!(place(P[k]) || onShared(P[k], en) || meets(P[k], en, k))) { while (k > 0 && !(place(P[k]) || meets(P[k], en, k, true))) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }
         if (P.length < P0.length) { const ln = laneAt(P0[P0.length - 1]); if (ln) { extendLane(ln, P0.slice(Math.max(0, P.length - 1))); (en._lanes || (en._lanes = [])).push([ln, rev]); } }
         if (rev) P.reverse(); }
@@ -4611,7 +4629,7 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
   const outside = (K ? K.sroad.filter((_, i) => i % 2 === 0) : roadPts).filter((p) => !byBridge(p) && !Z.some((st) => insideTown(st, p, -60)));
   const nearestOn = (list, q, lo, hi) => { let best = null, bd = hi; for (const p of list) { const d = dist(GP(p), GP(q)); if (d > lo && d < bd) { bd = d; best = p; } } return best && [best, bd]; };
   const tracks = [], foot = [], turns = [];
-  const cart = (a, b) => { const pts = wanderBetween(a, b, at(b, 1), true); if (!lineOk(pts)) return null; world.ground.addPath(pts, 14, false, 1); roadPts.push(...dense(pts)); tracks.push(pts); return pts; };
+  const cart = (a, b) => { const pts = wanderBetween(a, b, at(b, 1), true); if (!lineOk(pts)) return null; world.ground.addPath(pts, 14, false, 1); for (const q of dense(pts)) { q.cart = true; roadPts.push(q); } tracks.push(pts); return pts; };
   const path = (a, b) => { const pts = wanderBetween(a, b, at(b, 2)); if (!lineOk(pts, 1, 8)) return null; world.ground.addPath(pts, 7, false, 1); foot.push(...dense(pts)); return pts; };
   // 1. a cart track to every field that no road or track already reaches
   for (const f of world.ground.fields) {
@@ -4653,7 +4671,7 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
           const ang = j * 1.9 + rng.range(0, 0.6), r = j ? rng.range(16, 26) : 0, p = V(Math.round(b.x + Math.cos(ang) * r), Math.round(b.y + Math.sin(ang) * r * 0.5));
           world.objects.push({ type: "prop", kind, seed: rng.int(1000), x: p.x, y: p.y + 2, px: p.x, py: p.y, rot: rng() < 0.5 ? "v" : "" });
         });
-        world.blockers.push({ x: b.x - 30, y: b.y - 18, w: 60, h: 34 }); if (K) K.sblock.add({ x: b.x - 30, y: b.y - 18, w: 60, h: 34 });
+        world.blockers.push({ x: b.x - 30, y: b.y - 18, w: 60, h: 34, kit: true }); if (K) K.sblock.add({ x: b.x - 30, y: b.y - 18, w: 60, h: 34 });
       }
     }
   }
@@ -7165,6 +7183,7 @@ function buildOverview(list, prov = 0) {
       const D = apOf(hit.i, hit.e), wetNear = (q) => waters.some((wt) => polyDist(q, wt.pts) < wt.w / 2 + 70); let k = hit.k; while (k < D.length - 1 && wetNear(D[k])) k++;
       if (k !== hit.k) L[at] = V(D[k].x, D[k].y);
       const n0 = roads.length; tapStreet(hit.i, hit.e, Math.min(D.length - 1, k + 1), 26, false);
+      if (roads.length > n0 && mills.some((ml) => ml.lane === L)) L.road = true;
       for (let j = n0; j < roads.length; j++) { for (const wt of waters) addBridges(world, [roads[j]], wt, roadW[j] / 2 + 2, false); laidPts.push(...denseLine(roads[j], 12)); roadPts.push(...roads[j]); }
     } }
   world.onMountain = onMountain;
@@ -7181,17 +7200,19 @@ function buildOverview(list, prov = 0) {
   addLamps(world, rng, waters);
   addCampfires(world, rng, waters, S, Math.max(4, S.length));
   urbanize(world, S);
-  const roadLine = []; for (const en of world.ground.paths) if (en[1] >= 12) roadLine.push(...denseLine(en[0], 24));   // (every road as it runs, not its points alone: along a pass they lie far apart, and trees stood between them)
+  const roadLine = [], trackLine = []; for (const en of world.ground.paths) if (en[1] >= 12) (en[1] >= 18 ? roadLine : trackLine).push(...denseLine(en[0], en[1] >= 18 ? 24 : 12));   // (a cart track is narrow: the wood stands close along it)   // (every road as it runs, not its points alone: along a pass they lie far apart, and trees stood between them)
+  const highPts = roadPts.filter((q) => !q.cart);   // (the roads proper: a cart track through a wood is kept clear only by its own breadth)
   forestFill(world, rng, (p, r) => {
     const pad = 110 + r.range(-20, 40);
     if (S.some((st) => Math.abs(p.x - st.center.x) < st.radius * 1.2 + 300 && Math.abs(p.y - st.center.y) < st.radius * 0.72 + 300 && (insideTown(st, p, -pad) || canopyOver(st, p)))) return true;
     if (seaG(sea, p) > -80 - r.range(0, 60) || seaG(sea, V(p.x, p.y - 80)) > -20 || (sea.N && seaF(sea.N, V(p.x, p.y - 120)) > -20)) return true;   // the shore is open (and no crown stands up over the northern sea)
     // keep the banks open, and keep tree tops (which stand above their roots) off the water
     if (waters.some((wt, i) => p.x > wbox[i][0] && p.y > wbox[i][1] && p.x < wbox[i][2] && p.y < wbox[i][3] + 90 && (polyDist(p, wt.pts) < wt.w / 2 + 44 || polyDist(V(p.x, p.y - 70), wt.pts) < wt.w / 2 + 30))) return true;
-    if (nearRoad(roadPts, p, 80, 50) || nearRoad(roadLine, p, 62, 40)) return true;
+    if (nearRoad(highPts, p, 80, 50) || nearRoad(roadLine, p, 62, 40) || nearRoad(trackLine, p, 24, 15) || nearRoad(trackLine, V(p.x, p.y - 36), 22, 22)) return true;   // (nor a crown standing over the track from its near side)
     if (nearRoad(footPts, p, 18, 12)) return true;
     if (onMountain(p) || onMountain(V(p.x, p.y - 50))) return true;
-    return world.blockers.some((b) => !b.peak && p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90);
+    // (a woodcutters' pile at a track's end stands in the wood, the trees close round it: only its own ground is kept, and no crown over it)
+    return world.blockers.some((b) => !b.peak && (b.kit ? p.x > b.x - 22 && p.x < b.x + b.w + 22 && p.y > b.y - 8 && p.y < b.y + b.h + 56 : p.x > b.x - 70 && p.x < b.x + b.w + 70 && p.y > b.y - 30 && p.y < b.y + b.h + 90));
   }, O);
   // last of all, no house ever stands across a wall or under a tower: any one whose footprint a wall or tower would
   // cut is left unbuilt (and its door and lit windows with it)
@@ -7210,6 +7231,7 @@ function buildOverview(list, prov = 0) {
   { const up = (o) => { let z = 0; for (const t of world.terrain) z = Math.max(z, t.heightOn(o.x, o.y), t.heightOn(o.x, o.y - 14)); return z; };
     world.objects = world.objects.filter((o) => !((o.type === "forest" || o.type === "bush") && !o.square && up(o) > 62 + (hashInt(Math.round(o.x) * 31 + Math.round(o.y - DY)) % 30))); }
   clearVerges(world);
+  clearDoors(world);
   DY = 0;
   return world;
 }
@@ -7217,6 +7239,24 @@ function buildOverview(list, prov = 0) {
 // far apart along a pass (so a tree could stand between two of them), and the lanes and tracks laid after the hedges
 // and the river stones knew nothing of them: with every way laid, whatever still stands within a way's painted breadth
 // (and a little verge) is taken up. The trees a town plants along its own streets and in its squares stay.
+// Nothing stands in a doorway: a stall, a cart or a stack of barrels set down right before a door (the market spilling
+// up to the tavern's step) is taken away, so whoever goes in or out walks straight to it.
+function clearDoors(world) {
+  const doors = []; for (const o of world.objects) if (o.type === "building" && o.graph && o.door != null && o.graph.pts[o.door]) doors.push(o.graph.pts[o.door]);
+  if (!doors.length) return;
+  const g = new Map(); for (const d of doors) { const k = Math.floor(d.x / 64) * 65536 + Math.floor(d.y / 64); let l = g.get(k); if (!l) g.set(k, l = []); l.push(d); }
+  const gone = new Set();
+  for (const o of world.objects) { if (o.type !== "prop" || o.yard || !STEP_ROUND[o.kind] || o.kind === "fountain" || o.kind === "well" || o.kind === "cross" || o.kind === "statue") continue;
+    const x = o.px ?? o.x, y = o.py ?? o.y, r = STEP_ROUND[o.kind] + 3;
+    for (let i = Math.floor((x - 32) / 64); i <= Math.floor((x + 32) / 64) && !gone.has(o); i++) for (let j = Math.floor((y - 20) / 64); j <= Math.floor((y + 20) / 64); j++) { const l = g.get(i * 65536 + j); if (l && l.some((d) => Math.hypot(d.x - x, (d.y - y) * 2) < r)) { gone.add(o); break; } } }
+  // (nor does a loose thing lie under a house: a cartload or a heap of sacks set down where a wall now stands)
+  const UNDER = { cart: 9, cartload: 9, handcart: 6, barrels: 4, crates: 4, goods: 4, woodpile: 6, logpile: 8, haystack: 7, trough: 5, sacks: 4, baskets: 3, stump: 3, debris: 4, bench: 4, stall: 10, pots: 3 };
+  const fg = new Map(); for (const o of world.objects) { if (o.type !== "building" || o.id === "mine" || o.id === "dock" || o.id === "keep") continue; let b; try { b = footBox(o); } catch (e) { continue; }
+    const c = ISO((b.u0 + b.u1) / 2, (b.v0 + b.v1) / 2), k = Math.floor(c.x / 128) * 65536 + Math.floor(c.y / 128); let l = fg.get(k); if (!l) fg.set(k, l = []); l.push(b); }
+  for (const o of world.objects) { if (o.type !== "prop" || o.yard || UNDER[o.kind] == null) continue; const x = o.px ?? o.x, y = o.py ?? o.y, m = UNDER[o.kind] * 0.7 - 2, c = UVOF({ x, y });
+    for (let i = Math.floor(x / 128) - 1; i <= Math.floor(x / 128) + 1 && !gone.has(o); i++) for (let j = Math.floor(y / 128) - 1; j <= Math.floor(y / 128) + 1; j++) { const l = fg.get(i * 65536 + j); if (l && l.some((b) => c.u > b.u0 - m && c.u < b.u1 + m && c.v > b.v0 - m && c.v < b.v1 + m)) { gone.add(o); break; } } }
+  if (gone.size) { world.objects = world.objects.filter((o) => !gone.has(o)); world._solids = null; world._doorProps = gone.size; }
+}
 function clearVerges(world) {
   const C = 96, grid = new Map();
   for (const en of world.ground.paths) { if (en[1] < 7) continue; const hw = pathHalf(en), P = en[0];
@@ -7522,7 +7562,7 @@ function roundHouses(P) {
   let F = world._feetIdx;
   if (!F) { F = world._feetIdx = new Map();
     for (const o of world.objects) { if (o.type !== "building" || o.id === "mine" || o.id === "dock") continue; let b; try { b = footBox(o); } catch (e) { continue; }
-      const ring = (m) => [ISO(b.u0 - m, b.v0 - m), ISO(b.u1 + m, b.v0 - m), ISO(b.u1 + m, b.v1 + m), ISO(b.u0 - m, b.v1 + m)], q = ring(-1.5), f = { q, Q: ring(3.5), x0: Math.min(q[0].x, q[3].x), x1: Math.max(q[1].x, q[2].x), y0: q[0].y, y1: q[2].y };
+      const ring = (m) => [ISO(b.u0 - m, b.v0 - m), ISO(b.u1 + m, b.v0 - m), ISO(b.u1 + m, b.v1 + m), ISO(b.u0 - m, b.v1 + m)], q = ring(-1.5), dp = o.graph && o.door != null && o.graph.pts[o.door] ? o.graph.pts[o.door] : null, f = { q, Q: ring(3.5), x0: Math.min(q[0].x, q[3].x), x1: Math.max(q[1].x, q[2].x), y0: q[0].y, y1: q[2].y, u0: b.u0 + 1.5, u1: b.u1 - 1.5, v0: b.v0 + 1.5, v1: b.v1 - 1.5, dp, lanes: dp ? [...(o.graph.adj[o.door] || [])].map((j) => o.graph.pts[j]) : [] };
       for (let cx = Math.floor(f.x0 / 160); cx <= Math.floor(f.x1 / 160); cx++) for (let cy = Math.floor(f.y0 / 160); cy <= Math.floor(f.y1 / 160); cy++) { const k = cx * 65536 + cy; let l = F.get(k); if (!l) F.set(k, l = []); l.push(f); } } }
   // (is p inside any building's ground but f's own)
   const inOther = (p, f) => { const l = F.get(Math.floor(p.x / 160) * 65536 + Math.floor(p.y / 160)); if (l) for (const g of l) if (g !== f && p.x > g.x0 && p.x < g.x1 && p.y > g.y0 && p.y < g.y1 && pointInPoly(p, g.q)) return true; return false; };
@@ -7551,6 +7591,39 @@ function roundHouses(P) {
   }
   return out;
 }
+// A step made good. Nobody walks over a house's ground (but in at its door, or along the lane to it) or through a thing
+// that stands in a square: whoever has stepped onto one is set back at its edge and goes along it, round the same way
+// until clear of it. True if the waypoint t itself lies in what was run into: it counts as reached at the edge.
+function stepOut(w, t, st, solids) {
+  if (!world._feetIdx) roundHouses([w, w]);
+  let hit = false;
+  if (solids) for (const o of solidsNear(w.x, w.y)) {
+    const dx = w.x - o.x, dy = (w.y - o.y) * 2, e = Math.hypot(dx, dy); if (e >= o.r) continue;
+    const ex = e > 0.01 ? dx / e : 0, ey = e > 0.01 ? dy / e : 1; w.x = o.x + ex * o.r; w.y = o.y + ey * o.r / 2;
+    if (!t) continue;
+    if (Math.hypot(t.x - o.x, (t.y - o.y) * 2) < o.r + 2) { hit = true; continue; }
+    const tx = t.x - o.x, ty = (t.y - o.y) * 2, sg = (-ey * tx + ex * ty) >= 0 ? 1 : -1; w.x += -ey * sg * st * 0.9; w.y += ex * sg * st * 0.45;
+  }
+  const l = world._feetIdx.get(Math.floor(w.x / 160) * 65536 + Math.floor(w.y / 160)); if (!l) return hit;
+  for (const g of l) {
+    if (w.x <= g.x0 || w.x >= g.x1 || w.y <= g.y0 || w.y >= g.y1) continue;
+    const c = UVOF(w); if (c.u <= g.u0 || c.u >= g.u1 || c.v <= g.v0 || c.v >= g.v1) continue;
+    if (g.dp && (Math.hypot(g.dp.x - w.x, g.dp.y - w.y) < 15 || g.lanes.some((q) => { const dx = q.x - g.dp.x, dy = q.y - g.dp.y, l2 = dx * dx + dy * dy || 1, f = Math.max(0, Math.min(1, ((w.x - g.dp.x) * dx + (w.y - g.dp.y) * dy) / l2)); return Math.hypot(w.x - g.dp.x - dx * f, w.y - g.dp.y - dy * f) < 4.5; }))) continue;
+    if (!world._xdoors) { const D = world._xdoors = []; for (const c2 of world.camps || []) if (c2.door) D.push(c2.door); for (const L of world.lodges || []) if (L.door) D.push(L.door); for (const P of world.pens || []) if (P.door) D.push(P.door); }
+    if (world._xdoors.some((d) => Math.abs(d.x - w.x) < 19 && Math.hypot(d.x - w.x, d.y - w.y) < 19)) continue;
+    // out by the nearest side; then along it: the ring runs v0 side +u, u1 side +v, v1 side -u, u0 side -v
+    const d0 = c.u - g.u0, d1 = g.u1 - c.u, d2 = c.v - g.v0, d3 = g.v1 - c.v, m = Math.min(d0, d1, d2, d3);
+    let u = c.u, v = c.v, au = 0, av = 0;
+    if (m === d2) { v = g.v0 - 0.3; au = 1; } else if (m === d1) { u = g.u1 + 0.3; av = 1; } else if (m === d3) { v = g.v1 + 0.3; au = -1; } else { u = g.u0 - 0.3; av = -1; }
+    if (t) {
+      const tc = UVOF(t);
+      if (tc.u > g.u0 && tc.u < g.u1 && tc.v > g.v0 && tc.v < g.v1) hit = true;
+      else { if (w._sl !== g) { w._sl = g; w._cw = ((tc.u - u) * au + (tc.v - v) * av) >= 0 ? 1 : -1; } u += au * w._cw * st * 0.8; v += av * w._cw * st * 0.8; }
+    }
+    const p = ISO(u, v); w.x = p.x; w.y = p.y;
+  }
+  return hit;
+}
 function inHouse(p) {   // is p on a building's ground
   if (!world._feetIdx) roundHouses([p, p]);
   const l = world._feetIdx.get(Math.floor(p.x / 160) * 65536 + Math.floor(p.y / 160)); if (l) for (const g of l) if (p.x > g.x0 - 4 && p.x < g.x1 + 4 && p.y > g.y0 - 3 && p.y < g.y1 + 3 && pointInPoly(p, g.Q)) return true; return false;
@@ -7578,6 +7651,8 @@ function gateWay(a, b) {   // the gate to go by from a to b, when the straight w
 class Villager {
   constructor(graph, carrier, seed) {
     this.g = graph; this.carrier = carrier; this.rng = rngOf(seed); this.row = this.rng.int(18);
+    if (!graph._gated) { graph._gated = true;   // (no way on foot runs through a wall but at a gate: checked once the walls stand)
+      for (let i = 0; i < graph.pts.length; i++) graph.adj[i] = graph.adj[i].filter((j) => !wallCross(graph.pts[i], graph.pts[j])); }
     this.load = this.rng() < 0.5 ? 4 : 5; this.path = []; this.anim = 0; this.flip = false; this.bob = 0;
     this.at = carrier ? graph.yard : this.rng.int(graph.pts.length);
     const p = graph.pts[this.at]; this.x = p.x; this.y = p.y; this.wait = this.rng.range(0, 2); this.pose = 0;
@@ -7600,6 +7675,7 @@ class Villager {
       const tx = t.x - o.x, ty = (t.y - o.y) * 2, sgn = (-ey * tx + ex * ty) >= 0 ? 1 : -1;   // round the side towards the way on
       this.x += -ey * sgn * step * 0.9; this.y += ex * sgn * step * 0.9 / 2;
     }
+    if (this.path.length && stepOut(this, t, step, false)) { this.path.shift(); if (!this.path.length) this.arrive(); }
     if (this.carrier) { this.pose = this.load; this.bob = Math.floor(this.anim * 6) % 2 ? 0 : -1; }
     else this.pose = Math.floor(this.anim * 5) % 2;
   }
@@ -7623,7 +7699,8 @@ class Villager {
       else if (h >= 9 && h < 17 && this.rng() < 0.25) goal = 0;   // by day, to the square
       if (goal === this.at) goal = 0;
     }
-    this.path = roundSolids(this.g.route(this.at, goal)); this.path.shift(); this.at = goal;
+    const way = this.g.route(this.at, goal); if (!way.length && goal !== this.at) { this.wait = 2; return; }   // (no way there: stays this side)
+    this.path = roundSolids(way); this.path.shift(); this.at = goal;
     if (!this.path.length) this.wait = 1;
   }
 }
@@ -9163,8 +9240,12 @@ const FAUNA_SPEED = { deer: 9, deerRun: 34, wolf: 14, wolfRun: 37, bear: 6 };
 function faunaGo(a, x, y, sp, dt) {   // a step towards (x, y); true once there
   const dx = x - a.x, dy = y - a.y, d = Math.hypot(dx, dy), st = sp * dt;
   if (d <= st) { a.x = x; a.y = y; return true; }
-  a.x += dx / d * st; a.y += dy / d * st; if (Math.abs(dx) > 0.3) a.flip = dx < 0; a.ph += dt * sp * 0.55; return false;
+  const ox = a.x, oy = a.y; a.x += dx / d * st; a.y += dy / d * st; if (Math.abs(dx) > 0.3) a.flip = dx < 0; a.ph += dt * sp * 0.55;
+  // (no beast through a wall or over a house's ground: at a wall it stops where it is, as if it were there)
+  if (wallCross(V(ox, oy), a)) { a.x = ox; a.y = oy; return true; }
+  return stepOut(a, _fgo.set(x, y), st, true);
 }
+const _fgo = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; return this; } };
 function riverAt(wt, s) { const i = Math.max(0, Math.min(wt.pts.length - 2, Math.floor(s))), f = s - i, a = wt.pts[i], b = wt.pts[i + 1]; return V(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f); }
 function faunaTick(F, dt, movers) {
   F.t += dt; F.scan -= dt;
@@ -9260,6 +9341,7 @@ function faunaTick(F, dt, movers) {
     const d = Math.sqrt(d2) || 0.01, push = Math.min(1, (1 - d) * 10 * dt), ux = d2 > 1e-4 ? nx / d : 1, uy = d2 > 1e-4 ? ny / d : 0;
     const mx = ux * L * push * 0.5, my = uy * L * 0.65 * push * 0.5, ah = a.hold ? 0 : 1, bh = b.hold ? 0 : 1;
     a.x -= mx * ah * (bh ? 1 : 2); a.y -= my * ah * (bh ? 1 : 2); b.x += mx * bh * (ah ? 1 : 2); b.y += my * bh * (ah ? 1 : 2);
+    stepOut(a, null, 0, false); stepOut(b, null, 0, false);   // (jostled, but not into the barn)
   }
   for (const a of F.stock || []) {   // and none pushed out through its pen's fence
     const P = a.pen; if (!P || a.dog || a.state === "drove" || (P.kind === "fold" && P.out)) continue;
@@ -9522,7 +9604,7 @@ function jobsFor(world) {
       const mouth = V(mine.x, mine.y + 6), nn = nearNode(g, mouth);
       for (let k = 0; k < 2 + (st.size > 12 ? 1 : 0); k++) mk("miner", st, { mouth, nn, home: homes[R.int(homes.length)], drop: smithy ? doorOf(smithy) : null, wait: 3 + k * 14 });
     }
-    if (tavern) { const tn = doorOf(tavern), d = g.pts[tn]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { let a = R.range(0, 6.3), r = R.range(6, 18); const free = (q) => !solidsNear(q.x, q.y).some((sd) => Math.hypot(q.x - sd.x, (q.y - sd.y) * 2) < sd.r + 3); for (let t = 0; t < 12 && !free(V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45)); t++) { a += 0.9; r = 6 + (r + 5) % 16; }
+    if (tavern) { const tn = doorOf(tavern), d = g.pts[tn]; for (let k = 0; k < 3 + Math.min(3, Math.floor(st.size / 6)); k++) { let a = R.range(0, 6.3), r = R.range(6, 18); const free = (q) => !solidsNear(q.x, q.y).some((sd) => Math.hypot(q.x - sd.x, (q.y - sd.y) * 2) < sd.r + 3) && !inHouse(q); for (let t = 0; t < 24 && !free(V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45)); t++) { a += 0.9; r = 6 + (r + 5) % 16; }
       mk("reveller", st, { tav: d, tn, homes, spot: V(d.x + Math.cos(a) * r, d.y + 3 + Math.sin(a) * r * 0.45), ph: R.range(0, 6), row: R.int(18) % 6, body: R.int(3), k }); } }
   }
   return J;
@@ -9557,7 +9639,7 @@ function idlersTick(world, dt, view) {
     for (const f of sq.folk) {
       if (f.path.length) {   // strolling
         const t = f.path[0], d = Math.hypot(t.x - f.x, t.y - f.y), st = 13 * dt;
-        if (d <= st) { f.x = t.x; f.y = t.y; f.path.shift(); } else { f.x += (t.x - f.x) / d * st; f.y += (t.y - f.y) / d * st; if (Math.abs(t.x - f.x) > 0.4) f.flip = t.x < f.x; f.anim += dt; }
+        if (d <= st) { f.x = t.x; f.y = t.y; f.path.shift(); } else { f.x += (t.x - f.x) / d * st; f.y += (t.y - f.y) / d * st; if (Math.abs(t.x - f.x) > 0.4) f.flip = t.x < f.x; f.anim += dt; if (stepOut(f, t, st, true)) f.path.shift(); }
         if (f.path.length) continue;
         f.walk = false;
         if (f.goal === "sit") { f.pose = 2; f.t = 14 + R() * 30; }
@@ -9624,7 +9706,13 @@ function jobGo(w, dt, sp) {   // along w.path; true once at its end
     }
     const d = Math.hypot(t.x - w.x, t.y - w.y), s = sp * dt;
     if (d <= s) { w.x = t.x; w.y = t.y; w.path.shift(); continue; }
-    w.x += (t.x - w.x) / d * s; w.y += (t.y - w.y) / d * s; if (Math.abs(t.x - w.x) > 0.3) w.flip = t.x < w.x; w.anim += dt; return false;
+    const ox = w.x, oy = w.y; w.x += (t.x - w.x) / d * s; w.y += (t.y - w.y) / d * s; if (Math.abs(t.x - w.x) > 0.3) w.flip = t.x < w.x; w.anim += dt;
+    if (wallCross(V(ox, oy), w)) {   // (a wall after all: back a step, and by the gate, or not that way at all)
+      w.x = ox; w.y = oy; const gq = gateWay(V(ox, oy), t);
+      if (gq && dist(gq, w) > 12 && !(w._gq && dist(w._gq, gq) < 1)) { const q = V(gq.x, gq.y); q.ok = true; w._gq = q; w.path.unshift(q); } else w.path.shift();
+      return false; }
+    if (stepOut(w, t, s, true)) { w.path.shift(); continue; }
+    return false;
   }
   return true;
 }
