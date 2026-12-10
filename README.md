@@ -117,6 +117,8 @@ start it again.
   If Tailscale isn't connected yet when the server starts, it waits and starts listening once it connects. For HTTPS,
   leave the server as it is and run `tailscale serve --bg 8770` for `https://<this-machine>.<tailnet>.ts.net/`
   (HTTPS certificates must be turned on in the Tailscale admin console; `tailscale serve reset` stops it).
+- `--trust-proxy` counts wrong passwords by the address a local proxy (such as `tailscale serve`) passes on, rather
+  than all proxied visitors together. Use it only when such a proxy is in front of the server.
 - `--lan` opens it to every device on your local network (`http://<your-mac>.local:8770/`). Anyone on that network can
   then see your project names and session counts, and over plain `http://` a password travels unencrypted, so prefer
   `--tailscale`.
