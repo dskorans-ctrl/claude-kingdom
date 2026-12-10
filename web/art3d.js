@@ -2104,12 +2104,11 @@ const A3 = (() => {
       m.box(-R, R, -R, -R + 0.8, fl + 0.5, bw, DK, W); m.box(-R, -R + 0.8, -R, R, fl + 0.5, bw, DK, W);       // the breastwork: the far sides seen from within, the near ones from without
       m.box(-R, R, R - 0.8, R, fl + 0.5, bw, PL, W); m.box(R - 0.8, R, -R, R, fl + 0.5, bw, PL, W);
       for (const [a, b] of legs) m.sbox(a * (R - 0.6) - 0.6, a * (R - 0.6) + 0.6, b * (R - 0.6) - 0.6, b * (R - 0.6) + 0.6, fl + 0.5, top + 0.4, BR, null);
-      m.flag(0, 0, top + 10.5, 9, 0.8);
       m.pyramid(-R, R, -R, R, top, 12, { k: "thatch" }, 2.5);   // (thatched, as it was: the pale cap is what picks the towers out along a dark palisade)
       for (const du of [-1.6, 1.6]) limb(m, [du - 2.5, R + 3.2, 0], [du - 2.5, R + 0.5, fl + 0.4], 0.6, BR);                                // the ladder
       for (let z = 2.2; z < fl; z += 2.6) m.sbox(-4.1, -0.9, R + 3.2 - 2.7 * z / fl - 0.2, R + 3.2 - 2.7 * z / fl + 0.2, z, z + 0.45, BR, null);
     } else if (tall === 2) {   // a great tower: round, its fighting top corbelled out and crenellated
-      crownTower(m, 0, 0, 8.6, 0, 56, { k: "stone", c: [156, 149, 133] }, 13, 0.95);
+      crownTower(m, 0, 0, 8.6, 0, 56, { k: "stone", c: [156, 149, 133] }, 0);
     } else {   // a round stone tower with a conical roof
       const r = 8.5, top = tall ? 46 : 36, sc = [150, 142, 126];
       m.prism(0, 0, r + 1.8, r + 0.2, 0, 6, 12, { k: "stone", c: mul(sc, 0.82) });             // a battered base
@@ -2117,7 +2116,6 @@ const A3 = (() => {
       m.prism(0, 0, r * 0.97, r * 0.97, top - 6, top - 4.8, 12, { k: "stone", c: mul(sc, 0.75) });
       m.prism(0, 0, r + 1.4, r + 1.4, top - 3, top + 3, 12, { k: "stone", c: C.dstone });   // the corbelled fighting gallery
       m.cone(0, 0, r + 2.4, top + 3, tall ? 24 : 18, 12, tall ? { k: "slate", c: [92, 92, 98] } : { k: "slate", c: [120, 72, 58] });
-      m.flag(0, 0, top + 3 + (tall ? 24 : 18) - 1.5, 10, 0.85);
     }
     m.anchor = [0, 0];
     return m;

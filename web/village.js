@@ -8245,8 +8245,8 @@ function drawGreen(g, o, sp, x, y, img = sp.c, ox = sp.ox, oy = sp.oy, w = sp.w,
   if (k === 1 && !fx) { g.drawImage(img, x + ox, y + oy, w, h); return; }
   g.save(); g.translate(x, y); g.scale(fx ? -k : k, k); g.drawImage(img, ox, oy, w, h); g.restore();
 }
-// ---- the pennants of a walled town: one on every tower, gatehouse and keep tower (from the poles their models carry),
-// and one on every third length of wall, on a pole of its own on the wall-walk. Found once for a world; flown every
+// ---- the pennants of a walled town: one on each gatehouse and on the keep (from the poles their models carry); none on
+// the wall towers or the wall-walks, so a town flies a handful, not dozens. Found once for a world; flown every
 // frame, in the town's colours, streaming downwind (to the right, as the smoke drifts) and harder in a storm.
 const WALL_WALK = { wood: 20, stone: 24, fort: 33 };
 function tagPennants(W) {
@@ -8257,12 +8257,11 @@ function tagPennants(W) {
     const k = Math.floor(o.x / G) * 8192 + Math.floor(o.y / G); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(o);
     const i = cnt.get(o.town) | 0; cnt.set(o.town, i + 1);
     o.pt = o.town; o.pf = null;
-    if (i % 3 === 1 && Math.abs(o.pb.x - o.pa.x) + Math.abs(o.pb.y - o.pa.y) > 9) { o.pf = [[(o.pa.x + o.pb.x) / 2, (o.pa.y + o.pb.y) / 2 - (WALL_WALK[o.kind] || 24) - 10, 0.72]]; list.push(o); }
   }
   for (const o of W.objects) {
-    if (o.type !== "tower" && o.type !== "gatehouse" && !(o.type === "building" && o.id === "keep")) continue;
+    if (o.type !== "gatehouse" && !(o.type === "building" && o.id === "keep")) continue;
     let t = o.type === "building" ? o.town : null;
-    if (t == null) {   // a tower is its nearest wall's town's
+    if (t == null) {   // a gatehouse is its nearest wall's town's
       let bd = 70 * 70; const gx = Math.floor(o.x / G), gy = Math.floor(o.y / G);
       for (let i = gx - 1; i <= gx + 1; i++) for (let j = gy - 1; j <= gy + 1; j++) for (const w of grid.get(i * 8192 + j) || []) { const d = (w.x - o.x) ** 2 + (w.y - o.y) ** 2; if (d < bd) { bd = d; t = w.town; } }
     }
