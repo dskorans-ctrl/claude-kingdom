@@ -7,13 +7,18 @@ Serves web/index.html, the art kit in assets/, and the live activity feed at
   python3 web/serve.py                 # http://127.0.0.1:8770
   python3 web/serve.py --port 9000
   python3 web/serve.py --lan           # also reachable from other devices on your network
+  python3 web/serve.py --tailscale     # also reachable from your own devices on your tailnet (and nowhere else)
 
 / shows the pictures that web/render.mjs keeps of the village (nothing to build on the device); /live is the full page.
 """
 import argparse
 import http.client
+import ipaddress
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -267,16 +272,92 @@ def collector_loop():
         time.sleep(max(1.0, COLLECT_EVERY - (time.time() - t)))
 
 
+TAILSCALE_CLI = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale")
+TAILNET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _tailscale(*args):
+    """Run the Tailscale CLI, wherever it is installed; None if it isn't or it fails."""
+    for c in TAILSCALE_CLI:
+        exe = shutil.which(c) or (c if os.path.isfile(c) and os.access(c, os.X_OK) else None)
+        if not exe:
+            continue
+        try:
+            r = subprocess.run([exe, *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            return r.stdout
+    return None
+
+
+def tailnet_address():
+    """This machine's Tailscale IPv4 address (100.64.0.0/10), or None while Tailscale is not up."""
+    out = _tailscale("ip", "-4")
+    cands = (out or "").split()
+    if not cands:  # no CLI on the PATH: look for the address on the network interfaces
+        try:
+            cands = re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5).stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            cands = []
+    for a in cands:
+        try:
+            if ipaddress.ip_address(a) in TAILNET:
+                return a
+        except ValueError:
+            pass
+    return None
+
+
+def tailnet_name():
+    """This machine's MagicDNS name (e.g. my-mac.tail1234.ts.net), if Tailscale can tell us."""
+    try:
+        return (json.loads(_tailscale("status", "--json") or "{}").get("Self") or {}).get("DNSName", "").rstrip(".") or None
+    except ValueError:
+        return None
+
+
+def serve_tailnet(port):
+    """Listen on this machine's Tailscale address as well, so only devices on your tailnet can reach it. Tailscale
+    may come up after the server starts (at login, say), so keep looking for the address; if it changes, follow it."""
+    srv, bound = None, None
+    while True:
+        ip = tailnet_address()
+        if ip != bound:
+            if srv:
+                srv.shutdown(); srv.server_close(); srv = None
+                print("Tailscale address gone; no longer listening on the tailnet", flush=True)
+            if ip:
+                try:
+                    srv = ThreadingHTTPServer((ip, port), Handler)
+                except OSError as e:
+                    print(f"Tailscale: could not listen on {ip}:{port}: {e}", file=sys.stderr, flush=True)
+                    ip = None
+                else:
+                    threading.Thread(target=srv.serve_forever, daemon=True).start()
+                    name = tailnet_name()
+                    print(f"Kingdom Village on your tailnet: http://{ip}:{port}/" + (f" or http://{name}:{port}/" if name else ""), flush=True)
+            bound = ip
+        elif not ip and bound is None and not getattr(serve_tailnet, "warned", False):
+            serve_tailnet.warned = True
+            print("Tailscale isn't connected yet; waiting for it (the page still works on this machine)", flush=True)
+        time.sleep(15)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--lan", action="store_true", help="listen on all interfaces, not just this Mac")
+    ap.add_argument("--tailscale", action="store_true",
+                    help="also listen on this machine's Tailscale address, for your own devices on your tailnet only")
     args = ap.parse_args()
     mark_fresh_install()
     threading.Thread(target=collector_loop, daemon=True).start()
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     srv = ThreadingHTTPServer((host, args.port), Handler)
     print(f"Kingdom Village: http://127.0.0.1:{args.port}/", flush=True)
+    if args.tailscale and not args.lan:  # (--lan already listens on every interface, the tailnet's included)
+        threading.Thread(target=serve_tailnet, args=(args.port,), daemon=True).start()
     srv.serve_forever()
 
 

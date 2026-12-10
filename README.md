@@ -87,6 +87,17 @@ seconds, so villages update live while you work in Claude Code.
 - `--port 9000` changes the port.
 - `--lan` opens it to other devices on your network, for example your phone on the same Wi-Fi (`http://<your-mac>.local:8770/`).
   Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this machine.
+- `--tailscale` also opens it to your own devices on your [Tailscale](https://tailscale.com) network (tailnet), from
+  anywhere, and to no one else: it listens on this machine's Tailscale address as well as on this machine. Install
+  Tailscale on this machine and on your phone or laptop, sign both in to the same account, then open
+  `http://<this-machine>:8770/` (its MagicDNS name, e.g. `http://my-mac.tail1234.ts.net:8770/`, or its `100.x.y.z`
+  address; the server prints both). If Tailscale isn't connected yet when the server starts (at login, say), it waits
+  for it and starts listening once it connects. Tailscale's access rules decide which of your devices get in.
+  - For HTTPS instead, leave the server as it is and let Tailscale pass it on: `tailscale serve --bg 8770` gives
+    `https://<this-machine>.<tailnet>.ts.net/` (HTTPS certificates must be turned on in the Tailscale admin console).
+    `tailscale serve reset` stops it.
+  - To start it with `--tailscale` at login, add `<string>--tailscale</string>` after the `serve.py` line in the
+    launchd template below before installing it.
 - `#v=<project key>` in the URL opens a town directly. The key is the folder name under `~/.claude/projects/`.
   `#p=1` opens a province (see [Provinces](#provinces)); the address keeps both up to date as you move.
 - `?season=summer&hour=21.5` forces a season or time. `?season=winter>spring&tday=2` holds a day of the turn between
