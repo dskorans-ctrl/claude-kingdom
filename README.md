@@ -1,19 +1,12 @@
 # Kingdom of Claude
 
-A medieval kingdom that grows from your own Claude Code activity. Every Claude Code project you work in
-becomes its **own village**, and the kingdom map shows them all, sized by activity. Click one to enter it.
+A medieval kingdom that grows out of your Claude Code work. Every project you work on becomes a village, and the more
+you work on it, the bigger it grows: a campfire becomes a hamlet, a walled town and finally a great city with a
+cathedral and a castle. People walk the streets, carts travel between towns, and the seasons, weather and time of day
+change with the real world. Leave it open beside you and watch your kingdom grow as you work.
 
-It reads only metadata from your local `~/.claude/projects` logs (see below). Nothing is sent anywhere:
-the page is served from your own machine. A fresh clone starts empty and fills in from your sessions.
-
-- **Buildings** grow from each project's history. Every session adds a house (up to 28), and houses grow from huts to
-  cottages to townhouses as tokens per session rise. A tavern appears at 150 assistant turns, and a workshop for every
-  40 subagent runs. Tokens bring the rest: a chapel at 20M that grows into a cathedral, trades, a town hall, walls, a
-  keep and, for the biggest cities, guild halls, parks and fountains (see [The web kingdom](#the-web-kingdom)).
-- **People** fill every town, more of them in bigger ones. A town with a live session (active in the last 5 minutes)
-  gets busier, and builders carry timber and stone to whatever is going up, more of them for each live subagent.
-- **Layout** is seeded by the project's folder name, so a town looks the same on every run and never moves as it grows.
-- **Season** follows today's date, **day and night** follow your local clock, and the weather changes every three hours.
+It runs on your own computer and only counts your activity (sessions and how much work was done). It never reads or
+copies what you or Claude wrote, and nothing is sent anywhere.
 
 ## Gallery
 
@@ -61,9 +54,25 @@ The kingdom map, zoomed out:
   </tr>
 </table>
 
-## Quick start (browser)
+## What you'll see
 
-Needs Python 3 and nothing else.
+- **A village for every project.** Each project gets its own town, laid out once and always the same; it never moves
+  as it grows. Every session adds a house, and busier projects grow churches, taverns, workshops, town halls, walls,
+  a keep, parks and fountains.
+- **Every town is different.** Several street plans, plus port, river and mountain towns. Walls grow from a timber
+  palisade to stone to a second ring, and a port grows from a jetty to a harbour with a lighthouse.
+- **It's alive.** Townsfolk go about their day, crowds fill the market square, merchants and carts travel between
+  towns, and woodcutters, miners and herders work the country. A town you're working in right now gets busier, with
+  builders putting up its next building.
+- **One land that fills up.** Mountains, rivers, roads and bridges stay put. Towns settle across the land in the order
+  you started them, and when a province is full a new one opens beside it.
+- **Seasons, weather and time.** The season follows today's date and the light follows your clock: rain, storms,
+  snow and morning mist come and go, and at night windows and lamps light up.
+- **Pennants** in a colour you choose fly over each walled town.
+
+## Getting started
+
+You need Python 3 (already on a Mac). Download it and start it:
 
 ```bash
 git clone <this repo> kingdom-of-claude && cd kingdom-of-claude
@@ -73,72 +82,72 @@ git clone <this repo> kingdom-of-claude && cd kingdom-of-claude
 python3 web/serve.py
 ```
 
-Open **http://127.0.0.1:8770/**. On a fresh download the page first asks you to found your kingdom: give it a name,
-pick the AI services it counts (Claude Code, Codex CLI, Gemini CLI, or a local model writing JSON lines to
-`~/.kingdom-of-claude/local/`; one for a kingdom of that service alone, several to count them all together), and choose
-whether to use your prior sessions (the kingdom builds up from them over a minute and a half, then keeps growing) or
-only new sessions (it starts as blank land). The gear's **Kingdom** buttons found another kingdom later, or edit the
-current one to rename it or connect another service, again with prior or new sessions. The box beside the gear
-switches between kingdoms. Only counts are read, never what was said.
+Then open **http://127.0.0.1:8770/**. The first time, you found your kingdom: give it a name, pick what it counts
+(Claude Code, and optionally Codex CLI, Gemini CLI or a local model), and choose whether to build it from your past
+sessions or start from empty land. The first load takes about 20 seconds while the land is drawn; later loads are
+quicker.
 
-The server runs the collector every 15 seconds, and the page checks the feed every 3 seconds (a tiny "not
-changed" reply when nothing has), so villages update live while you work in Claude Code. Local projects are read
-every pass; other machines (see below) once a minute over one kept SSH connection.
+**Getting around:** drag to move, scroll or pinch to zoom, and click a town to go into it. Esc takes you back to the
+map. The gear in the top left has the settings: how the seasons, time of day and weather behave, other kingdoms,
+and an optional password.
+
+## On your phone or other computers
+
+By default only the computer running it can open the page. To see it on your own phone or laptop from anywhere, the
+safest way is [Tailscale](https://tailscale.com) (free for personal use): install it on both, sign in to the same
+account, and start the server with:
+
+```bash
+python3 web/serve.py --tailscale
+```
+
+Then open the address it prints on your phone. Only your own devices can reach it.
+
+You can also add a **password** under the gear → **Password**. Every device then has to sign in. The first password
+must be set on the computer that runs the server. If you forget it, stop the server, delete `data/auth.json` and
+start it again.
+
+## Technical details
+
+### Server options
 
 - `--port 9000` changes the port.
-- `--lan` opens it to other devices on your network, for example your phone on the same Wi-Fi (`http://<your-mac>.local:8770/`).
-  Anyone on that network can then see your project names and session counts. Without `--lan` it only answers on this
-  machine. To reach it from your own devices, `--tailscale` (below) is the safer choice: it stays off your local
-  network. Either way, a password (below) keeps everyone else out.
-- `--tailscale` also opens it to your own devices on your [Tailscale](https://tailscale.com) network (tailnet), from
-  anywhere, and to no one else: it listens on this machine's Tailscale address as well as on this machine. Install
-  Tailscale on this machine and on your phone or laptop, sign both in to the same account, then open
-  `http://<this-machine>:8770/` (its MagicDNS name, e.g. `http://my-mac.tail1234.ts.net:8770/`, or its `100.x.y.z`
-  address; the server prints both). If Tailscale isn't connected yet when the server starts (at login, say), it waits
-  for it and starts listening once it connects. Tailscale's access rules decide which of your devices get in.
-  - For HTTPS instead, leave the server as it is and let Tailscale pass it on: `tailscale serve --bg 8770` gives
-    `https://<this-machine>.<tailnet>.ts.net/` (HTTPS certificates must be turned on in the Tailscale admin console).
-    `tailscale serve reset` stops it.
-  - To start it with `--tailscale` at login, add `<string>--tailscale</string>` after the `serve.py` line in the
-    launchd template below before installing it.
-- `--allow-host NAME` lets the page be opened under a name the server does not know, such as a router's name for
-  the machine or a reverse proxy. The server only answers requests addressed to its own names, and only takes
-  changes from its own page, so other websites cannot reach it through your browser.
-- **Password (optional).** Settings (the gear) → **Password** → "Protect this page with a password". Once set, every
-  device that opens the page, this one included, must sign in; "Keep me signed in" lasts 30 days. The first password
-  can only be set on the machine that runs the server (open `http://127.0.0.1:8770/` there); after that it can be
-  changed or removed from any signed-in device with the current password. The server keeps only a salted hash, in
-  `data/auth.json`, and ten wrong passwords lock that device out for a minute. The picture service on the same
-  machine needs no password: it uses a local key in `data/auth-local.token`. Over plain `http://` (as with `--lan`)
-  the password and sign-in travel unencrypted across your network; with Tailscale they are encrypted by the tailnet,
-  and `tailscale serve` adds HTTPS. **Lost the password?** Stop the server,
-  delete `data/auth.json`, and start it again.
-- `#v=<project key>` in the URL opens a town directly. The key is the folder name under `~/.claude/projects/`.
-  `#p=1` opens a province (see [Provinces](#provinces)); the address keeps both up to date as you move.
-- `?season=summer&hour=21.5` forces a season or time. `?season=winter>spring&tday=2` holds a day of the turn between
-  two seasons (`tday` 1 to 3; 0 and 4 are the old and the new season whole). F5 locks the next season and F6 steps
-  through the times of day.
-- `?weather=clear|wet|storm`, `?snow=0..1` and `?fog=0..1` hold the weather, the depth of fresh snow and the morning mist.
-- The **gear** (top left) opens the settings, kept on each device: seasons match the real month, change daily or weekly,
-  or stay locked on one; the day matches the real time, runs a full day and night every 90 minutes, or stays locked on
-  morning, day, evening or night; the weather changes by itself or stays clear, wet or stormy.
-- `?zoom=1.3&cx=1354&cy=1000&ui=0` fixes the camera and hides the panels, for repeatable screenshots.
-- **Painted art.** Ground, crops, cobbles, roof tiles, walls, trees and animals use tileable textures and cutouts
-  in `assets/gen/`, in a painted style (each as a `.webp`, with a `.png` beside it for a browser that cannot read
-  WebP). Without those files the page falls back to its code-drawn art.
+- `--tailscale` listens on this machine's Tailscale address as well as on this machine. Open `http://<this-machine>:8770/`
+  (its MagicDNS name, e.g. `http://my-mac.tail1234.ts.net:8770/`, or its `100.x.y.z` address; the server prints both).
+  If Tailscale isn't connected yet when the server starts, it waits and starts listening once it connects. For HTTPS,
+  leave the server as it is and run `tailscale serve --bg 8770` for `https://<this-machine>.<tailnet>.ts.net/`
+  (HTTPS certificates must be turned on in the Tailscale admin console; `tailscale serve reset` stops it).
+- `--lan` opens it to every device on your local network (`http://<your-mac>.local:8770/`). Anyone on that network can
+  then see your project names and session counts, and over plain `http://` a password travels unencrypted, so prefer
+  `--tailscale`.
+- `--allow-host NAME` lets the page be opened under a name the server does not know (a router's name for the machine,
+  a reverse proxy). The server only answers requests addressed to its own names and only takes changes from its own
+  page, so other websites cannot reach it through your browser.
 
-Controls: drag to pan, scroll or pinch to zoom, arrow keys to pan, PageUp and PageDown to change province. It is all
-one map: zoom in on a town (or click it) to come into the town itself, and press Esc or **Kingdom map** to zoom back out.
+**Password.** The server keeps only a salted hash, in `data/auth.json`. Sign-ins last until the browser closes, or 30
+days with "Keep me signed in"; changing or removing the password needs the current one and signs every device out.
+Ten wrong tries lock that device out for a minute. The picture service needs no password: it uses a local key in
+`data/auth-local.token`.
 
-### Loading
+### Address options
 
-The page builds the whole scene on your device behind a loading screen (surveying, painting the ground, raising the
-houses, planting the woods, lighting the lamps), which stays up until the first frames are drawn. On a recent Mac the
-first load takes roughly 20 seconds and a later load roughly 12. The difference is the ground: once painted it is kept
-in the browser (IndexedDB), square by square, and only squares that changed are painted again. The land itself (its
-mountains, rivers and town plots) and each town's size are worked out once and kept in the browser's local storage.
-A first visit downloads about 4 MB of pictures, only the current season's trees among them. The half of the map
-beyond the mountains, and the close-up detail, load in the background after the map is on show.
+- `#v=<project key>` opens a town (the key is the folder name under `~/.claude/projects/`); `#p=1` opens a province.
+  The address keeps both up to date as you move.
+- `?season=summer&hour=21.5` forces a season or time; `?season=winter>spring&tday=2` holds a day of the turn between
+  two seasons (`tday` 1 to 3). F5 locks the next season and F6 steps through the times of day.
+- `?weather=clear|wet|storm`, `?snow=0..1` and `?fog=0..1` hold the weather, snow depth and morning mist.
+- `?zoom=1.3&cx=1354&cy=1000&ui=0` fixes the camera and hides the panels, for screenshots.
+- Keys: arrow keys pan, PageUp and PageDown change province.
+
+### How it updates and loads
+
+The server runs the collector every 15 seconds and the page checks for news every 3 seconds, so towns update live.
+Other machines (see `remotes` below) are polled once a minute over one kept SSH connection.
+
+The page builds the whole scene on your device behind a loading screen. Painted ground is kept in the browser
+(IndexedDB) square by square, and the land and each town's size in local storage, so later loads only redraw what
+changed. A first visit downloads about 4 MB of pictures (WebP, with PNG beside them), only the current season's trees
+among them. The far half of the map and the close-up detail load in the background.
 
 ### Start at login (macOS, optional)
 
@@ -148,7 +157,8 @@ beyond the mountains, and the close-up detail, load in the background after the 
 sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__PYTHON__#$(command -v python3)#g" web/com.kingdomofclaude.web.plist > ~/Library/LaunchAgents/com.kingdomofclaude.web.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomofclaude.web.plist
 ```
 
-The log is `~/Library/Logs/kingdom-of-claude-web.log`. To turn it off:
+To start it with `--tailscale`, add `<string>--tailscale</string>` after the `serve.py` line in the template
+before installing it. The log is `~/Library/Logs/kingdom-of-claude-web.log`. To turn it off:
 
 ```bash
 launchctl bootout gui/$(id -u)/com.kingdomofclaude.web && rm ~/Library/LaunchAgents/com.kingdomofclaude.web.plist
@@ -156,7 +166,7 @@ launchctl bootout gui/$(id -u)/com.kingdomofclaude.web && rm ~/Library/LaunchAge
 
 ### Pictures for other devices (optional)
 
-The front address opens the full page, which builds the whole scene on each device (see [Loading](#loading)). For
+The front address opens the full page, which builds the whole scene on each device (see [How it updates and loads](#how-it-updates-and-loads)). For
 devices that should just look, run the picture service on the machine that serves the site. It keeps the kingdom
 loaded in a hidden Chrome and saves pictures to `data/view/`: the whole map whenever it changes (checked every 15 seconds), the map in squares at
 half size every 10 minutes, and each town at full size (every minute while it has live work, else every 20 minutes or
@@ -181,7 +191,7 @@ sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v n
 Idle it uses a few percent of a core and about 1 GB of memory. In the pictures, people, smoke and water only move
 when a new picture arrives. Its log is `~/Library/Logs/kingdom-of-claude-render.log`.
 
-## What the collector reads (metadata only)
+### What the collector reads (metadata only)
 
 `collector/collect.py` scans `~/.claude/projects/*/**.jsonl`. From each line it reads only `type`, `timestamp`,
 `isSidechain`, `cwd` (the working folder, to tell which project a session belongs to), the message's id, the token
@@ -201,7 +211,7 @@ every 5 minutes, the last 100). All of `data/` is git-ignored: never commit it.
 
 Run it by hand with `python3 collector/collect.py` (once) or `python3 collector/collect.py --loop 15`.
 
-## Configure (`config/projects.json`)
+### Configure (`config/projects.json`)
 
 Keys are folder names under `~/.claude/projects/` (your project's path with every non-alphanumeric character as `-`).
 
@@ -223,29 +233,7 @@ Keys are folder names under `~/.claude/projects/` (your project's path with ever
 The next collector run (within 15 s) picks up changes. Start from the blank `config/projects.example.json`:
 copy it to `config/projects.json`, which git ignores, since it holds your own project names.
 
-## The web kingdom
-
-- **Towns grow with your tokens.** A campfire becomes a hamlet, a village, a walled town and finally a great city,
-  with a church that grows into a cathedral, a town hall, trades, parks, guild halls and fountains along the way.
-  The info panel shows what the next milestones bring. Each town is planned once as it will be fully grown, so
-  nothing moves as it grows.
-- **Every town is different.** Five street plans, plus port, river and mountain towns. Walls go from a timber
-  palisade to stone to a second outer ring, and a keep grows from a building site into a castle on its rock. Ports
-  grow from a jetty to a harbour with a great lighthouse.
-- **Pennants** fly from each walled town's gatehouses and keep, in a colour you pick in its info panel.
-- **One fixed land.** Mountains, rivers and sea never move. Towns settle oldest first, the south first and then the
-  north beyond the mountain passes. When a province is full, the next one opens beside it, with arrows to travel
-  between them.
-- **Roads and rivers.** Roads run gate to gate and cross rivers on bridges. Rivers gather their tributaries on the
-  way to the sea. Forest, farms and homesteads fill the country in between.
-- **People.** Townsfolk go about their day, crowds mill round the square, merchants and carts travel between towns,
-  and woodcutters, miners, hunters and herders work. A town with a live session gets busier, with builders raising
-  its next building in scaffolding.
-- **Seasons, weather and time.** Seasons blend over a few days, weather changes every few hours (rain, storms,
-  snow, morning mist), shadows follow the sun, and at night windows, lamps and campfires light up.
-- **Look.** Every building, tree and prop is a small 3D model drawn in the page itself, over hand-painted ground.
-
-## Files
+### Files
 
 - `web/`: the browser version: `serve.py`, `index.html`, `village.js` (world, layout, ground, rendering) and `art3d.js`
   (the 3D art kit); `auth.js` is the optional password's settings and sign-out; `render.mjs` and `view.html` are the
@@ -255,7 +243,7 @@ copy it to `config/projects.json`, which git ignores, since it holds your own pr
 - `data/`: generated feed, offsets, kingdoms and pictures (git-ignored).
 - `assets/`: the painted textures, trees, animals and props in `assets/gen/`, and the villager sprite sheet.
 
-## Contributing
+### Contributing
 
 Fork it, point it at your own Claude Code history and build. Before you push, check that `data/` holds no
 generated files and that `config/projects.json` and any screenshots don't show project names you'd rather keep private.
