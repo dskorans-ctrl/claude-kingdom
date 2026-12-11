@@ -2618,10 +2618,63 @@ function layoutTown(plan, seed, opts) {
     line((v) => H(v), "h", -1500, 1500);
     if (ringUp) line((t) => ringP(t), "ring", -Math.PI * RR, Math.PI * RR - 20);
   }
+  // ---- a gate faces down its street: where the wall would stand at a slant across the street, it turns at the gate's
+  // two towers to cross the street square, and takes up its old line again beyond them (a corner of the wall standing
+  // in the gateway gives way to them). No house, yard, street or lane is left nearer the wall than it was: where one
+  // stands in the way the gateway is set a little way out along its street, the wall drawn out to it. The country
+  // round about is still laid out for the wall's first line (polyRaw).
+  const polyRaw = poly, outerRaw = outer;
+  const squareGate = (pl, f, s, sg) => {
+    const g = f(s), a0 = GP(f(s - sg * 16)), a1 = GP(f(s + sg * 16)), hl = Math.hypot(a1.x - a0.x, a1.y - a0.y) || 1, hx = (a1.x - a0.x) / hl, hy = (a1.y - a0.y) / hl, n = pl.length, gg = GP(g);
+    // (the stretch of wall the gate stands in: at a corner of the wall, the one that lies the squarer to the street first)
+    const near = [];
+    for (let k = 0; k < n; k++) { const A = pl[k], B = pl[(k + 1) % n]; if (segDist(g, A, B) >= 9) continue; const el = Math.hypot(B.x - A.x, (B.y - A.y) * 2) || 1; near.push([Math.abs((B.x - A.x) * hx + (B.y - A.y) * 2 * hy) / el, k]); }
+    near.sort((p, q) => p[0] - q[0]);
+    for (const [bs, i] of near) {
+    const A = pl[i], B = pl[(i + 1) % n], nb = near.length; if (A.bank || B.bank || A.jamb || B.jamb) return null;
+    const gA = GP(A), gB = GP(B), el = Math.hypot(gB.x - gA.x, gB.y - gA.y) || 1, ex = (gB.x - gA.x) / el, ey = (gB.y - gA.y) / el;
+    const den = hx * ey - hy * ex; if (Math.abs(den) < 0.15) continue;   // (the street runs along the wall: no gate could face it)
+    const tau = ((gA.x - gg.x) * ey - (gA.y - gg.y) * ex) / den, X0 = V(gg.x + hx * tau, gg.y + hy * tau);
+    if (river && polyDist(V(X0.x, X0.y / 2), river.pts) < river.w + 70) return null;
+    let tx = -hy, ty = hx; if (tx * ex + ty * ey < 0) { tx = -tx; ty = -ty; }
+    const oc = pl.concat([pl[0]]), X0s = V(X0.x, X0.y / 2), sk = Math.asin(Math.min(1, bs)), ss = Math.sin(sk);
+    // (left be where it stands within 22 degrees of square, its gateway clear of the wall's corners)
+    if (bs < 0.375 && nb < 2 && dist(A, X0s) > 30 && dist(B, X0s) > 30) return null;
+    // (square across the street where it stands, or a little way out; failing that turned as far towards square as the houses allow)
+    for (const [fr, d] of [[1, 0], [1, 10], [0.6, 0], [1, 20], [0.6, 10], [0.35, 0]]) {
+      if (fr < 1 && (nb > 1 || sk * (1 - fr) > 0.6 || sk < 0.5)) continue;
+      const ca = fr < 1 ? Math.sin((1 - fr) * sk) / ss : 0, cb = fr < 1 ? Math.sin(fr * sk) / ss : 1, vx = ca * ex + cb * tx, vy = ca * ey + cb * ty, k = 24 / Math.hypot(vx, vy / 2);
+      const X = V(X0.x + hx * d, X0.y + hy * d), Xs = V(X.x, X.y / 2), p1 = SP(V(X.x - vx * k, X.y - vy * k)), p2 = SP(V(X.x + vx * k, X.y + vy * k)); p1.jamb = p2.jamb = true;
+      const dropA = dist(A, Xs) < 44, dropB = dist(B, Xs) < 44, out = [];
+      for (let q = 0; q < n; q++) { if (!(q === i && dropA) && !(q === (i + 1) % n && dropB)) out.push(pl[q]); if (q === i) out.push(p1, p2); }
+      if (out.length < 5 || (dropA && pl[(i - 1 + n) % n].bank) || (dropB && pl[(i + 2) % n].bank)) break;
+      // (nothing that stands by the wall is left on its other side, or nearer to it than it was)
+      const nc = out.concat([out[0]]);
+      const keeps = (q, m) => { if (Math.abs(q.x - Xs.x) > 240 || Math.abs(q.y - Xs.y) > 240) return true; if (pointInPoly(q, pl) !== pointInPoly(q, out)) return false; const dn = polyDist(q, nc); return dn >= m || dn >= polyDist(q, oc) - 0.5; };
+      if (lots.some((l) => { const ft = l.foot; return ft && ![V(ft.x, ft.y), V(ft.x + ft.w, ft.y), V(ft.x, ft.y + ft.h), V(ft.x + ft.w, ft.y + ft.h)].every((q) => keeps(q, 14)); })) continue;
+      if (terraces.some((t) => !keeps(ISO(t.c.u, t.c.v), 24))) continue;
+      if (civNow.some((c) => ![ISO(c.r[0], c.r[2]), ISO(c.r[1], c.r[2]), ISO(c.r[0], c.r[3]), ISO(c.r[1], c.r[3])].every((q) => keeps(q, 24)))) continue;
+      if (ringUp && !ringPts.every((q) => keeps(q, 15))) continue;
+      if (green && !green.polys.every((gp) => gp.every((q) => keeps(q, 9)))) continue;
+      if (parks.some((pk) => !pk.poly.every((q) => keeps(q, 6)))) continue;
+      // (and no street or lane, but the gate's own through its gateway, comes under the wall)
+      const j = out.indexOf(p1), m = out.length; let under = false;
+      for (const [a, b] of [[out[(j - 1 + m) % m], p1], [p1, p2], [p2, out[(j + 2) % m]]]) { const L = dist(a, b), st = Math.max(1, Math.ceil(L / 5));
+        for (let q = 0; q <= st && !under; q++) { const z = V(a.x + (b.x - a.x) * q / st, a.y + (b.y - a.y) * q / st); if (dist(z, Xs) < 27) continue;
+          for (const p of paths) if ((!p.hidden || p.door) && p.pts.length > 1 && polyDist(z, p.pts) < p.width / 2 + (polyDist(Xs, p.pts) < 3 ? 1 : 7) && polyDist(z, oc) > 3) { under = true; break; } } }
+      // (nor does a house's door lane run under one of its towers)
+      if (under || [p1, p2].some((z) => paths.some((p) => (!p.hidden || p.door) && p.pts.length > 1 && (p.door || polyDist(Xs, p.pts) >= 3) && polyDist(z, p.pts) < p.width / 2 + 11))) continue;
+      for (let q = avenue.length - 1; q >= 0; q--) if (!keeps(avenue[q], 10)) avenue.splice(q, 1);   // (a street tree that would stand against the turned wall is not planted)
+      return { pl: out, g: d ? SP(V(X.x + hx * 2, X.y + hy * 2)) : g };
+    } }
+    return null;
+  };
+  if (walled && !VA.rect) [[H, wne, -1], [H, wsw, 1], [(u) => S(0, u), wnw, -1], [(u) => S(0, u), wse, 1]].forEach(([f, s, sg], gi) => { const r = squareGate(poly, f, s, sg); if (r) { poly = r.pl; gates[gi] = r.g; } });
+  if (outer && !VA.rect) [[H, -1], [H, 1], [(u) => S(0, u), -1], [(u) => S(0, u), 1]].forEach(([f, sg], gi) => { const r = squareGate(outer, f, outward(f, sg * 4, outer), sg); if (r) { outer = r.pl; outerGates[gi] = r.g; } });
   // the green is dressed (mown, trees round it) once the village is a town with a market, and its wall, if it has one, has taken it in
   const cl9 = poly.concat([poly[0]]), greenUp = !!green && (!plaza || plaza.stage == null || plaza.stage >= 3) && (!walled || green.polys.every((pl) => pl.every((q) => pointInPoly(q, poly) && polyDist(q, cl9) > 8)));
 
-  return { lots, terraces, paths, plaza, poly, grownPoly: grownPoly || poly, grownOuter: opts.reveal ? grownOuter : outer, grownExits: gexits, approach, trunks, grownFeet: (grownLots || lots).map((l) => l.foot), outer, outerGates, ground, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", outerKind: opts.outerKind || "stone", fort: !!opts.fort, style, gates, exits, river, rows, seed, paved, density: opts.density || 0, parks, avenue,
+  return { lots, terraces, paths, plaza, poly, grownPoly: grownPoly || polyRaw, grownOuter: opts.reveal ? grownOuter : outerRaw, grownExits: gexits, approach, trunks, grownFeet: (grownLots || lots).map((l) => l.foot), outer, outerGates, ground, fill, outside, walled, wallKind: opts.wallStone ? "stone" : "wood", outerKind: opts.outerKind || "stone", fort: !!opts.fort, style, gates, exits, river, rows, seed, paved, density: opts.density || 0, parks, avenue,
     civics: civNow, civicSites, parksMax, fountains: !!opts.fountains, green: greenUp ? green : null };
 }
 
@@ -3338,10 +3391,12 @@ function emitTown(world, town, cx, cy, key) {
     const GAP = 26;
     // (a gate found a few paces off the wall's line, where its street meets the wall at a slant, opens in the nearest stretch all the same)
     const gedge = gates.map((gp) => { let bi = -1, bd = 24; for (let i = 0; i < poly.length; i++) { const d = segDist(gp, poly[i], poly[(i + 1) % poly.length]); if (d < 9) return -1; if (d < bd) { bd = d; bi = i; } } return bi; });
+    // (a gateway the wall was turned for, between its two towers, is that gate's alone)
+    const own = gates.map((gp) => { for (let i = 0; i < poly.length; i++) if (local[i].jamb && local[(i + 1) % poly.length].jamb && segDist(gp, poly[i], poly[(i + 1) % poly.length]) < 9) return i; return -1; });
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i], b = poly[(i + 1) % poly.length], len = dist(a, b) || 1, at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
       const cuts = [];
-      for (const [gi, gp] of gates.entries()) if ((segDist(gp, a, b) < 9 || gedge[gi] === i) && !wallGates.some((q) => dist(q.p, gp) < 4)) {
+      for (const [gi, gp] of gates.entries()) if ((own[gi] >= 0 ? own[gi] === i : segDist(gp, a, b) < 9 || gedge[gi] === i) && !wallGates.some((q) => dist(q.p, gp) < 4)) {
         const t = ((gp.x - a.x) * (b.x - a.x) + (gp.y - a.y) * (b.y - a.y)) / (len * len); cuts.push([t - GAP / len, t + GAP / len]);
         wallGates.push({ p: at(Math.max(0, Math.min(1, t))), dir: V((b.x - a.x) / len, (b.y - a.y) / len), gap: GAP, kind });
       }
@@ -3359,7 +3414,7 @@ function emitTown(world, town, cx, cy, key) {
       }
       for (const [c0, c1] of cuts) for (const t of [c0, c1]) { const p = at(Math.max(0, Math.min(1, t))); world.objects.push({ type: "tower", kind, tall: fort ? 2 : false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
       const pv = local[i];
-      if (!pv.bank || pv.end) world.objects.push({ type: "tower", kind, tall: fort ? 2 : !pv.bank, x: a.x, y: a.y + 2 });
+      if ((!pv.bank || pv.end) && !pv.jamb) world.objects.push({ type: "tower", kind, tall: fort ? 2 : !pv.bank, x: a.x, y: a.y + 2 });
       if (fort && len > 150 && !cuts.length) { const p = at(0.5); world.objects.push({ type: "tower", kind, tall: 2, x: p.x, y: p.y + 1 }); }   // a fortress wall: great towers all along it
       top = Math.min(top, a.y - WALL_H - 60);
     }
@@ -4799,8 +4854,13 @@ function* tidyRoads(world, roadPts) {
           const laneBy = (p) => { for (let j = 0; j < G.paths.length; j++) { const e2 = G.paths[j]; if (e2 === en || e2[1] < 5 || !inB(pbb[j], p, 18)) continue; const q = e2[0]; if (gd(q[0], p) < 16 || gd(q[q.length - 1], p) < 16) return true; } return false; };
           const gatesBy = []; for (const st of world.settlements || []) for (const q of st.wallGates || []) if (Math.abs(q.p.x - P[k].x) < 400 && Math.abs(q.p.y - P[k].y) < 200) gatesBy.push(q.p);   // (and a gate's street still runs well out of its gate)
           let run = 0, k2 = k; while (k2 > 1 && run < 110 && !laneBy(P[k2]) && !meets(P[k2 - 1], en, k2 - 1, true) && hD(P[k2 - 1]) < hD(P[k2]) && !gatesBy.some((g) => gd(g, P[k2 - 1]) < 84)) { run += gd(P[k2], P[k2 - 1]); k2--; }
+          // (and where the last lane comes to it a little way further back, it ends there with the lane: it does not run on past the lane's end to stop abreast of the house the lane came from)
+          let jn = false; { let k3 = k2, r3 = 0; while (k3 > 1 && r3 < 70 && !laneBy(P[k3]) && !meets(P[k3 - 1], en, k3 - 1, true) && !gatesBy.some((g) => gd(g, P[k3 - 1]) < 68)) { r3 += gd(P[k3], P[k3 - 1]); k3--; } if (k3 < k2 && r3 >= 16 && run >= 50 && en[1] >= 26 && laneBy(P[k3])) {   // (a main street, where it would still run on a fair way past the lane)
+              const laneD = (p) => { let m = 1e9; for (let j = 0; j < G.paths.length; j++) { const e2 = G.paths[j]; if (e2 === en || e2[1] < 5 || !inB(pbb[j], p, 18)) continue; const q = e2[0]; m = Math.min(m, gd(q[0], p), gd(q[q.length - 1], p)); } return m; };
+              while (k3 > 1 && laneD(P[k3 - 1]) < laneD(P[k3])) { r3 += gd(P[k3], P[k3 - 1]); k3--; }
+              run += r3; k2 = k3; jn = true; } }
           let rest = 0; for (let q = 1; q <= k2 && rest < 80; q++) rest += gd(P[q - 1], P[q]);   // (a short way is left whole: what remained of it would be taken up)
-          if (run > 30 && rest >= 80) { k = k2; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }
+          if ((run > 30 || jn) && rest >= 80) { k = k2; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }
         if (P.length < P0.length) { const ln = laneAt(P0[P0.length - 1]); if (ln) { extendLane(ln, P0.slice(Math.max(0, P.length - 1))); (en._lanes || (en._lanes = [])).push([ln, rev]); } }
         if (rev) P.reverse(); }
       if (cut) { again = true; let L = 0; for (let k = 1; k < P.length; k++) L += gd(P[k - 1], P[k]); if (P.length < 2 || L < 40) { if (P.length > 1) for (const [ln, rv] of en._lanes || []) extendLane(ln, rv ? P.slice().reverse() : P.slice()); gone.push(...P); G.paths.splice(i, 1); pbb.splice(i, 1); } else pbb[i] = box(P); } } }
@@ -7150,6 +7210,138 @@ async function buildOverview0(list, prov) {
     streams.push(wearBends(unhairpin(tp, (p) => at.some((t, j) => landGd(p, t) < radii[j] * 0.7)), 2));
   }
   if (due()) await rest();
+  // ---- a town's street goes over a stream square on, and over one water, not over two side by side just above the
+  // place where they meet. Where a street would cross aslant, the water is turned at the crossing to run under it
+  // square, easing back to its old course within a stone's throw either side. Where a street would cross two waters
+  // close together that meet just below it, they meet a little way above the street instead and run under it as one.
+  // Only the water is moved, and only by the crossing: never nearer a house or a wall than it ran, never across a
+  // wall, never nearer another water. A river in the channel a town was laid out round is left be.
+  {
+    const r1 = (p) => V(Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10), unit = (x, y) => { const l = Math.hypot(x, y) || 1; return V(x / l, y / l); };
+    const all = () => finals.concat(streams), put = (ci, c) => { if (ci < finals.length) finals[ci] = c; else streams[ci - finals.length] = c; };
+    const feetC = new Map(), feetOf = (i) => { let f = feetC.get(i); if (!f) { f = []; for (const q of towns[i].grownFeet || []) if (q) f.push([[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]].map(([fx, fy]) => V(q.x + q.w * fx + at[i].x, q.y + q.h * fy + at[i].y))); feetC.set(i, f); } return f; };
+    const ringsOf = (i) => [towns[i].grownPoly, towns[i].grownOuter, towns[i].poly, towns[i].outer].filter((P, k, a) => P && P.length > 2 && a.indexOf(P) === k).map((P) => P.map((q) => V(q.x + at[i].x, q.y + at[i].y)).concat([V(P[0].x + at[i].x, P[0].y + at[i].y)]));
+    const by = (p, X, r) => Math.abs(p.x - X.x) < r && Math.abs(p.y - X.y) < r;
+    const tanAt = (c, k, h = 2) => { const a = GP(c[Math.max(0, k - h)]), z = GP(c[Math.min(c.length - 1, k + h)]); return unit(z.x - a.x, z.y - a.y); };
+    const skewAt = (c, k, sd) => { const a = GP(c[Math.max(0, k - 1)]), z = GP(c[Math.min(c.length - 1, k + 2)]), t = unit(z.x - a.x, z.y - a.y); return Math.asin(Math.min(1, Math.abs(t.x * sd.x + t.y * sd.y))); };
+    const meet = (c, st, X = null, r = 0) => { const out = []; for (let k = 0; k < c.length - 1; k++) { if (X && !by(c[k], X, r)) continue; for (let j = 0; j < st.length - 1; j++) { if (Math.max(st[j].x, st[j + 1].x) < Math.min(c[k].x, c[k + 1].x) || Math.min(st[j].x, st[j + 1].x) > Math.max(c[k].x, c[k + 1].x)) continue; const x = segX(c[k], c[k + 1], st[j], st[j + 1]); if (x) { const a = GP(st[Math.max(0, j - 1)]), z = GP(st[Math.min(st.length - 1, j + 2)]); out.push({ k, X: x, sd: unit(z.x - a.x, z.y - a.y), st }); } } } return out; };
+    // (the changed course keeps clear of all that stands by it, as the old one did)
+    const fits = (ci, was, now, X, skip = -1, was2 = null, now2 = null) => {
+      const old = new Set(was), old2 = new Set(was2 || []), mv = now.filter((q) => !old.has(q) && !old2.has(q)), wasBy = was.concat(was2 || []).filter((q) => by(q, X, 360)); if (!mv.length || !wasBy.length) return false;
+      const dWas = (q) => Math.min(polyDist(q, was), was2 ? polyDist(q, was2) : Infinity);
+      for (let k = 1; k < now.length - 1; k++) { if (old.has(now[k]) && old.has(now[k - 1]) && old.has(now[k + 1])) continue; const a = GP(now[k - 1]), b = GP(now[k]), c = GP(now[k + 1]), u = unit(b.x - a.x, b.y - a.y), v = unit(c.x - b.x, c.y - b.y); if (u.x * v.x + u.y * v.y < 0.6) return false; }   // (no sharp turn in it)
+      // (nor a hard bend as it is seen, where it had none)
+      { const bendOf = (c) => { const cum = [0]; for (let k = 1; k < c.length; k++) cum.push(cum[k - 1] + gd(c[k - 1], c[k])); let mx = 0;
+          for (let k = 1; k < c.length - 1; k++) { if (!by(c[k], X, 420) || cum[k] < 100 || cum[c.length - 1] - cum[k] < 100) continue; let a = k, z = k; while (cum[k] - cum[a] < 100) a--; while (cum[z] - cum[k] < 100) z++;
+            const ux = c[k].x - c[a].x, uy = c[k].y - c[a].y, vx = c[z].x - c[k].x, vy = c[z].y - c[k].y, t = Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / ((Math.hypot(ux, uy) || 1) * (Math.hypot(vx, vy) || 1))))) * 180 / Math.PI; if (t > mx) mx = t; }
+          return mx; };
+        const bn = bendOf(now); if (bn > 68 && bn > bendOf(was) + 1) return false; }
+      for (const j of townsBy(X, 700)) {
+        for (const f of feetOf(j)) { if (!by(f[4], X, 340)) continue; const dn = Math.min(...f.map((q) => polyDist(q, now))); if (dn < 24 && dn < Math.min(...f.map(dWas)) - 0.5) return false; }   // (no nearer a house than it ran)
+        for (const Q of ringsOf(j)) { const cnt = (c) => { let n = 0; for (let k = 0; k < c.length - 1; k++) { if (!by(c[k], X, 600)) continue; for (let q = 0; q < Q.length - 1; q++) if (segX(c[k], c[k + 1], Q[q], Q[q + 1])) n++; } return n; };
+          if (cnt(now) + (now2 ? cnt(now2) : 0) !== cnt(was) + (was2 ? cnt(was2) : 0)) return false;
+          const mn = Math.min(...mv.map((q) => polyDist(q, Q))); if (mn < 44 && mn < Math.min(...wasBy.map((q) => polyDist(q, Q))) - 1) return false; } }
+      const A = all();
+      for (let o = 0; o < A.length; o++) { if (o === ci || o === skip) continue; const c = A[o].filter((q) => by(q, X, 520)); if (c.length < 2) continue;
+        const e = A[o][A[o].length - 1]; if (polyDist(e, was) < 8 && polyDist(e, now) > 3 && !(now2 && polyDist(e, now2) <= 3)) return false;   // (a stream that runs into it there would be left hanging)
+        const mn = Math.min(...mv.map((q) => polyDist(q, c))); if (mn < 80 && mn < Math.min(...wasBy.map((q) => polyDist(q, c))) - 1) return false; }
+      return true;
+    };
+    // (a course with points every few paces round a place, so that it can be bent there)
+    const fine = (c, X, r) => { const D = []; for (let k = 0; k < c.length; k++) { D.push(c[k]); if (k < c.length - 1) { const a = c[k], b = c[k + 1]; if (Math.min(gd(a, X), gd(b, X)) < r) { const n = Math.ceil(gd(a, b) / 18); for (let q = 1; q < n; q++) D.push(r1(V(a.x + (b.x - a.x) * q / n, a.y + (b.y - a.y) * q / n))); } } } return D; };
+    const turnAt = (i, ci, x, streets) => {
+      const c0 = all()[ci], gX = GP(x.X);
+      for (const [frac, R0, R1] of [[1, 55, 180], [0.8, 55, 180], [1, 36, 120], [0.6, 55, 180], [0.8, 36, 120]]) {   // (how far it is turned, and how near the street it has eased back)
+        const D = fine(c0, x.X, 300); let kx = 0, bd = Infinity; D.forEach((q, k) => { const d = gd(q, x.X); if (d < bd) { bd = d; kx = k; } });
+        const t = tanAt(D, kx, 3); let nx = -x.sd.y, ny = x.sd.x; if (nx * t.x + ny * t.y < 0) { nx = -nx; ny = -ny; }
+        const th = Math.atan2(t.x * ny - t.y * nx, t.x * nx + t.y * ny) * frac, arc = [0]; for (let k = 1; k < D.length; k++) arc.push(arc[k - 1] + gd(D[k - 1], D[k]));
+        const S = arc[D.length - 1], N = D.map((q, k) => { const g = GP(q), dx = g.x - gX.x, dy = g.y - gX.y, d = Math.hypot(dx, dy); if (d >= R1) return q;
+          const w = (d < R0 ? 1 : 0.5 * (1 + Math.cos(Math.PI * (d - R0) / (R1 - R0)))) * Math.max(0, Math.min(1, (arc[k] - 20) / 90, (S - arc[k] - 20) / 90)); if (w < 0.004) return q;
+          const an = th * w, ca = Math.cos(an), sa = Math.sin(an); return r1(V(gX.x + dx * ca - dy * sa, (gX.y + dx * sa + dy * ca) / 2)); });
+        if (!fits(ci, D, N, x.X)) continue;
+        // (it lies squarer under this street, and no worse under any other street by it)
+        let ok = true, got = false;
+        for (const st of streets) { const was = meet(D, st, x.X, 320), now = meet(N, st, x.X, 320); if (now.length !== was.length) { ok = false; break; }
+          for (const m of now) { const sk = skewAt(N, m.k, m.sd), o = was.reduce((b, q) => (!b || dist(q.X, m.X) < dist(b.X, m.X) ? q : b), null), so = o ? skewAt(D, o.k, o.sd) : 0; if (sk > Math.max(0.4, so + 0.02)) ok = false; if (st === x.st && dist(m.X, x.X) < 12 && sk < so - 0.15) got = true; } }
+        if (ok && got) { put(ci, N); return true; }
+      }
+      return false;
+    };
+    const herm = (P0, T0, P1, T1, f = 0.75, f1 = f) => { const L = Math.hypot(P1.x - P0.x, P1.y - P0.y), m = Math.max(3, Math.round(L / 20)), out = [];
+      for (let q = 1; q <= m; q++) { const u = q / m, u2 = u * u, u3 = u2 * u, a = 2 * u3 - 3 * u2 + 1, b = (u3 - 2 * u2 + u) * L * f, c = -2 * u3 + 3 * u2, d = (u3 - u2) * L * f1; out.push(r1(V(a * P0.x + b * T0.x + c * P1.x + d * T1.x, (a * P0.y + b * T0.y + c * P1.y + d * T1.y) / 2))); }
+      return out; };
+    const joinAbove = (i, ca, xa, cb, xb, streets) => {
+      const A = all();
+      for (const [ciT, xT, ciM, xM] of [[ca, xa, cb, xb], [cb, xb, ca, xa]]) {
+        const cT = A[ciT], cM = A[ciM], eT = cT[cT.length - 1]; if (polyDist(eT, cM) > 30) continue;
+        let jM = 0, bd = Infinity; cM.forEach((q, k) => { const d = dist(q, eT); if (d < bd) { bd = d; jM = k; } });
+        let run = 0; for (let k = xT.k + 1; k < cT.length; k++) run += gd(cT[k - 1], cT[k]); if (jM <= xM.k || run > 500) continue;   // (they meet just below the street)
+        const gM = GP(xM.X), gT = GP(xT.X), sd = unit(gT.x - gM.x, gT.y - gM.y), up = GP(cM[Math.max(0, xM.k - 2)]), upT = GP(cT[Math.max(0, xT.k - 2)]);
+        let nx = -sd.y, ny = sd.x; if ((up.x - gM.x) * nx + (up.y - gM.y) * ny < 0) { nx = -nx; ny = -ny; }
+        if ((upT.x - gT.x) * nx + (upT.y - gT.y) * ny <= 0) continue;
+        let iv = xT.k; while (iv > 1 && gd(cT[iv], xT.X) < 110) iv--;
+        const st = xM.st, mid0 = V((gM.x + gT.x) / 2, (gM.y + gT.y) / 2);
+        // (the greater leaves its course a stone's throw above the street, or further up where a house stands in the way; the two arms as easy curves, or straighter)
+        for (const [reach, hf] of [[170, 0.75], [170, 0.45], [260, 0.45], [260, 0.75]]) { let iu = xM.k; while (iu > 1 && gd(cM[iu], xM.X) < reach) iu--;
+        if (gd(cM[iu], xM.X) < 120 || gd(cT[iv], xT.X) < 80) continue;
+        for (const D of [110, 150, 80]) for (const sh of [0, 50, -50, 90, -90]) {
+          const mid = V(mid0.x + sd.x * sh, mid0.y + sd.y * sh), C = V(mid.x + nx * D, mid.y + ny * D), Cs = r1(V(C.x, C.y / 2));
+          let Xn = null; { const far = V(mid.x - nx * 60, (mid.y - ny * 60) / 2); for (let j = 0; j < st.length - 1 && !Xn; j++) Xn = segX(Cs, far, st[j], st[j + 1]); } if (!Xn) continue;
+          const gN = GP(Xn), E = V(gN.x - nx * 70, gN.y - ny * 70); let id = xM.k + 1; while (id < cM.length - 2 && gd(cM[id], Xn) < 170) id++;
+          const inM = unit(-nx * 0.88 + sd.x * 0.48, -ny * 0.88 + sd.y * 0.48), inT = unit(-nx * 0.88 - sd.x * 0.48, -ny * 0.88 - sd.y * 0.48), dn = V(-nx, -ny);
+          const armM = herm(GP(cM[iu]), tanAt(cM, iu), C, inM, hf), armT = herm(GP(cT[iv]), tanAt(cT, iv), C, inT); armM[armM.length - 1] = Cs; armT[armT.length - 1] = Cs;
+          const over = []; { const L = Math.hypot(E.x - C.x, E.y - C.y), m = Math.max(2, Math.round(L / 20)); for (let q = 1; q <= m; q++) over.push(r1(V(C.x + (E.x - C.x) * q / m, (C.y + (E.y - C.y) * q / m) / 2))); }
+          const nM = cM.slice(0, iu + 1).concat(armM, over, herm(E, dn, GP(cM[id]), tanAt(cM, id)).slice(0, -1), cM.slice(id)), nT = cT.slice(0, iv + 1).concat(armT);
+          // (the two arms meet only where they join, and the one water goes under this street once, and under no other street more than it did)
+          let bad = false; for (let a = 1; a < armT.length - 1 && !bad; a++) for (let b = 1; b < armM.length && !bad; b++) if (segX(armT[a - 1], armT[a], armM[b - 1], armM[b])) bad = true;
+          if (bad || meet(nM, st, Xn, 400).length !== 1 || meet(nT, st, Xn, 400).length) continue;
+          if (streets.some((s2) => s2 !== st && meet(nM, s2, Xn, 400).length + meet(nT, s2, Xn, 400).length > meet(cM, s2, Xn, 400).length + meet(cT, s2, Xn, 400).length)) continue;
+          if (!fits(ciM, cM, nM, Xn, ciT) || !fits(ciT, cT, nT, Xn, ciM)) continue;
+          put(ciM, nM); put(ciT, nT); return true;
+        } }
+      }
+      return false;
+    };
+    // (or, where houses stand between the two waters above the street, the one leaves its course further up and runs
+    // across to the other above them: the street then goes over where the other always crossed it)
+    const joinOnto = (i, ca, xa, cb, xb, streets) => {
+      const A = all();
+      for (const [ciT, xT, ciM, xM] of [[ca, xa, cb, xb], [cb, xb, ca, xa]]) {
+        const cT = A[ciT], cM = A[ciM], eT = cT[cT.length - 1]; if (polyDist(eT, cM) > 30) continue;
+        let jM = 0, bd = Infinity; cM.forEach((q, k) => { const d = dist(q, eT); if (d < bd) { bd = d; jM = k; } });
+        let run = 0; for (let k = xT.k + 1; k < cT.length; k++) run += gd(cT[k - 1], cT[k]); if (jM <= xM.k || run > 500) continue;
+        // (S: the water that leaves its course; D: the one it runs across to, at J, above D's own crossing)
+        for (const mainMoves of [true, false]) { const cS = mainMoves ? cM : cT, xS = mainMoves ? xM : xT, cD = mainMoves ? cT : cM, xD = mainMoves ? xT : xM, st = xD.st;
+          for (const up of [110, 160, 80, 220]) { let j = xD.k; while (j > 1 && gd(cD[j], xD.X) < up) j--; if (gd(cD[j], xD.X) < 70) continue;
+            for (const [reach, hf, hf1] of [[170, 0.45, 0.45], [260, 0.45, 0.45], [170, 0.45, 1.2], [260, 0.45, 1.2], [340, 0.45, 0.45], [260, 0.75, 0.75], [340, 0.75, 0.75], [260, 0.45, 1.8], [340, 0.45, 1.2]]) { let iu = xS.k; while (iu > 1 && gd(cS[iu], xS.X) < reach) iu--; if (gd(cS[iu], xS.X) < 120) continue;
+              const g0 = GP(cS[iu]), g1 = GP(cD[j]), ch = unit(g1.x - g0.x, g1.y - g0.y), tD = tanAt(cD, j), tin = unit(tD.x + ch.x * 0.7, tD.y + ch.y * 0.7);
+              { const g2 = GP(cD[Math.min(cD.length - 1, j + 4)]), dn = unit(g2.x - g1.x, g2.y - g1.y); if (ch.x * dn.x + ch.y * dn.y < -0.35) continue; }   // (never in against the way the water runs on)
+              const arm = herm(g0, tanAt(cS, iu), g1, tin, hf, hf1); arm[arm.length - 1] = cD[j];
+              { const q = GP(arm[Math.max(0, arm.length - 5)]), u = unit(g1.x - q.x, g1.y - q.y), a = GP(cD[Math.max(0, j - 2)]), z = GP(cD[Math.min(cD.length - 1, j + 3)]), v = unit(z.x - a.x, z.y - a.y); if (u.x * v.x + u.y * v.y < 0.37) continue; }   // (it runs in with the other's flow, not square across it)
+              const nS = mainMoves ? cS.slice(0, iu + 1).concat(arm, cD.slice(j + 1), cS.slice(jM + 1)) : cS.slice(0, iu + 1).concat(arm), nD = mainMoves ? cD.slice(0, j + 1) : cD;
+              let bad = false; for (let a = 1; a < arm.length - 1 && !bad; a++) for (let b = 1; b < cD.length && !bad; b++) if (by(cD[b], xD.X, 500) && segX(arm[a - 1], arm[a], cD[b - 1], cD[b])) bad = true;
+              const X = xD.X; if (bad || meet(nS, st, X, 500).length + meet(nD, st, X, 500).length !== 1) continue;
+              if (streets.some((s2) => s2 !== st && meet(nS, s2, X, 500).length + meet(nD, s2, X, 500).length > meet(cM, s2, X, 500).length + meet(cT, s2, X, 500).length)) continue;
+              { const o1 = new Set(cS.concat(cD)), o2 = new Set(nS.concat(nD)), far = (q) => Math.min(dist(q, xS.X), dist(q, xD.X)) > 165; if (nS.some((q) => !o1.has(q) && far(q)) || cS.concat(cD).some((q) => !o2.has(q) && far(q))) continue; }   // (and no water is moved further from the street than a short bowshot)
+              if (!fits(mainMoves ? ciM : ciT, cS, nS, X, mainMoves ? ciT : ciM, cD, nD)) continue;
+              put(mainMoves ? ciM : ciT, nS); put(mainMoves ? ciT : ciM, nD); return true; } } }
+      }
+      return false;
+    };
+    for (let i = 0; i < towns.length; i++) {
+      if (!towns[i] || !towns[i].paths) continue;
+      const streets = towns[i].paths.filter((q) => !q.hidden && q.width >= SW && q.pts.length > 1).map((q) => q.pts.map((z) => V(z.x + at[i].x, z.y + at[i].y))); if (!streets.length) continue;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const st of streets) for (const q of st) { if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y; }
+      const own = (ci) => ci < finals.length && owns[ci] && owns[ci].includes(i);
+      const found = () => { const out = [], A = all(); A.forEach((c, ci) => { if (own(ci) || !c.some((q) => q.x > x0 && q.x < x1 && q.y > y0 && q.y < y1)) return; for (const st of streets) for (const m of meet(c, st)) out.push({ ci, ...m }); }); return out; };
+      let xs = found(); if (!xs.length) continue;
+      // (two crossings of one street close together, the one water running into the other just below)
+      let joined = false; for (let a = 0; a < xs.length && !joined; a++) for (let b = a + 1; b < xs.length && !joined; b++) if (xs[a].st === xs[b].st && xs[a].ci !== xs[b].ci && gd(xs[a].X, xs[b].X) < 200) joined = joinAbove(i, xs[a].ci, xs[a], xs[b].ci, xs[b], streets) || joinOnto(i, xs[a].ci, xs[a], xs[b].ci, xs[b], streets);
+      if (joined) xs = found();
+      const tried = new Set();
+      for (let pass = 0; pass < 8; pass++) { const x = (pass ? found() : xs).find((q) => !tried.has(q.ci + ":" + Math.round(q.X.x / 10) + ":" + Math.round(q.X.y / 10)) && skewAt(all()[q.ci], q.k, q.sd) > 0.42); if (!x) break; tried.add(x.ci + ":" + Math.round(x.X.x / 10) + ":" + Math.round(x.X.y / 10)); turnAt(i, x.ci, x, streets); }
+    }
+  }
   // Every river and stream rises narrow and widens steadily on its way down to the sea, never narrowing again; below
   // the place where another joins it, it is at least as wide as the one that joined (a little wider)
   {
@@ -8012,7 +8204,35 @@ function wallsClear(world) {
   // A road that meets a town's wall square on, where no gate was planned for it (a road laid to the gate the town will
   // have when it is grown), is given a gate of its own there: the wall opens for it between two towers. Never in a
   // fortress wall, at a corner, or where the road only grazes the wall.
-  const openGate = (g, w, x, a, b) => {
+  // (where the road comes through aslant, the wall turns at the gateway's two towers to stand square across the road,
+  // as a planned gate's does (see layoutTown): from the two ends E0, E1 left standing it runs in to a tower either
+  // side of the road. Not where a house or another way would come under the turned wall: there the gateway lies in
+  // the wall's own line)
+  const turned = (g, w, x, a, b, E0, E1, own) => {
+    const rx = b.x - a.x, ry = (b.y - a.y) * 2, rl = Math.hypot(rx, ry) || 1, cx = E1.x - E0.x, cy = (E1.y - E0.y) * 2, cl = Math.hypot(cx, cy) || 1;
+    if (Math.abs(rx * cx + ry * cy) / (rl * cl) < 0.375) return null;   // (within 22 degrees of square as it is)
+    let tx = -ry / rl, ty = rx / rl; if (tx * cx + ty * cy < 0) { tx = -tx; ty = -ty; }
+    const k = 24 / Math.hypot(tx, ty / 2), p0 = V(Math.round(x.x - tx * k), Math.round(x.y - ty * k / 2)), p1 = V(Math.round(x.x + tx * k), Math.round(x.y + ty * k / 2));
+    const side = (q) => (b.x - a.x) * (q.y - x.y) - (b.y - a.y) * (q.x - x.x), lat = (q) => Math.abs(side(q)) / (dist(a, b) || 1);
+    // (an end left standing too near the road's line gives way, a length of wall at a time, till the wall can run in to its tower clear of the road)
+    const more = [], back = (E) => { for (let n = 0; n < 4 && lat(E) < 17; n++) { const q = g.walls.find((o) => !shut.has(o) && !more.includes(o) && (dist(o.pa, E) < 1.5 || dist(o.pb, E) < 1.5)); if (!q) break; more.push(q); E = dist(q.pa, E) < 1.5 ? q.pb : q.pa; } return E; };
+    E0 = back(E0); E1 = back(E1);
+    if (side(E0) * side(p0) <= 0 || side(E1) * side(p1) <= 0 || lat(E0) < 13 || lat(E1) < 13 || dist(E0, p0) > 90 || dist(E1, p1) > 90) return null;
+    const runs = [[E0, p0], [p1, E1]], zs = [];
+    for (const [q0, q1] of runs) { const n = Math.max(1, Math.ceil(dist(q0, q1) / 5)); for (let t = 0; t <= n; t++) zs.push(V(q0.x + (q1.x - q0.x) * t / n, q0.y + (q1.y - q0.y) * t / n)); }
+    for (const o of world.objects) { if (o.type !== "building" || Math.abs(o.x - x.x) > 220 || Math.abs(o.y - x.y) > 160) continue; let f = null; try { f = footBox(o); } catch (e) {} if (!f) continue;
+      if (zs.some((z) => { const q = UVOF(z); return q.u > f.u0 - 9 && q.u < f.u1 + 9 && q.v > f.v0 - 9 && q.v < f.v1 + 9; })) return null; }
+    for (const e of world.ground.paths) { const P = e[0], h = pathHalf(e) + 4; if (P === own || !P.some((q) => Math.abs(q.x - x.x) < 130 && Math.abs(q.y - x.y) < 110)) continue;
+      for (let i = 0; i < P.length - 1; i++) { if (Math.abs(P[i].x - x.x) > 130 || Math.abs(P[i].y - x.y) > 110) continue; if (zs.some((z) => segDist(z, P[i], P[i + 1]) < h && dist(z, x) > 22)) return null; } }
+    for (const q of more) { shut.add(q); for (const o of world.objects) if (o.type === "tower" && Math.abs(o.x - q.x) < 40 && [q.pa, q.pb].some((c) => dist(V(o.x, o.y - 1), c) < 6 && dist(c, E0) > 3 && dist(c, E1) > 3)) shut.add(o); }
+    for (const [q0, q1] of runs) { const L = dist(q0, q1); if (L < 3) continue; const n = Math.max(1, Math.ceil(L / 22)), at = (t) => V(Math.round(q0.x + (q1.x - q0.x) * t), Math.round(q0.y + (q1.y - q0.y) * t));
+      for (let j = 0; j < n; j++) { const c0 = at(j / n), c1 = at((j + 1) / n), nw = { type: "wall", kind: w.kind, pa: c0, pb: c1, x: (c0.x + c1.x) / 2, y: Math.max(c0.y, c1.y) - 1, town: w.town }; world.objects.push(nw); g.walls.push(nw); } }
+    for (const q of [p0, p1]) { world.objects.push({ type: "tower", kind: w.kind, tall: false, x: q.x, y: q.y + 1 }); world.glows.push({ x: q.x, y: q.y - 10, s: 0.7 }); }
+    const el = dist(p0, p1) || 1, mid = V(Math.round(x.x), Math.round(x.y)); g.gates.push(mid); opened.push(mid);
+    const st = stOf.get(w.town); if (st) (st.wallGates || (st.wallGates = [])).push({ p: mid, dir: V((p1.x - p0.x) / el, (p1.y - p0.y) / el), gap: el / 2, kind: w.kind, late: true });
+    return true;
+  };
+  const openGate = (g, w, x, a, b, own) => {
     if (opened.some((m) => dist(m, x) < 30)) return true;
     if (w.kind === "fort") return false;
     const wl = dist(w.pa, w.pb) || 1, ux = (w.pb.x - w.pa.x) / wl, uy = (w.pb.y - w.pa.y) / wl, rl = dist(a, b) || 1;
@@ -8028,6 +8248,7 @@ function wallsClear(world) {
       const reach = Math.max(dist(ends[0], x), dist(ends[1], x)) - 2;
       for (const q of tk) shut.add(q);
       for (const o of world.objects) if (o.type === "tower" && dist(o, x) < reach && tk.some((q) => polyDist(V(o.x, o.y - 1), [q.pa, q.pb]) < 8)) shut.add(o);
+      if (turned(g, w, x, a, b, ends[0], ends[1], own)) return true;
       for (const e of ends) { const p = V(Math.round(e.x), Math.round(e.y)); world.objects.push({ type: "tower", kind: w.kind, tall: false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
       const el = dist(ends[0], ends[1]), mid = V(Math.round(x.x), Math.round(x.y)); g.gates.push(mid); opened.push(mid);
       const st = stOf.get(w.town); if (st) (st.wallGates || (st.wallGates = [])).push({ p: mid, dir: V((ends[1].x - ends[0].x) / el, (ends[1].y - ends[0].y) / el), gap: el / 2, kind: w.kind, late: true });
@@ -8037,6 +8258,7 @@ function wallsClear(world) {
     if (hi - lo < 30 || lo > -10 || hi < 10) return false;
     for (const q of take) shut.add(q);
     for (const o of world.objects) if (o.type === "tower" && Math.abs(al(o)) < Math.max(-lo, hi) - 2 && off(o) < 8) shut.add(o);
+    if (turned(g, w, x, a, b, V(x.x + ux * lo, x.y + uy * lo), V(x.x + ux * hi, x.y + uy * hi), own)) return true;
     for (const t of [lo, hi]) { const p = V(Math.round(x.x + ux * t), Math.round(x.y + uy * t)); world.objects.push({ type: "tower", kind: w.kind, tall: false, x: p.x, y: p.y + 1 }); world.glows.push({ x: p.x, y: p.y - 10, s: 0.7 }); }
     const mid = V(Math.round(x.x + ux * (lo + hi) / 2), Math.round(x.y + uy * (lo + hi) / 2)); g.gates.push(mid); opened.push(mid);
     const st = stOf.get(w.town); if (st) (st.wallGates || (st.wallGates = [])).push({ p: mid, dir: V(ux, uy), gap: (hi - lo) / 2, kind: w.kind, late: true });
@@ -8054,7 +8276,7 @@ function wallsClear(world) {
       const a = pts[i], b = pts[i + 1], xs = [], sx0 = Math.min(a.x, b.x), sx1 = Math.max(a.x, b.x), sy0 = Math.min(a.y, b.y), sy1 = Math.max(a.y, b.y);
       for (const g of near) { if (g.x1 < sx0 || g.x0 > sx1 || g.y1 < sy0 || g.y0 > sy1) continue;
         for (const w of g.walls) { if (Math.max(w.pa.x, w.pb.x) < sx0 || Math.min(w.pa.x, w.pb.x) > sx1 || Math.max(w.pa.y, w.pb.y) < sy0 || Math.min(w.pa.y, w.pb.y) > sy1) continue;
-          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => { const d = dist(gq, x); return d < 32 && d >= 11; }) && !xs.some((q) => dist(q, x) < 2) && !(e[1] >= 12 && openGate(g, w, x, a, b))) xs.push(x); } }   // (by a gate's jamb is through the gate; but a wall standing right across where a gate is only planned is a wall)
+          const x = segX(a, b, w.pa, w.pb); if (x && !g.gates.some((gq) => { const d = dist(gq, x); return d < 32 && d >= 11; }) && !xs.some((q) => dist(q, x) < 2) && !(e[1] >= 12 && openGate(g, w, x, a, b, pts))) xs.push(x); } }   // (by a gate's jamb is through the gate; but a wall standing right across where a gate is only planned is a wall)
       xs.sort((p, q) => dist(a, p) - dist(a, q));
       for (const x of xs) {
         const l = dist(a, b) || 1, d = dist(a, x), at = (t) => V(Math.round(a.x + (b.x - a.x) * t), Math.round(a.y + (b.y - a.y) * t));
