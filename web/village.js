@@ -4659,13 +4659,28 @@ function* tidyRoads(world, roadPts) {
     for (let it = 0, again = true; again && it < 30; it++) { again = false;
       for (let k = 1; k < P.length - 1; k++) { const a = P[k - 1], b = P[k], c = P[k + 1], ax = b.x - a.x, ay = (b.y - a.y) * 2, bx = c.x - b.x, by = (c.y - b.y) * 2, la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
         if (Math.min(la, lb) < 70 && ax * bx + ay * by < -0.7 * la * lb) { P.splice(k, 1); again = true; break; } } } };
+  const housesW = world.objects.filter((o) => o.type === "building" || o.type === "watermill");
   const wear = () => { for (const en of G.paths) { if (!(en[1] < 12 || en[1] === 14) || en[2] || en[0].length < 3) continue; const P = en[0];   // (every earth way narrower than a road: a farm's lane as much as a footpath)
     if (!(en[1] === 6 && P.length < 4)) unhook(P); if (P.length < 3) continue;
     const R = [P[0]]; let acc = 0; for (let k = 1; k < P.length; k++) { const a = P[k - 1], b = P[k], L = Math.hypot(b.x - a.x, b.y - a.y); let t = 10 - acc; while (t <= L) { R.push(V(a.x + (b.x - a.x) * t / L, a.y + (b.y - a.y) * t / L)); t += 10; } acc = (acc + L) % 10; } if (Math.hypot(R[R.length - 1].x - P[P.length - 1].x, R[R.length - 1].y - P[P.length - 1].y) > 3) R.push(P[P.length - 1]); else R[R.length - 1] = P[P.length - 1];
     // (hard: a turn of more than 50 degrees in a stone's throw, or a tight corner of 43 in a few paces that the longer look passes over)
     const turn = (k, m) => { const a = R[k - m], b = R[k], c = R[k + m]; let d = Math.abs(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x)); if (d > Math.PI) d = 2 * Math.PI - d; return d; };
     const hard = () => { const out = []; for (let k = 2; k < R.length - 2; k++) if ((k >= 6 && k < R.length - 6 && turn(k, 6) > 0.87) || turn(k, 2) > 0.75) out.push(k); return out; };
-    let hs = hard(); if (!hs.length || hs.some((k) => (world.settlements || []).some((t) => Math.hypot((t.center.x - R[k].x) / 1.2, (t.center.y - R[k].y) / 0.72) < (t.radius || 0) * 0.75))) continue;
+    // (and a path that jinks one way, the other and back again in a stone's throw is drawn out into one easy line: not
+    // into water, nor nearer a house than it ran)
+    const zig = () => { const lobes = []; let cur = null; for (let k = 1; k < R.length - 1; k++) { const ux = R[k].x - R[k - 1].x, uy = (R[k].y - R[k - 1].y) * 2, vx = R[k + 1].x - R[k].x, vy = (R[k + 1].y - R[k].y) * 2, t = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); if (Math.abs(t) < 0.026) continue; const sg = Math.sign(t);
+        if (cur && cur.sg === sg) { cur.sum += t; cur.k1 = k; } else lobes.push(cur = { sg, sum: t, k0: k, k1: k }); }
+      const big = lobes.filter((l) => Math.abs(l.sum) >= 0.36); for (let a = 0; a + 2 < big.length; a++) { const l0 = big[a], l1 = big[a + 1], l2 = big[a + 2]; if (l0.sg !== l1.sg && l1.sg !== l2.sg && (l2.k1 - l0.k0) * 10 <= 190) return [l0.k0, l2.k1]; }
+      return null; };
+    let hs = hard(), zz = en[1] < 12 ? zig() : null;
+    const inTownR = (k) => (world.settlements || []).some((t) => Math.hypot((t.center.x - R[k].x) / 1.2, (t.center.y - R[k].y) / 0.72) < (t.radius || 0) * 0.75);
+    if (zz && inTownR(zz[0])) zz = null;
+    if (hs.length && hs.some(inTownR)) hs = [];
+    if (!hs.length && !zz) continue;
+    if (zz) { const wetP = (p) => waters.some((wt, wi) => inB(wbb[wi], p, wt.w / 2 + 8) && polyDist(p, wt.pts) < wt.w / 2 + 5), hsD = (p) => { let m = 1e9; for (const o of housesW) if (Math.abs(o.x - p.x) < 50 && Math.abs(o.y - p.y) < 30) m = Math.min(m, gd(o, p)); return m; };
+      for (let it = 0; it < 14 && zz; it++) { const lo = Math.max(1, zz[0] - 4), hi = Math.min(R.length - 2, zz[1] + 4);
+        for (let rep = 0; rep < 4; rep++) for (let k = lo; k <= hi; k++) { const q = V((R[k - 1].x + 2 * R[k].x + R[k + 1].x) / 4, (R[k - 1].y + 2 * R[k].y + R[k + 1].y) / 4); if (wetP(q) || hsD(q) < Math.min(30, hsD(R[k]))) continue; R[k] = q; }
+        zz = zig(); } }
     for (let it = 0; it < 300 && hs.length; it++) { const hot = new Uint8Array(R.length); for (const h of hs) for (let k = Math.max(1, h - 9); k <= Math.min(R.length - 2, h + 9); k++) hot[k] = 1;
       for (let rep = 0; rep < 3; rep++) for (let k = 1; k < R.length - 1; k++) if (hot[k]) R[k] = V((R[k - 1].x + 2 * R[k].x + R[k + 1].x) / 4, (R[k - 1].y + 2 * R[k].y + R[k + 1].y) / 4); hs = hard(); }
     { const T = [R[0]]; for (let k = 1; k < R.length - 1; k++) if (k % 2 === 0) T.push(R[k]); T.push(R[R.length - 1]); R.length = 0; R.push(...T); }   // (kept at every other point: close enough for the curve)
@@ -4729,10 +4744,10 @@ function* tidyRoads(world, roadPts) {
   const extendLane = (ln, pts) => { const L = ln[0], J = pts[pts.length - 1], cp = pts.slice(0, -1).map((q) => V(q.x, q.y)); if (!cp.length) return;
     if (gd(L[0], J) <= gd(L[L.length - 1], J)) L.unshift(...cp); else L.push(...cp.reverse()); };
   const atDest = (p) => dest.some((o) => Math.abs(o.x - p.x) < 90 && gd(o, p) < 90) || work.some((o) => Math.abs(o.x - p.x) < 60 && gd(o, p) < 60);
-  const place = (p, w = 0) => p.x < 110 || p.y < 110 || p.x > world.w - 110 || p.y > world.h - 110 || walled.some((W) => pointInPoly(p, W) || polyDist(p, W) < 40)
-    || atDest(p)
+  const placeHard = (p, w = 0) => p.x < 110 || p.y < 110 || p.x > world.w - 110 || p.y > world.h - 110 || walled.some((W) => pointInPoly(p, W) || polyDist(p, W) < 40)
     || (w < 20 && G.fields.some((f) => { for (let k = 0; k < f.length; k++) if (segD(p, f[k], f[(k + 1) % f.length]) < 40) return true; return false; }))   // (a cart track ends at a field; a road does not)
     || ends.some((q) => gd(q, p) < 200);
+  const place = (p, w = 0) => placeHard(p, w) || atDest(p);
   let pbb = G.paths.map((en) => box(en[0]));
   const inBr = (b, p, pad) => { const px = p.x - b.x, py = (p.y - b.y) * 2; return Math.abs(px * b.dx + py * b.dy) < b.len / 2 + pad && Math.abs(-px * b.dy + py * b.dx) < (b.hw || 16) + 8; };
   const onShared = (p, self) => bridges.some((b) => inBr(b, p, 30) && G.paths.some((en, j) => en !== self && en[1] >= 12 && inB(pbb[j], b, 60) && en[0].some((q) => inBr(b, q, 30))));   // (two roads that meet on a bridge)
@@ -4777,6 +4792,15 @@ function* tidyRoads(world, roadPts) {
         const offMap = (p) => p.x < 60 || p.y < 60 || p.x > world.w - 60 || p.y > world.h - 60;   // (a road that runs off the map's edge into the next province ends there, river or no river)
         if (!onBridge(P[k], 30) && !meets(P[k], en, k) && bankD(P[k]) < 46 && !atDest(P[k]) && !offMap(P[k])) { if (bridgeOn(en, P)) { k = P.length - 1; pbb[i] = box(P); } else { while (k > 1 && bankD(P[k]) < 46) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }   // (a road that comes down to the water with no bridge to cross by stops short of the bank, not at its edge)
         if (!(place(P[k], en[1]) || onShared(P[k], en) || meets(P[k], en, k))) { while (k > 0 && !(place(P[k], en[1]) || meets(P[k], en, k, true))) k--; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; }
+        // (a street that ends in the open at its last house ends abreast of that house, or where the last lane comes to it: not a stone's throw on past them)
+        if (k > 1 && en[1] >= 18 && atDest(P[k]) && !placeHard(P[k], en[1]) && !meets(P[k], en, k, true) && !onShared(P[k], en) && !onBridge(P[k], 30)
+          && !G.paths.some((o, j) => o !== en && o[1] >= 12 && inB(pbb[j], P[k], 8) && (gd(o[0][0], P[k]) < 6 || gd(o[0][o[0].length - 1], P[k]) < 6))) {   // (not where another way ends with it)
+          const hD = (p) => { let m = 1e9; for (const o of dest) if (Math.abs(o.x - p.x) < 90) m = Math.min(m, gd(o, p)); return m; };
+          const laneBy = (p) => { for (let j = 0; j < G.paths.length; j++) { const e2 = G.paths[j]; if (e2 === en || e2[1] < 5 || !inB(pbb[j], p, 18)) continue; const q = e2[0]; if (gd(q[0], p) < 16 || gd(q[q.length - 1], p) < 16) return true; } return false; };
+          const gatesBy = []; for (const st of world.settlements || []) for (const q of st.wallGates || []) if (Math.abs(q.p.x - P[k].x) < 400 && Math.abs(q.p.y - P[k].y) < 200) gatesBy.push(q.p);   // (and a gate's street still runs well out of its gate)
+          let run = 0, k2 = k; while (k2 > 1 && run < 110 && !laneBy(P[k2]) && !meets(P[k2 - 1], en, k2 - 1, true) && hD(P[k2 - 1]) < hD(P[k2]) && !gatesBy.some((g) => gd(g, P[k2 - 1]) < 84)) { run += gd(P[k2], P[k2 - 1]); k2--; }
+          let rest = 0; for (let q = 1; q <= k2 && rest < 80; q++) rest += gd(P[q - 1], P[q]);   // (a short way is left whole: what remained of it would be taken up)
+          if (run > 30 && rest >= 80) { k = k2; for (let q = k + 1; q < P.length; q++) gone.push(P[q]); P.length = k + 1; cut = true; } }
         if (P.length < P0.length) { const ln = laneAt(P0[P0.length - 1]); if (ln) { extendLane(ln, P0.slice(Math.max(0, P.length - 1))); (en._lanes || (en._lanes = [])).push([ln, rev]); } }
         if (rev) P.reverse(); }
       if (cut) { again = true; let L = 0; for (let k = 1; k < P.length; k++) L += gd(P[k - 1], P[k]); if (P.length < 2 || L < 40) { if (P.length > 1) for (const [ln, rv] of en._lanes || []) extendLane(ln, rv ? P.slice().reverse() : P.slice()); gone.push(...P); G.paths.splice(i, 1); pbb.splice(i, 1); } else pbb[i] = box(P); } } }
@@ -4806,6 +4830,100 @@ function* tidyRoads(world, roadPts) {
     world.roads = out; }
   if (roadPts) { let n = 0; for (let k = 0; k < roadPts.length; k++) { const p = roadPts[k]; if (nearGone(p) && !kept(p, 7, 40)) continue; roadPts[n++] = p; } roadPts.length = n; }
   if (!dead.size) break; }
+  // Two roads that meet end to end at a corner, out in the open with no third way at the joint (a road come to the end of
+  // a gate's street from the side, the street beyond their meeting since taken up): the corner is worn round, in one easy
+  // curve from a stone's throw back on the one to a stone's throw on along the other. Not through water, a wall or a
+  // house, nor by a bridge; a joint within a town's own ground is as the town laid it.
+  { const waters = world.waters || [], wbb = waters.map((wt) => box(wt.pts)), bridges = world.objects.filter((o) => o.type === "bridge");
+    const wallsS = world.objects.filter((o) => o.type === "wall" && o.pa && o.pb), houses = world.objects.filter((o) => o.type === "building" || o.type === "watermill" || o.type === "tower" || o.type === "gatehouse");
+    const polys = (world.settlements || []).map((st) => st.poly).filter((Q) => Q && Q.length > 2).map((Q) => ({ Q, bb: box(Q) }));
+    const inTown = (p) => polys.some((t) => inB(t.bb, p, 0) && pointInPoly(p, t.Q));
+    const byBridge = (p) => bridges.some((b) => Math.abs(b.x - p.x) < 200 && gd(b, p) < b.len / 2 + 70);
+    const wetAt = (p, m) => waters.some((wt, wi) => inB(wbb[wi], p, wt.w / 2 + m + 2) && polyDist(p, wt.pts) < wt.w / 2 + m);
+    const houseD = (p) => { let m = 1e9; for (const o of houses) if (Math.abs(o.x - p.x) < 80 && Math.abs(o.y - p.y) < 50) m = Math.min(m, gd(o, p)); return m; };
+    const big = G.paths.filter((en) => en[1] >= 18 && !en.pass && en[0].length > 3);
+    const third = (J, A, B) => G.paths.some((en) => { if (en === A || en === B || en[1] < 7) return false; const P = en[0]; for (let k = 0; k < P.length; k++) if (Math.abs(P[k].x - J.x) < 30 && gd(P[k], J) < 26) return true; return false; });
+    // (a way comes onto its bridge along the deck: one that steps onto it from the side, or bends hard at its end, is laid
+    // anew from the middle of the deck straight out past its end and then in one curve back to its old line. Two ways
+    // that met on the deck meet where that curve ends.)
+    const relay = (b, fail, out = 10) => { const half = b.len / 2, co = (p) => { const px = p.x - b.x, py = (p.y - b.y) * 2; return [px * b.dx + py * b.dy, -px * b.dy + py * b.dx]; };
+      const on = G.paths.filter((en) => en[1] >= 12 && en[0].length > 3 && en[0].some((p) => { if (Math.abs(p.x - b.x) > 160) return false; const c = co(p); return Math.abs(c[0]) < half && Math.abs(c[1]) < (b.hw || 16) + 6; }));
+      if (!on.length || on.length > 2) return false;
+      let C, nA = -1, ea = 1, eb = 0;
+      if (on.length === 1) C = on[0][0].slice();
+      else { const A = on[0][0], B = on[1][0]; let hit = false; for (const i of [0, 1]) for (const j of [0, 1]) if (!hit && gd(i ? A[A.length - 1] : A[0], j ? B[B.length - 1] : B[0]) < 3) { hit = true; ea = i; eb = j; } if (!hit) return false;
+        const a = ea ? A.slice() : A.slice().reverse(), b2 = eb ? B.slice().reverse() : B.slice(); C = a.concat(b2.slice(1)); nA = a.length - 1; }
+      let kc = -1, bd = 1e9; for (let k = 0; k < C.length; k++) { if (Math.abs(C[k].x - b.x) > 160) continue; const c = co(C[k]); if (Math.abs(c[1]) < (b.hw || 16) + 10 && Math.abs(c[0]) < bd) { bd = Math.abs(c[0]); kc = k; } }
+      if (kc < 1 || kc > C.length - 2 || bd > 14) return false;
+      const hd = (p, q) => { const x = q.x - p.x, y = (q.y - p.y) * 2, l = Math.hypot(x, y) || 1; return [x / l, y / l]; }, hw = Math.max(...on.map((en) => en[1])) / 2;
+      const side = (dir) => { let k = kc, s = 0; while (k + dir >= 0 && k + dir < C.length) { k += dir; const al = co(C[k])[0]; if (!s && Math.abs(al) > 8) s = Math.sign(al); if (s && al * s >= half + out) break; }
+        if (!s || co(C[k])[0] * s < half + out) return null; const kE = k; { let run = 0; for (let q = kc; q !== kE; q += dir) run += gd(C[q], C[q + dir]); if (run > half + out + 70) return null; }   /* (the way leaves the deck's line only far off: not one to be led onto it) */
+        let need = false, uu = null; for (let q = kc; q !== kE; q += dir) if (Math.abs(co(C[q])[1]) > 5) need = true;
+        { let q = kE, run = 0; while (q + dir >= 0 && q + dir < C.length && run < 70) { run += gd(C[q], C[q + dir]); q += dir; } if (run >= 30) { const u = hd(C[kE], C[q]); uu = u; if ((u[0] * b.dx + u[1] * b.dy) * s < 0.94) need = true; } }
+        return { dir, s, kE, need, u: uu, p: C[kE] }; };
+      const S0 = side(-1), S1 = side(1); if (!S0 || !S1 || S0.s === S1.s || !(S0.need || S1.need)) return false;
+      const lay = (S) => { const { dir, s, kE } = S, E2 = V(b.x + s * b.dx * (half + out), b.y + s * b.dy * (half + out) / 2), str = []; for (let d = 12; d < half + out - 4; d += 12) str.push(V(Math.round((b.x + s * b.dx * d) * 10) / 10, Math.round((b.y + s * b.dy * d / 2) * 10) / 10)); str.push(E2);
+        for (const L of [150, 110, 80, 55]) { let kL = kE, run = 0; while (kL + dir >= 0 && kL + dir < C.length && run < L) { run += gd(C[kL], C[kL + dir]); kL += dir; } if (run < L) continue;
+          const e = C[kL], tb = kL + dir >= 0 && kL + dir < C.length ? hd(C[kL - dir], C[kL + dir]) : hd(C[kL - dir], C[kL]), ax = E2.x, ay = E2.y * 2, bx = e.x, by = e.y * 2, ch = Math.hypot(bx - ax, by - ay), n = Math.max(6, Math.ceil(ch / 9)), cv = [];
+          for (let q = 1; q < n; q++) { const t = q / n, t2 = t * t, t3 = t2 * t, h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = -2 * t3 + 3 * t2, h3 = t3 - t2; cv.push(V(Math.round((h0 * ax + h1 * s * b.dx * ch + h2 * bx + h3 * tb[0] * ch) * 10) / 10, Math.round((h0 * ay + h1 * s * b.dy * ch + h2 * by + h3 * tb[1] * ch) * 5) / 10)); }
+          const old = []; for (let q = kc + dir; q !== kL; q += dir) old.push(C[q]); const was = Math.min(...old.map(houseD));
+          if (cv.some((q) => wetAt(q, 5) || houseD(q) < Math.min(was, hw + 16)) || str.some((q) => houseD(q) < Math.min(was, hw + 16))) continue;
+          const line = str.concat(cv, [e]); if (wallsS.some((w) => { if (Math.abs(w.x - b.x) > 300 || Math.abs(w.y - b.y) > 180) return false; for (let k = 0; k < line.length - 1; k++) if (segX(line[k], line[k + 1], w.pa, w.pb)) return true; return false; })) continue;
+          // (no lane that came to the old line is left hanging beside the new one)
+          if (G.paths.some((en) => { if (on.includes(en) || en[1] < 5) return false; for (const E of [en[0][0], en[0][en[0].length - 1]]) { if (Math.abs(E.x - b.x) > 300 || !old.some((o) => gd(o, E) < hw + 4)) continue; if (!line.some((o) => gd(o, E) < 7)) return true; } return false; })) continue;
+          return { kL, pts: str.concat(cv, [e]) }; }
+        return null; };
+      const N0 = lay(S0), N1 = lay(S1); if ((S0.need && !N0) || (S1.need && !N1) || (!N0 && !N1)) { for (const S of [S0, S1]) if (S.need && !(S === S0 ? N0 : N1) && S.u) fail.push(S); return false; }
+      const lo = N0 ? N0.kL : kc, hi = N1 ? N1.kL : kc, mid = N0 && N1 ? [V(b.x, b.y)] : [C[kc]];
+      const left = N0 ? N0.pts.slice().reverse() : [], right = N1 ? N1.pts : [];   // (left ends at the middle; right runs on from it)
+      const head = C.slice(0, lo + (N0 ? 0 : 0)), tail = C.slice(hi + 1), core = (N0 ? left : []).concat(mid, N1 ? right : []);
+      const NC = (N0 ? head : C.slice(0, kc)).concat(core, N1 ? tail : C.slice(kc + 1));
+      if (roadPts) roadPts.push(...core);
+      for (const R of world.roads || []) { let i0 = -1, i1 = -1; for (let k = 0; k < R.length; k++) { if (Math.abs(R[k].x - b.x) > 400) continue; if (gd(R[k], C[lo]) < 3) i0 = k; if (gd(R[k], C[hi]) < 3) i1 = k; } if (i0 < 0 || i1 < 0 || i0 === i1) continue;
+        const fw = i0 < i1, seq = core.map((q) => V(q.x, q.y)); R.splice(Math.min(i0, i1), Math.abs(i1 - i0) + 1, ...(fw ? seq : seq.reverse())); }
+      if (on.length === 1) on[0][0] = NC;
+      else { const iHead = (N0 ? head : C.slice(0, kc)).length;   // (where the old points before the new stretch end)
+        let cut; if (nA <= lo) cut = nA; else if (nA >= hi) cut = NC.length - (C.length - nA); else cut = nA <= kc && N0 ? iHead : NC.length - tail.length - 1;
+        if (cut < 2 || cut > NC.length - 3) return true;
+        const pa = NC.slice(0, cut + 1), pb = NC.slice(cut); on[0][0] = ea ? pa : pa.reverse(); on[1][0] = eb ? pb.reverse() : pb; } return true; };
+    // (a bridge in a town that lies well askew of the water is turned square to it, or nearly, where its street can be led
+    // onto it so in a curve each side: where it cannot, it stays as the street has it)
+    { const towns = (world.settlements || []).map((st) => st.reach || st.grown || st.poly).filter((Q) => Q && Q.length > 2);
+      for (const b of bridges) { let best = null;
+        waters.forEach((wt, wi) => { if (!inB(wbb[wi], b, 60)) return; for (let q = 0; q < wt.pts.length - 1; q++) { const a = wt.pts[q], c = wt.pts[q + 1], dx = c.x - a.x, dy = c.y - a.y, t = Math.max(0, Math.min(1, ((b.x - a.x) * dx + (b.y - a.y) * dy) / (dx * dx + dy * dy || 1))), p = V(a.x + dx * t, a.y + dy * t), d = gd(p, b); if (!best || d < best.d) { const a0 = wt.pts[Math.max(0, q - 1)], z = wt.pts[Math.min(wt.pts.length - 1, q + 2)]; best = { d, p, tx: z.x - a0.x, ty: (z.y - a0.y) * 2 }; } } });
+        if (!best || best.d > 30) continue; const tl = Math.hypot(best.tx, best.ty) || 1, tx = best.tx / tl, ty = best.ty / tl, along = tx * b.dx + ty * b.dy; if (Math.abs(along) <= 0.4226) continue;   // (within 25 degrees of square)
+        if (!towns.some((Q) => pointInPoly(b, Q) || polyDist(b, Q.concat([Q[0]])) < 120)) continue;
+        const keep = [b.x, b.y, b.dx, b.dy, b.sort], sg = Math.sign(-ty * b.dx + tx * b.dy) || 1, nx = -ty * sg, ny = tx * sg;
+        for (const lean of [0, 0.36]) { const vx = nx + tx * lean * Math.sign(along), vy = ny + ty * lean * Math.sign(along), vl = Math.hypot(vx, vy);
+          b.x = Math.round(best.p.x); b.y = Math.round(best.p.y); b.dx = vx / vl; b.dy = vy / vl; b.sort = b.y - 400;
+          if (relay(b, [], 34)) break; [b.x, b.y, b.dx, b.dy, b.sort] = keep; } } }
+    for (const b of bridges) { const fail = []; if (relay(b, fail) || !fail.length) continue;
+      // (where a house or a wall stands in the way of that, the bridge itself is turned to lie along the way that comes to it, if that is still fairly square to the water)
+      const keep = [b.x, b.y, b.dx, b.dy, b.sort];
+      for (const S of fail) { const p = S.p, u = S.u, a = V(p.x - u[0] * 260, p.y - u[1] * 130), c = V(p.x + u[0] * 60, p.y + u[1] * 30); let X = null, bd = 90;
+        waters.forEach((wt, wi) => { if (!inB(wbb[wi], b, 120)) return; for (let q = 0; q < wt.pts.length - 1; q++) { const x = segX(a, c, wt.pts[q], wt.pts[q + 1]); if (!x || gd(x, V(keep[0], keep[1])) >= bd) continue; const rx = wt.pts[q + 1].x - wt.pts[q].x, ry = (wt.pts[q + 1].y - wt.pts[q].y) * 2, rl = Math.hypot(rx, ry) || 1; if (Math.abs((rx * u[0] + ry * u[1]) / rl) > 0.57) continue; bd = gd(x, V(keep[0], keep[1])); X = x; } });
+        if (!X) continue; b.x = Math.round(X.x); b.y = Math.round(X.y); b.dx = u[0]; b.dy = u[1]; b.sort = b.y - 400;
+        if (relay(b, [])) break; [b.x, b.y, b.dx, b.dy, b.sort] = keep; } }
+    for (const A of big) for (const ea of [0, 1]) { const J = ea ? A[0][A[0].length - 1] : A[0][0];
+      const B = big.find((en) => en !== A && (gd(en[0][0], J) < 3 || gd(en[0][en[0].length - 1], J) < 3)); if (!B || G.paths.indexOf(B) < G.paths.indexOf(A)) continue;
+      if (!((A[3] || 1) >= 1.5 || (B[3] || 1) >= 1.5) || inTown(J) || byBridge(J) || third(J, A, B)) continue;
+      const PA = ea ? A[0] : A[0].slice().reverse(), eb = gd(B[0][0], J) < 3 ? 0 : 1, PB = eb ? B[0].slice().reverse() : B[0];   // (PA runs in to J; PB runs on from it)
+      const back = (P, L) => { let run = 0, k = P.length - 1; while (k > 0 && run < L) { run += gd(P[k], P[k - 1]); k--; } return run >= L && k > 1 ? k : -1; };
+      const fwd = (P, L) => { let run = 0, k = 0; while (k < P.length - 1 && run < L) { run += gd(P[k], P[k + 1]); k++; } return run >= L && k < P.length - 2 ? k : -1; };
+      const hd = (p, q) => { const x = q.x - p.x, y = (q.y - p.y) * 2, l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+      { const i0 = back(PA, 30), i1 = fwd(PB, 30); if (i0 < 0 || i1 < 0) continue; const u = hd(PA[i0], J), v = hd(J, PB[i1]); if (u[0] * v[0] + u[1] * v[1] > 0.82) continue; }   // (under some 35 degrees: no corner)
+      for (const L of [120, 85, 55]) { const ia = back(PA, L), ib = fwd(PB, L); if (ia < 0 || ib < 0) continue;
+        const a = PA[ia], b = PB[ib], ta = hd(PA[ia - 1], PA[Math.min(PA.length - 1, ia + 1)]), tb = hd(PB[Math.max(0, ib - 1)], PB[ib + 1]), ax = a.x, ay = a.y * 2, bx = b.x, by = b.y * 2, ch = Math.hypot(bx - ax, by - ay), n = Math.max(6, Math.ceil(ch / 9) * 2), cv = [];
+        for (let q = 1; q < n; q++) { const t = q / n, t2 = t * t, t3 = t2 * t, h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = -2 * t3 + 3 * t2, h3 = t3 - t2; cv.push(V(Math.round((h0 * ax + h1 * ta[0] * ch + h2 * bx + h3 * tb[0] * ch) * 10) / 10, Math.round((h0 * ay + h1 * ta[1] * ch + h2 * by + h3 * tb[1] * ch) * 5) / 10)); }
+        const old = PA.slice(ia).concat(PB.slice(0, ib + 1)), hw = Math.max(A[1], B[1]) / 2, was = Math.min(...old.map(houseD));
+        if (cv.some((q) => wetAt(q, hw + 2) || inTown(q) || houseD(q) < Math.min(was, hw + 16)) || old.some((q) => byBridge(q))) continue;
+        if (G.paths.some((en) => { if (en === A || en === B || en[1] < 5) return false; for (const E of [en[0][0], en[0][en[0].length - 1]]) { if (Math.abs(E.x - J.x) > 200 || !old.some((o) => gd(o, E) < 10)) continue; if (!cv.some((o) => gd(o, E) < 6)) return true; } return false; })) continue;   // (no way that came to the old corner is left hanging beside the new curve)
+        const line = [a].concat(cv, [b]); if (wallsS.some((w) => { if (Math.abs(w.x - J.x) > 200 || Math.abs(w.y - J.y) > 120) return false; for (let k = 0; k < line.length - 1; k++) if (segX(line[k], line[k + 1], w.pa, w.pb)) return true; return false; })) continue;
+        const m = n / 2 - 1, NA = PA.slice(0, ia + 1).concat(cv.slice(0, m + 1)), NB = cv.slice(m).concat(PB.slice(ib));   // (they meet at the curve's middle)
+        A[0] = ea ? NA : NA.reverse(); B[0] = eb ? NB.reverse() : NB; if (roadPts) roadPts.push(...cv);
+        for (const R of world.roads || []) for (const e of [0, 1]) { const E = e ? R[R.length - 1] : R[0]; if (!E || gd(E, J) > 3 || R.length < 4) continue; const Q = e ? R : R.reverse();   // (and the way the travellers take)
+          let k = Q.length - 1, run = 0; while (k > 1 && run < L) { run += gd(Q[k], Q[k - 1]); k--; } const half = gd(Q[k], a) <= gd(Q[k], b) ? cv.slice(0, m + 1) : cv.slice(m).reverse(); Q.length = k + 1; Q.push(...half.map((q) => V(q.x, q.y))); if (!e) R.reverse(); }
+        break; } } }
 }
 function addTracks(world, rng0, S, waters, roadPts, K) {
   const Z = K ? K.RS : S, LO = world.origin || V(0, 0), at = (p, n = 0) => (K ? rngOf(hashInt(Math.round(p.x + LO.x) * 7919 + Math.round(p.y + LO.y) * 104729 + n)) : rng0);   // (by its place in the land, wherever the map's corner lies)
@@ -4825,6 +4943,7 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
   const outside = (K ? K.sroad.filter((_, i) => i % 2 === 0) : roadPts).filter((p) => !byBridge(p) && !Z.some((st) => insideTown(st, p, -60)));
   const nearestOn = (list, q, lo, hi) => { let best = null, bd = hi; for (const p of list) { const d = dist(GP(p), GP(q)); if (d > lo && d < bd) { bd = d; best = p; } } return best && [best, bd]; };
   const tracks = [], foot = [], turns = [];
+  let wayEndsL = null; const wayEnds = () => wayEndsL || (wayEndsL = world.ground.paths.filter((en) => en[1] >= 12 && en[0].length > 1).flatMap((en) => [en[0][0], en[0][en[0].length - 1]]));
   const cart = (a, b) => { const pts = wanderBetween(a, b, at(b, 1), true); if (!lineOk(pts)) return null; world.ground.addPath(pts, 14, false, 1); for (const q of dense(pts)) { q.cart = true; roadPts.push(q); } tracks.push(pts); return pts; };
   const path = (a, b) => { const pts = wanderBetween(a, b, at(b, 2)); if (!lineOk(pts, 1, 8)) return null; world.ground.addPath(pts, 7, false, 1); foot.push(...dense(pts)); return pts; };
   // 1. a cart track to every field that no road or track already reaches
@@ -4837,6 +4956,7 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
       const hit = nearestOn(outside, e, 0, 420); if (hit && (!best || hit[1] < best[2])) best = [hit[0], e, hit[1]];
     }
     if (!best || best[2] < 50) continue;   // right by a road already
+    if (best[2] < 96 && !wayEnds().some((q) => dist(GP(q), GP(best[0])) < 40)) continue;   // (a short track off the side of a road is a stub; one that carries a way's end on to the field is not)
     if (tracks.some((t) => t.some((p) => dist(GP(p), GP(best[1])) < 70))) continue;
     cart(best[0], best[1]);
   }
@@ -4859,7 +4979,7 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
       let fc = null; for (const f of K ? K.fields : world.ground.fields) for (const q of f) { const d = dist(GP(q), GP(b)); if (d < 150 && (!fc || d < fc[1])) fc = [q, d, f]; }
       if (fc && K && !world.ground.fields.includes(fc[2])) continue;   // (toward a field not yet sown: the track comes with it)
       if (fc) { const c = fc[2].reduce((u, q) => V(u.x + q.x / 4, u.y + q.y / 4), V(0, 0)), gq = GP(fc[0]), gc = GP(c), l = dist(gq, gc) || 1; b = SP(V(gq.x + (gq.x - gc.x) / l * 12, gq.y + (gq.y - gc.y) / l * 12)); kit = null; }
-      if (!ok(b, 30) || (K ? turns : tracks).some((tr) => tr.some((p) => dist(GP(p), GP(b)) < 140))) { if (!K) next = run + 60; continue; }
+      if (!ok(b, 30) || (kit && nearestOn(outside, b, 0, 46)) || (K ? turns : tracks).some((tr) => tr.some((p) => dist(GP(p), GP(b)) < 140))) {   /* (no clearing or pasture set down at the side of another road) */ if (!K) next = run + 60; continue; }
       const tr = cart(a, b); if (!tr) { if (!K) next = run + 60; continue; }
       turns.push(tr); if (!K) { run = 0; next = rng.range(320, 560); } made++;
       if (kit) {
@@ -4875,12 +4995,13 @@ function addTracks(world, rng0, S, waters, roadPts, K) {
   for (const tr of tracks) {
     const mid = tr[Math.floor(tr.length / 2)], end = tr[tr.length - 1];
     let wbest = null;
-    for (const wt of waters) for (const q of dense(wt.pts)) { const d = dist(GP(q), GP(mid)); if (d < 320 && (!wbest || d < wbest[1])) wbest = [q, d, wt]; }
+    for (const wt of waters) for (const q of dense(wt.pts)) { const d = dist(GP(q), GP(mid)); if (d < 210 && (!wbest || d < wbest[1])) wbest = [q, d, wt]; }
     if (wbest) { const [q, d, wt] = wbest, gq = GP(q), gm = GP(mid), back = (wt.w / 2 + 14) / (d || 1);
       // (not where a road or a track runs just over the water: a path down to the bank there reads as a road the river cut in two)
       let over = false; for (let t = 30; t <= 240 && !over; t += 15) { const b = SP(V(gq.x + (gq.x - gm.x) / (d || 1) * t, gq.y + (gq.y - gm.y) / (d || 1) * t)); over = nearRoad(roadPts, b, 30, 18); }
       if (!over) path(mid, SP(V(gq.x + (gm.x - gq.x) * back, gq.y + (gm.y - gq.y) * back))); }
-    const on = nearestOn(outside.concat(...tracks.filter((t) => t !== tr)), end, 120, 360);
+    const g0 = GP(tr[0]), ge = GP(end), gb = GP(tr[Math.max(0, tr.length - 4)]), hl = dist(gb, ge) || 1, hx = (ge.x - gb.x) / hl, hy = (ge.y - gb.y) / hl;
+    const on = nearestOn(outside.concat(...tracks.filter((t) => t !== tr)).filter((p) => { const gp = GP(p); return dist(gp, g0) >= 160 && (gp.x - ge.x) * hx + (gp.y - ge.y) * hy > -0.17 * dist(gp, ge); }), end, 120, 360);   // (nor sharply back the way the track came)   // (not back to the road at the very place the track left it: a path doubling the track)
     if (on) path(end, on[0]);
     else {   // on into the country, roughly the way the track was going
       const rng = at(end, 5), g1 = GP(end), g0 = GP(tr[Math.max(0, tr.length - 4)]), l = dist(g0, g1) || 1, len = rng.range(140, 260), tw = rng.range(-0.6, 0.6);
@@ -7254,7 +7375,10 @@ async function buildOverview0(list, prov) {
     const n = path.length, sh = path.map((g) => RG.road[g]), [ea, ka0] = gateA.get(path[0]), [eb, kb0] = gateB.get(path[n - 1]) || [null, 0], gb = eb != null ? Sb.gexits[eb] : null, pieces = [];
     // (the way a road sets off from a street, or comes into it: along the street where it is going that way, a fork, and square off it otherwise)
     // (out: +1 setting off, -1 coming in. From the end of a gate's street the road runs straight on as the street was going, and only then bends for where it is bound: no corner at the street's end)
-    const yDir = (D, k, go, out = 0, hd = null) => { if (D.length < 2) return hd && out && (hd.x * go.x + hd.y * go.y) * out > -0.35 ? V(hd.x * out, hd.y * out) : null;   /* (hd: the way a street that is one point long runs, out through its gate) */ const o = unit(D[Math.max(0, k - 1)], D[Math.max(1, k)]), d = o.x * go.x + o.y * go.y; if (out && k >= D.length - 1 && d * out > -0.35) return V(o.x * out, o.y * out); if (Math.abs(d) < 0.25) return null; const sg = Math.sign(d), x = o.x * sg + go.x, y = o.y * sg + go.y, l = Math.hypot(x, y) || 1; return V(x / l, y / l); };
+    // (top: how far the street is laid so far. A road that leaves it there, or further out, leaves the end of the street as it will
+    // stand: it runs on as the street was going. The mark .end on the way handed back says so: see setOff)
+    const endT = (x, y) => { const t = V(x, y); t.end = 1; return t; };
+    const yDir = (D, k, go, out = 0, hd = null, top = 1e9) => { if (D.length < 2) return hd && out && (hd.x * go.x + hd.y * go.y) * out > -0.35 ? endT(hd.x * out, hd.y * out) : null;   /* (hd: the way a street that is one point long runs, out through its gate) */ const o = unit(D[Math.max(0, k - 1)], D[Math.max(1, k)]), d = o.x * go.x + o.y * go.y; if (out && (k >= D.length - 1 || k >= top) && d * out > -0.35) return endT(o.x * out, o.y * out); if (Math.abs(d) < 0.25) return null; const sg = Math.sign(d), x = o.x * sg + go.x, y = o.y * sg + go.y, l = Math.hypot(x, y) || 1; return V(x / l, y / l); };
     const herm = (P0, T0, P1, T1) => { const A = GP(P0), B = GP(P1), L = Math.hypot(B.x - A.x, B.y - A.y), m = Math.max(3, Math.round(L / 26)), out = []; for (let i = 1; i < m; i++) { const u = i / m, u2 = u * u, u3 = u2 * u, h0 = 2 * u3 - 3 * u2 + 1, h1 = u3 - 2 * u2 + u, h2 = -2 * u3 + 3 * u2, h3 = u3 - u2; out.push(SP(V(h0 * A.x + h1 * T0.x * L + h2 * B.x + h3 * T1.x * L, h0 * A.y + h1 * T0.y * L + h2 * B.y + h3 * T1.y * L))); } return out; };
     const unit = (A, B) => { const a2 = GP(A), b2 = GP(B), l = Math.hypot(b2.x - a2.x, b2.y - a2.y) || 1; return V((b2.x - a2.x) / l, (b2.y - a2.y) / l); };
     const fork = (rid, by, toward, away) => {   // where a stretch meets road rid near cell `by`: the place on that road, and the way along it (toward a cell, or away from one)
@@ -7266,7 +7390,32 @@ async function buildOverview0(list, prov) {
       const fwd = (dist(hi, ref) < dist(lo, ref)) === (toward != null) ? hi : lo;
       return { j, R, rid, p: R[j], t: dist(fwd, R[j]) > 1 ? unit(R[j], fwd) : null };
     };
-    let ka = ka0, kb = kb0, hA = 2, hB = 3;
+    let ka = ka0, kb = kb0, hA = 2, hB = 3; const topOf = (i, e) => { const Ls = apLaid.get(i + ":" + e); return Ls && Ls.length ? Ls[Ls.length - 1].k1 : 0; };
+    // A road sets off from the end of a street the way the street was going, and comes round for where it is bound in one
+    // easy arc (a turning circle of 140), then straight on to rejoin its own course where the two run nearest alike: the
+    // turn is made along the road, out in the open, and no corner is left at the joint. (t: the street's way there, on the
+    // ground. Left as it was where the arc would run over water, a town's ground or rock, or finds no place to rejoin.)
+    const setOff = (pts, t) => { const G = pts.map(GP), n = G.length, P0 = G[0], R = 140; if (n < 6) return pts;
+      const cum = [0]; for (let k = 1; k < n; k++) cum.push(cum[k - 1] + Math.hypot(G[k].x - G[k - 1].x, G[k].y - G[k - 1].y));
+      { let k = 1; while (k < n - 1 && cum[k] < 40) k++; const c = V(G[k].x - P0.x, G[k].y - P0.y), cl = Math.hypot(c.x, c.y) || 1; if ((c.x * t.x + c.y * t.y) / cl > 0.978) return pts; }   // (it sets off that way already)
+      let best = null;
+      for (let j = 2; j < n - 1; j++) { if (cum[j] < 110) continue; if (cum[j] > 640) break; const Q = G[j], sd = t.x * (Q.y - P0.y) - t.y * (Q.x - P0.x) >= 0 ? 1 : -1;
+        const C = V(P0.x - t.y * sd * R, P0.y + t.x * sd * R), dx = Q.x - C.x, dy = Q.y - C.y, d = Math.hypot(dx, dy); if (d < R * 1.03) continue;
+        const a0 = Math.atan2(P0.y - C.y, P0.x - C.x), aq = Math.atan2(dy, dx), al = Math.acos(R / d), aT = aq - sd * al; let phi = (aT - a0) * sd; while (phi < 0) phi += 2 * Math.PI; while (phi >= 2 * Math.PI) phi -= 2 * Math.PI;
+        if (phi > 2.1) continue; const T = V(C.x + R * Math.cos(aT), C.y + R * Math.sin(aT)), hl = Math.hypot(Q.x - T.x, Q.y - T.y) || 1, hx = (Q.x - T.x) / hl, hy = (Q.y - T.y) / hl;
+        const a = G[j - 1], b = G[j + 1], rl = Math.hypot(b.x - a.x, b.y - a.y) || 1, mis = Math.acos(Math.max(-1, Math.min(1, (hx * (b.x - a.x) + hy * (b.y - a.y)) / rl)));
+        if (mis < 0.6 && (!best || mis < best.mis - 0.02)) best = { mis, j, C, a0, phi, sd, T, Q }; }
+      if (!best) return pts;
+      const { j, C, a0, phi, sd, T, Q } = best, lead = [], m = Math.max(1, Math.round(phi * R / 14)); for (let q = 1; q <= m; q++) { const an = a0 + sd * phi * q / m; lead.push(V(C.x + R * Math.cos(an), C.y + R * Math.sin(an))); }
+      const tl = Math.hypot(Q.x - T.x, Q.y - T.y), m2 = Math.max(1, Math.round(tl / 24)); for (let q = 1; q < m2; q++) lead.push(V(T.x + (Q.x - T.x) * q / m2, T.y + (Q.y - T.y) * q / m2));
+      const out = lead.map((g) => { const p = SP(g); return V(Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10); });
+      for (const q of out) { const c = RG.cellOf(q); if (c >= 0 && (RG.blk[c] & 7 || (RG.town[c] && RG.town[c] !== a + 1 && RG.town[c] !== bi + 1))) return pts; }
+      for (let k = 0; k <= j; k++) if (RG.wet(pts[k])) return pts;   // (nor where the road goes over water in that first stretch: its run onto the bridge stays)
+      if (out.some((q) => RG.wet(q))) return pts;
+      let N = [pts[0]].concat(out, pts.slice(j));
+      // (where it comes back to its course at a slant, that joint is worn round)
+      if (best.mis > 0.12) { const j0 = out.length; for (let it = 0; it < 40; it++) { const M = N.slice(); for (let k = Math.max(2, j0 - 5); k <= Math.min(N.length - 2, j0 + 5); k++) M[k] = V(Math.round((N[k - 1].x + 2 * N[k].x + N[k + 1].x) * 2.5) / 10, Math.round((N[k - 1].y + 2 * N[k].y + N[k + 1].y) * 2.5) / 10); N = M; } }
+      return N; };
     for (let i = 0; i < n;) {
       if (sh[i] && !(i === 0 && !sh[1])) { i++; continue; }
       let i0 = i, i1 = i; while (i1 + 1 < n && !sh[i1 + 1]) i1++;
@@ -7275,12 +7424,12 @@ async function buildOverview0(list, prov) {
       const cells = path.slice(i0, i1 + 1).map(RG.mid); let head = [], tail = [], f0 = null, f1 = null;
       if (i0 === 0) { const DA = apOf(a, ea), hd = apHead.get(a + ":" + ea);
         if (ka > 0 && stretched(a, ea, DA)) { const go = unit(DA[0], cells[Math.min(cells.length - 1, 3)]); if (cells.length > 5 && hd.x * go.x + hd.y * go.y > 0.5) hA = 4; else ka = 0; }
-        const P1 = cells[Math.min(cells.length - 1, hA)], p = DA[ka]; f0 = { p, t: yDir(DA, ka, unit(p, P1), 1, hd), own: 1 }; }
+        const P1 = cells[Math.min(cells.length - 1, hA)], p = DA[ka]; f0 = { p, t: yDir(DA, ka, unit(p, P1), 1, hd, topOf(a, ea)), own: 1 }; }
       else { let k = i0 - 1; while (k > 0 && sh[k - 1] === sh[i0 - 1] && i0 - k < 5) k--; f0 = fork(sh[i0 - 1] - 1, path[i0 - 1], null, path[k]); if (k === i0 - 1) f0.t = null; }
       if (atGateB && ext) { cells.pop(); if (ext.t && cells.length > 4) f1 = { p: gb, t: ext.t, own: 2 }; else tail = [gb]; }   // (ext.t: the way it must come in by)
       else if (atGateB) { const DB = apOf(b, eb), hd = apHead.get(b + ":" + eb);
         if (kb > 0 && stretched(b, eb, DB)) { const go = unit(DB[0], cells[Math.max(0, cells.length - 4)]); if (cells.length > (hA === 4 && i0 === 0 ? 9 : 5) && hd.x * go.x + hd.y * go.y > 0.5) hB = 5; else kb = 0; }
-        const P0 = cells[Math.max(0, cells.length - hB)], p = DB[kb]; f1 = { p, t: yDir(DB, kb, unit(P0, p), -1, hd), own: 1 }; }
+        const P0 = cells[Math.max(0, cells.length - hB)], p = DB[kb]; f1 = { p, t: yDir(DB, kb, unit(P0, p), -1, hd, topOf(b, eb)), own: 1 }; }
       else { let k = i1 + 1; while (k < n - 1 && sh[k + 1] === sh[i1 + 1] && k - i1 < 5) k++; f1 = fork(sh[i1 + 1] - 1, path[i1 + 1], path[k], null); if (k === i1 + 1) f1.t = null; }
       // (a short way between a gate's street and the road or street it meets: one easy curve from the one to the other)
       const short = cells.length < (f0 && f1 ? 4 : 2), link = short && f0 && f1 && (f0.own || f1.own) && dist(f0.p, f1.p) > 30;
@@ -7297,6 +7446,8 @@ async function buildOverview0(list, prov) {
       pts = gentleRoad(pts, 0, pts.length - 1);
       pts = pts.map((q) => V(Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10));
       if (f0) pts[0] = f0.p; if (f1) pts[pts.length - 1] = f1.p;
+      if (f0 && f0.own === 1 && f0.t && f0.t.end) pts = setOff(pts, f0.t);
+      if (f1 && f1.own === 1 && f1.t && f1.t.end) pts = setOff(pts.slice().reverse(), V(-f1.t.x, -f1.t.y)).reverse();
       if (f0 && f0.own === 1) tapStreet(a, ea, ka, rw, paved); if (f1 && f1.own === 1) tapStreet(b, eb, kb, rw, paved);
       pieces.push({ pts, f0: f0 && !f0.own ? f0 : null, f1: f1 && !f1.own ? f1 : null });
     }
@@ -7664,6 +7815,7 @@ async function buildOverview0(list, prov) {
   if (due()) await rest();
   wallsClear(world);
   if (due()) await rest();
+  wallEnds(world);
   waterClear(world, waters);
   if (due()) await rest();
   // (a place is called a river town only where the river does run through it: a hamlet whose river ends short of it is not one)
@@ -7705,7 +7857,7 @@ function clearDoors(world) {
 }
 function clearVerges(world) {
   const C = 96, grid = new Map();
-  for (const en of world.ground.paths) { if (en[1] < 7) continue; const hw = pathHalf(en), P = en[0];
+  for (const en of world.ground.paths) { if (en[1] < 5) continue; const hw = pathHalf(en), P = en[0];   // (the narrow paths as well: no tree or bush stands in the way to a door)
     for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 6));
       for (let t = k ? 1 : 0; t <= n; t++) { const x = a.x + (b.x - a.x) * t / n, y = a.y + (b.y - a.y) * t / n, key = Math.floor(x / C) * 65536 + Math.floor(y / C); let g = grid.get(key); if (!g) grid.set(key, g = []); g.push(x, y, hw); } } }
   const on = (x, y, m) => { for (let cx = Math.floor((x - 40) / C); cx <= Math.floor((x + 40) / C); cx++) for (let cy = Math.floor((y - 40) / C); cy <= Math.floor((y + 40) / C); cy++) { const g = grid.get(cx * 65536 + cy); if (g) for (let i = 0; i < g.length; i += 3) { const r = g[i + 2] + m; if (Math.abs(g[i] - x) < r && Math.abs(g[i + 1] - y) < r && Math.hypot(g[i] - x, g[i + 1] - y) < r) return true; } } return false; };
@@ -7728,7 +7880,7 @@ function clearVerges(world) {
         o.x = q.x; o.y = q.y; return true; }
       return false; }); }
   world.objects = world.objects.filter((o) => {
-    if (o.type === "forest") return o.square || (o.street || o.park ? !onRoad(o.x, o.y - 1, 4.5) : !on(o.x, o.y - 1, o.lone ? 7 : 9));
+    if (o.type === "forest") return o.square || (o.street ? !onRoad(o.x, o.y - 1, 4.5) : o.park ? !onRoad(o.x, o.y - 1, 4.5) && !on(o.x, o.y - 1, 4.5) : !on(o.x, o.y - 1, o.lone ? 7 : 9));
     if (o.type === "bush") return o.square || !on(o.x, o.y - 1, 5);
     if (o.type === "prop" && o.kind === "rocks") return !on(o.px ?? o.x, o.py ?? o.y, 5);
     if (o.type === "prop" && !o.yard && LOOSE.has(o.kind)) { const x = o.px ?? o.x, y = o.py ?? o.y - 2; return inSquare(x, y) || !onRoad(x, y, 2); }   // (a woodcutters' stump or a barrow left out in the country, where a road was since laid)
@@ -7742,6 +7894,22 @@ function clearVerges(world) {
 // street that ends under a tower stops short of it; and where a street runs past a tower closer than its own painted
 // breadth (the towers either side of an opening in the wall), the street draws in to pass between them, centred in
 // the opening, and widens again beyond. No tower or wall is moved.
+// No way pokes its end through a town wall where there is no gate: with the last gates cut, an end that still crosses
+// a wall stops short on the side it came from.
+function wallEnds(world) {
+  const G = world.ground, gd = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2), gatesP = [];
+  for (const st of world.settlements || []) for (const q of st.wallGates || []) gatesP.push(q.p); for (const o of world.objects) if (o.type === "gatehouse") gatesP.push(o);
+  const walls = world.objects.filter((o) => o.type === "wall" && o.pa && o.pb && !o.water); if (!walls.length) return;
+  for (const en of G.paths) { if (en[1] < 5 || en.pass) continue;
+    for (const e of [0, 1]) { const P = e ? en[0].slice().reverse() : en[0]; if (P.length < 3) continue; let run = 0, hitK = -1, X = null;
+      for (let k = 0; k < P.length - 1 && run < 46 && hitK < 0; k++) { const p = P[k], q = P[k + 1]; for (const w of walls) { if (Math.abs(w.x - p.x) > 60 || Math.abs(w.y - p.y) > 40) continue; const x = segX(p, q, w.pa, w.pb); if (x && !gatesP.some((g) => Math.hypot(g.x - x.x, g.y - x.y) < 40)) { hitK = k; X = x; break; } } run += gd(p, q); }
+      if (hitK < 0 && en[1] >= 12) { const E = P[0], hw = pathHalf(en); let near = null;   // (or runs right up against it)
+        for (const w of walls) { if (Math.abs(w.x - E.x) > 40 || Math.abs(w.y - E.y) > 30) continue; const dx = w.pb.x - w.pa.x, dy = w.pb.y - w.pa.y, t = Math.max(0, Math.min(1, ((E.x - w.pa.x) * dx + (E.y - w.pa.y) * dy) / (dx * dx + dy * dy || 1))), c = V(w.pa.x + dx * t, w.pa.y + dy * t); if (Math.hypot(c.x - E.x, c.y - E.y) < hw + 3 && (!near || Math.hypot(c.x - E.x, c.y - E.y) < Math.hypot(near.x - E.x, near.y - E.y))) near = c; }
+        if (near && !gatesP.some((g) => Math.hypot(g.x - near.x, g.y - near.y) < 40)) { let k = 0; while (k < P.length - 2 && k < 8 && Math.hypot(P[k].x - near.x, P[k].y - near.y) < hw + 6) k++; if (k > 0) { const N = P.slice(k); en[0] = e ? N.reverse() : N; } }
+        continue; }
+      if (hitK < 0) continue; const keep = pathHalf(en) + 5; let k = hitK + 1; while (k < P.length - 2 && gd(P[k], X) < keep) k++; if (P.length - k < 2) continue;
+      const N = P.slice(k); en[0] = e ? N.reverse() : N; } }
+}
 function gateNecks(world) {
   const G = world.ground, T = world.objects.filter((o) => o.type === "tower"), dead = new Set();
   for (let i = 0; i < T.length; i++) { if (dead.has(T[i])) continue; for (let j = i + 1; j < T.length; j++) if (T[j].kind === T[i].kind && Math.abs(T[j].x - T[i].x) < 3 && Math.abs(T[j].y - T[i].y) < 3) dead.add(T[T[i].tall && !T[j].tall ? j : T[j].tall && !T[i].tall ? i : j]); }
@@ -7750,6 +7918,7 @@ function gateNecks(world) {
   if (dead.size) world.objects = world.objects.filter((o) => !dead.has(o));
   const obs = []; for (const o of world.objects) { if (o.type === "tower" && !dead.has(o)) obs.push({ x: o.x, y: o.y - 4, rx: 9, ry: 4.5, t: o }); else if (o.type === "wall") obs.push({ x: o.pa.x, y: o.pa.y, rx: 2, ry: 2 }, { x: o.pb.x, y: o.pb.y, rx: 2, ry: 2 }); }
   const towers = obs.filter((o) => o.t); if (!towers.length) return;
+  let feetL = null; const feet = () => feetL || (feetL = world.objects.filter((o) => o.type === "building").map((o) => { try { return footBox(o); } catch (e) { return null; } }).filter(Boolean));
   const extra = [];
   for (let pi = 0; pi < G.paths.length; pi++) {
     const en = G.paths[pi]; if (en[1] < 12 || en[0].length < 2) continue;
@@ -7776,8 +7945,13 @@ function gateNecks(world) {
       for (const o of obs) { if (o === tw) continue; const dx = o.x - c.x, dy = o.y - c.y; if (Math.abs(dx) > 60 || Math.abs(dy) > 60) continue; const side = -(dx * nx + dy * ny), along = Math.abs(dx * tx + dy * ty); if (side <= 0 || along > 14) continue; eO = Math.min(eO, side - Math.hypot(o.rx * nx, o.ry * ny)); }
       const shift = Math.max(0, Math.min((eO - eT) / 2, worst.hw + 1.5 - eT)), hNew = Math.max(3, Math.min(worst.hw, eT + shift - 1.5));
       // the street as points every few paces, drawn aside round the tower and (if it must) drawn in to pass it
-      const D = []; { let run = 0; for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y), near = run + l > at - 70 && run < at + 70, n = near ? Math.max(1, Math.ceil(l / 6)) : 1; for (let t = k ? 1 : 0; t <= n; t++) D.push([a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n, run + l * t / n]); run += l; } }
-      for (const d of D) { const s = Math.abs(d[2] - at); if (s < 60) { const w = 0.5 * (1 + Math.cos(Math.PI * s / 60)); d[0] -= nx * shift * w; d[1] -= ny * shift * w; } }
+      const D = []; { let run = 0; for (let k = 0; k < P.length - 1; k++) { const a = P[k], b = P[k + 1], l = Math.hypot(b.x - a.x, b.y - a.y), near = run + l > at - 105 && run < at + 105, n = near ? Math.max(1, Math.ceil(l / 6)) : 1; for (let t = k ? 1 : 0; t <= n; t++) D.push([a.x + (b.x - a.x) * t / n, a.y + (b.y - a.y) * t / n, run + l * t / n]); run += l; } }
+      // (over a stretch long enough that the street does not jink there; its ends stay where they are, and it is not drawn into a house front)
+      { const tu = UVOF(tw), nearF = feet().filter((f) => f.u1 > tu.u - 260 && f.u0 < tu.u + 260 && f.v1 > tu.v - 260 && f.v0 < tu.v + 260), cl = (d, m) => { const u = UVOF(V(d[0], d[1])); return nearF.some((f) => u.u > f.u0 - m && u.u < f.u1 + m && u.v > f.v0 - m && u.v < f.v1 + m); };
+        const wOf = (d, W) => { const s = Math.abs(d[2] - at); return s >= W ? 0 : 0.5 * (1 + Math.cos(Math.PI * s / W)) * Math.min(1, at > 30 ? d[2] / Math.min(45, at * 0.6) : 1, L - at > 30 ? (L - d[2]) / Math.min(45, (L - at) * 0.6) : 1); }, moved = (d, W) => { const w = wOf(d, W); return [d[0] - nx * shift * w, d[1] - ny * shift * w]; };
+        const ob = (q) => obs.some((o) => o !== tw && Math.abs(o.x - q[0]) < 40 && Math.hypot(o.x - q[0], o.y - q[1]) < worst.hw + o.rx + 0.5);   // (nor onto the far jamb or the next length of wall)
+        const W = D.some((d) => { if (Math.abs(d[2] - at) >= 95) return false; const a = moved(d, 95), c = moved(d, 60); return (cl(a, worst.hw + 1) && !cl(c, worst.hw + 1)) || (ob(a) && !ob(c)); }) ? 60 : 95;
+        for (const d of D) { const q = moved(d, W); d[0] = q[0]; d[1] = q[1]; } }
       const pt = (d) => V(Math.round(d[0] * 10) / 10, Math.round(d[1] * 10) / 10);
       if (hNew < worst.hw - 0.4) {   // three stretches: up to the neck, the neck, and on
         const NK = 15, A = D.filter((d) => d[2] <= at - NK), M = D.filter((d) => d[2] >= at - NK - 6.5 && d[2] <= at + NK + 6.5), B = D.filter((d) => d[2] >= at + NK);
