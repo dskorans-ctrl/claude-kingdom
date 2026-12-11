@@ -8,6 +8,9 @@ change with the real world. Leave it open beside you and watch your kingdom grow
 It runs on your own computer and only counts your activity (sessions and how much work was done). It never reads or
 copies what you or Claude wrote, and nothing is sent anywhere.
 
+It works on **macOS and Windows** (and Linux), and you view it in any current browser: **Chrome, Edge, Safari or
+Firefox**, on a computer or a phone.
+
 ## Gallery
 
 All pictures are of a made-up kingdom, not of real projects.
@@ -72,14 +75,23 @@ The kingdom map, zoomed out:
 
 ## Getting started
 
-You need Python 3 (already on a Mac). Download it and start it:
+You need Python 3. A Mac already has it; on Windows, install it from [python.org](https://www.python.org/downloads/)
+or the Microsoft Store. Download Kingdom of Claude and start it:
 
 ```bash
 git clone <this repo> kingdom-of-claude && cd kingdom-of-claude
 ```
 
+On a Mac:
+
 ```bash
 python3 web/serve.py
+```
+
+On Windows (in PowerShell or Command Prompt):
+
+```bat
+py web\serve.py
 ```
 
 Then open **http://127.0.0.1:8770/**. The first time, you found your kingdom: give it a name, pick what it counts
@@ -100,6 +112,8 @@ account, and start the server with:
 ```bash
 python3 web/serve.py --tailscale
 ```
+
+(On Windows: `py web\serve.py --tailscale`.)
 
 Then open the address it prints on your phone. Only your own devices can reach it.
 
@@ -151,9 +165,9 @@ The page builds the whole scene on your device behind a loading screen. Painted 
 changed. A first visit downloads about 4 MB of pictures (WebP, with PNG beside them), only the current season's trees
 among them. The far half of the map and the close-up detail load in the background.
 
-### Start at login (macOS, optional)
+### Start at login (optional)
 
-`web/com.kingdomofclaude.web.plist` is a launchd template. This fills in your paths, installs it and starts it:
+**macOS.** `web/com.kingdomofclaude.web.plist` is a launchd template. This fills in your paths, installs it and starts it:
 
 ```bash
 sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__PYTHON__#$(command -v python3)#g" web/com.kingdomofclaude.web.plist > ~/Library/LaunchAgents/com.kingdomofclaude.web.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomofclaude.web.plist
@@ -166,6 +180,16 @@ before installing it. The log is `~/Library/Logs/kingdom-of-claude-web.log`. To 
 launchctl bootout gui/$(id -u)/com.kingdomofclaude.web && rm ~/Library/LaunchAgents/com.kingdomofclaude.web.plist
 ```
 
+**Windows.** Run this in PowerShell from the Kingdom of Claude folder. It puts a shortcut in your Startup folder that
+starts the server without a window each time you sign in. For Tailscale, write the Arguments part as
+``$s.Arguments = "`"$PWD\web\serve.py`" --tailscale"`` instead.
+
+```powershell
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\Kingdom of Claude.lnk"); $s.TargetPath = (Get-Command pythonw).Source; $s.Arguments = "`"$PWD\web\serve.py`""; $s.WorkingDirectory = "$PWD"; $s.Save()
+```
+
+To turn it off, delete `Kingdom of Claude` from the Startup folder (Win+R, `shell:startup`).
+
 ### Pictures for other devices (optional)
 
 The front address opens the full page, which builds the whole scene on each device (see [How it updates and loads](#how-it-updates-and-loads)). For
@@ -173,7 +197,8 @@ devices that should just look, run the picture service on the machine that serve
 loaded in a hidden Chrome and saves pictures to `data/view/`: the whole map whenever it changes (checked every 15 seconds), the map in squares at
 half size every 10 minutes, and each town at full size (every minute while it has live work, else every 20 minutes or
 as soon as it changes). **`/view.html`** shows those pictures at once as one map: zooming in brings the closer
-pictures in over it (drag, scroll or pinch to zoom, click a village to fly in). Needs Google Chrome and Node 22 or newer.
+pictures in over it (drag, scroll or pinch to zoom, click a village to fly in). Needs Google Chrome or Microsoft Edge
+(it finds either in its usual place; set `KV_CHROME` to the browser's path otherwise) and Node 22 or newer.
 
 `/view.html` also asks the service for a live view: the full page streamed from a hidden tab, with the device's
 drags, clicks and zooms played into it. It lags, takes as long to start as the page takes to load, and needs about
@@ -184,7 +209,8 @@ draws on the device.
 node web/render.mjs
 ```
 
-To start it at login, fill in the template as above:
+To start it at login on a Mac, fill in the template as above (on Windows, make a second Startup shortcut the same
+way, with `(Get-Command node).Source` as the target and `web\render.mjs` as the argument):
 
 ```bash
 sed -e "s#__REPO__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(command -v node)#g" web/com.kingdomofclaude.render.plist > ~/Library/LaunchAgents/com.kingdomofclaude.render.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kingdomofclaude.render.plist

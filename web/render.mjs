@@ -18,13 +18,26 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
-const ROOT = path.dirname(path.dirname(new URL(import.meta.url).pathname));
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, "data", "view");
 const SITE = process.env.KV_SITE || "http://127.0.0.1:8770";
 const PORT = 9333;
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const PROFILE = path.join(os.homedir(), "Library", "Application Support", "KingdomOfClaude", "render-chrome");
+const WIN = process.platform === "win32", MAC = process.platform === "darwin";
+// Chrome, or Microsoft Edge (the same engine), wherever this system keeps it; KV_CHROME names another
+const CHROME = process.env.KV_CHROME || (() => {
+  const pf = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].filter(Boolean);
+  const cands = WIN ? [...pf.map((d) => path.join(d, "Google", "Chrome", "Application", "chrome.exe")),
+                       ...pf.map((d) => path.join(d, "Microsoft", "Edge", "Application", "msedge.exe"))]
+    : MAC ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+             "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    : ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
+  return cands.find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } }) || cands[0];
+})();
+const PROFILE = WIN ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "KingdomOfClaude", "render-chrome")
+  : MAC ? path.join(os.homedir(), "Library", "Application Support", "KingdomOfClaude", "render-chrome")
+  : path.join(os.homedir(), ".cache", "kingdom-of-claude", "render-chrome");
 const MAP_EVERY = 15e3;          // the map is looked at every 15 s, and its picture taken again if anything on it has changed
 const MAP_STILL = 30 * 60e3;     // with nothing changed, a new picture of it this often all the same
 const MID_EVERY = 10 * 60e3;     // the countryside squares, every 10 minutes (one at a time, between the rest)

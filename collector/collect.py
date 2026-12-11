@@ -54,14 +54,14 @@ def write_if_changed(path, text):
     d = _digest(text)
     if path not in _written:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 _written[path] = _digest(f.read())
         except (OSError, ValueError):
             _written[path] = None
     if _written[path] == d:
         return False
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp, path)
     _written[path] = d
@@ -94,7 +94,7 @@ def record_growth(villages, now):
     return g
 
 
-HOME_PREFIX = "-" + os.path.expanduser("~").strip("/").replace("/", "-")  # -Users-name
+HOME_PREFIX = re.sub(r"[^A-Za-z0-9]", "-", os.path.expanduser("~").rstrip("/\\"))  # -Users-name on a Mac, C--Users-name on Windows
 STRIP_PREFIXES = ["Documents-Claude-Projects-", "Documents-", "Downloads-", "Desktop-", "Projects-"]
 
 
@@ -106,7 +106,8 @@ def classify(folder):
     if folder.startswith("ssh-"):
         return "outskirts", "ssh"
     if "-private-tmp" in folder or folder.startswith("-private-") or folder.startswith("-tmp-") \
-            or "Application-Support-Claude" in folder or "-var-folders-" in folder:
+            or "Application-Support-Claude" in folder or "-var-folders-" in folder \
+            or "-AppData-Local-Temp" in folder or "-AppData-Roaming-Claude" in folder:
         return "outskirts", "scratch"
     key = folder
     for marker in ("--claude-worktrees-", "-.claude-worktrees-"):
@@ -123,6 +124,8 @@ def short_name(key):
         s = s[len(HOME_PREFIX) + 1:]
     elif s.startswith("-"):
         s = s[1:]
+    elif re.match(r"[A-Za-z]--", s):   # (Windows: a folder on another drive, D--work-site)
+        s = s[3:]
     for p in STRIP_PREFIXES:
         if s.startswith(p) and len(s) > len(p):
             s = s[len(p):]
@@ -181,7 +184,7 @@ def _tool_result(d):
 
 def load_json(path, default):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
@@ -260,15 +263,18 @@ def session_key(st, known, default):
     cw = st.get("cw")
     if not cw:
         return default
-    cwd = max(cw.items(), key=lambda kv: kv[1])[0].rstrip("/")
-    cwd = cwd.split("/.claude/worktrees/")[0]
+    cwd = max(cw.items(), key=lambda kv: kv[1])[0].rstrip("/\\")
+    cwd = re.split(r"[/\\]\.claude[/\\]worktrees[/\\]", cwd)[0]
     home = os.path.expanduser("~")
     p = cwd
-    while p and p != home and p != "/":
+    while p and p != home:
         k = enc(p)
         if k in known:
             return k
-        p = os.path.dirname(p)
+        up = os.path.dirname(p)
+        if up == p:   # (the top: / on a Mac, C:\ on Windows)
+            break
+        p = up
     return default
 
 
@@ -394,16 +400,17 @@ SRC_FIELDS = ("tokens", "output_tokens", "sessions", "turns", "prompts", "subage
 
 def key_for_cwd(cwd, known):
     """The project a working folder belongs to: the nearest Claude project folder above it, or its own folder name."""
-    cwd = (cwd or "").rstrip("/")
+    cwd = (cwd or "").rstrip("/\\")
     home = os.path.expanduser("~")
     p = cwd
-    while p and p != "/":
+    while p:
         k = enc(p)
         if k in known:
             return k
-        if p == home:
+        up = os.path.dirname(p)
+        if p == home or up == p:   # (stop at home, or at the top: / on a Mac, C:\ on Windows)
             break
-        p = os.path.dirname(p)
+        p = up
     return enc(cwd) if cwd else None
 
 
@@ -459,7 +466,7 @@ def _gemini_file(path, st):
     if st.get("mt") == mt:
         return
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             d = json.load(f)
     except (OSError, ValueError):
         return
@@ -560,7 +567,7 @@ def scan_other(state, known):
                 if src == "gemini":   # the project a Gemini chat belongs to: the folder recorded beside its chats, if any
                     pr = os.path.join(os.path.dirname(dirpath), ".project_root")
                     try:
-                        with open(pr) as f:
+                        with open(pr, encoding="utf-8") as f:
                             cwd = f.read().strip()
                     except OSError:
                         cwd = ""
@@ -619,6 +626,8 @@ def remotes_of(cfg):
 
 def _ssh_keep():
     """SSH options that keep one connection to each Mac open between passes, so a pass does not log in again."""
+    if os.name == "nt":   # (Windows' own ssh cannot share a connection)
+        return []
     d = os.path.expanduser("~/.cache/kingdom-of-claude/ssh")
     if len(d) + 42 > 100:   # (a socket's path can only be so long; %C is 40 characters)
         return []
@@ -672,7 +681,7 @@ def fetch_remote(remote):
     if out is not None:
         out["fetched_at"] = time.time()
         tmp = cache + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(out, f, separators=(",", ":"))
         os.replace(tmp, cache)
     return read_remote(remote)
@@ -854,7 +863,7 @@ def run_once():
     out = {"generated_at": now, "generated_iso": datetime.now(timezone.utc).isoformat(), **out}
     if body != _activity[0] or now - _activity[1] >= ACTIVITY_BEAT or not os.path.exists(OUT):
         tmp = OUT + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(out, f, separators=(",", ":"))
         os.replace(tmp, OUT)
         _activity[0], _activity[1] = body, now

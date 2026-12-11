@@ -46,6 +46,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "collector"))
 import collect  # noqa: E402
 
+if os.name == "nt":   # (on Windows that socket option would let another program take over the port while this one has it)
+    ThreadingHTTPServer.allow_reuse_address = False
+
 COLLECT_EVERY = 15
 LIVE_PORT = 8771
 KINGDOMS = os.path.join(ROOT, "data", "kingdoms.json")
@@ -87,7 +90,7 @@ def _kingdoms_ok(ks):
 
 def load_kingdoms():
     try:
-        with open(KINGDOMS) as f:
+        with open(KINGDOMS, encoding="utf-8") as f:
             ks = _kingdoms_ok(json.load(f))
         if ks is None:
             raise ValueError("not a kingdoms file")
@@ -108,7 +111,7 @@ def mark_fresh_install():
 
 def _activity():
     try:
-        with open(os.path.join(ROOT, "data", "activity.json")) as f:
+        with open(os.path.join(ROOT, "data", "activity.json"), encoding="utf-8") as f:
             act = json.load(f)
         if isinstance(act, dict) and isinstance(act.get("villages"), list):
             return act
@@ -119,7 +122,7 @@ def _activity():
 
 def _save(ks):
     tmp = KINGDOMS + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(ks, f, separators=(",", ":"))
     os.replace(tmp, KINGDOMS)
 
@@ -331,7 +334,7 @@ TRUST_PROXY = [False]   # --trust-proxy: believe X-Forwarded-For from a proxy on
 def _write_private(path, text):
     tmp = path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
@@ -349,7 +352,7 @@ def _auth_load():
             d = None
             if sig:
                 try:
-                    with open(AUTH) as f:
+                    with open(AUTH, encoding="utf-8") as f:
                         d = json.load(f)
                     bytes.fromhex(d["salt"]), bytes.fromhex(d["hash"])
                     if not _is_int(d["iter"]) or d["iter"] < 1:
@@ -434,7 +437,7 @@ def local_token():
     with _alock:
         if _local[0] is None:
             try:
-                with open(TOKEN) as f:
+                with open(TOKEN, encoding="utf-8") as f:
                     tok = f.read().strip()
             except OSError:
                 tok = ""
@@ -639,7 +642,7 @@ class Handler(SimpleHTTPRequestHandler):
             p = urllib.parse.unquote(p, errors="strict")
         except UnicodeDecodeError:
             return MISSING
-        if "\x00" in p or "\\" in p:
+        if "\x00" in p or "\\" in p or ":" in p:   # (a colon could name a drive on Windows)
             return MISSING
         if p == "/view.html":   # the pictures the render service keeps (web/render.mjs), and its streamed live view
             return os.path.join(ROOT, "web", "view.html")
@@ -954,7 +957,8 @@ def collector_loop():
         time.sleep(max(1.0, COLLECT_EVERY - (time.time() - t)))
 
 
-TAILSCALE_CLI = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale")
+TAILSCALE_CLI = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale",
+                 r"C:\Program Files\Tailscale\tailscale.exe")
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 
 
