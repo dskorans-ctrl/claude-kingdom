@@ -2766,7 +2766,6 @@ const A3 = (() => {
     meta,
     frameStart: (ms) => { tnow = performance.now(); deadline = tnow + ms; nowLeft = 2; },
     get gen() { return gen; },
-    stats: () => ({ n: cache.size, hiMB: Math.round(hiPx * 4 / 1e6) }),
     // let go of every picture made for another season: kept, they pile up with each change of season until the browser
     // has no room left for new ones, and the map comes up as bare ground and lamps
     purge: (keep, keep2) => { const re = /(?:spring|summer|autumn|winter)(?:>[a-z]+:\d)?/; for (const k of [...cache.keys()]) { const m = re.exec(k); if (m && m[0] !== keep && m[0] !== keep2) drop(k, cache.get(k)); } gen++; },   // (keep: the season, or the day of a turn; keep2: the people's, who dress for the season by name)

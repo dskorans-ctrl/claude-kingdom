@@ -33,6 +33,7 @@ const TOWN_Z = 2, TOWN_PAD = 360;   // a town's picture: its scale, and how far 
 const LIVE_EVERY = 60e3;         // a village with work going on, every minute
 const IDLE_EVERY = 20 * 60e3;    // a quiet one, every 20 minutes (for the light), or as soon as it changes
 const MAX_PX = 4096;             // longest side of a picture
+const STUCK_MS = 10 * 60e3;      // the map not ready for this long: stop, and be started afresh
 
 // the web server's password (Settings > Password) is not asked of this service: it shows the token the server keeps in
 // data/auth-local.token (readable by this user only), on its own requests and on those of the pages it loads in Chrome
@@ -244,7 +245,8 @@ async function run() {
   liveKid = kid; liveServer();
   let token = localToken();
   await showToken(c);
-  await c.send("Page.navigate", { url: `${SITE}/live?ui=0&still=1&k=${kid}` });
+  const liveUrl = `${SITE}/live?ui=0&still=1&k=${kid}`;
+  await c.send("Page.navigate", { url: liveUrl });
   if (!(await until(() => ready(c).catch(() => false), 300e3))) throw new Error("the map never finished loading");
   log("map loaded");
   if (idx.kingdom !== kid || idx.v !== 2) { idx.kingdom = kid; idx.v = 2; idx.villages = {}; idx.mid = []; }
@@ -252,6 +254,7 @@ async function run() {
   let sigs = {};                  // village key -> what it would show now
   let mapAt = 0, wsig = "", mapSig = null, shotAt = 0;   // mapSig: what the map's last picture showed
   const midAt = new Map();        // countryside square -> when it was taken
+  let waitingSince = 0;           // since when the map has not been ready
   for (;;) {
     if (c.closed) throw new Error("lost Chrome");
     const now = Date.now();
@@ -260,7 +263,20 @@ async function run() {
       if (nk !== null && nk !== kid) { log("a new kingdom: starting over"); process.exit(0); }
       if (localToken() !== token) { token = localToken(); await showToken(c); }   // the web server made a new token
     }
-    if (!(await ready(c))) { await sleep(1000); continue; }   // the map is being built again (new data): wait for it
+    if (!(await ready(c))) {   // the map is being built again (new data): wait for it
+      waitingSince = waitingSince || now;
+      // ...or the tab has been sent to the sign-in page (the web server made a new token while a password is set):
+      // the token is read again and the map opened again. Not ready for too long, whatever the reason: stop (launchd
+      // starts the service afresh)
+      if (now - waitingSince > STUCK_MS) throw new Error("the map has not been ready for " + Math.round(STUCK_MS / 60e3) + " minutes");
+      if ((await c.eval("location.pathname").catch(() => "")) === "/login") {
+        log("sent to the sign-in page: showing the token again");
+        token = localToken(); await showToken(c);
+        await c.send("Page.navigate", { url: liveUrl }); await sleep(3000);
+      }
+      await sleep(1000); continue;
+    }
+    waitingSince = 0;
     const d = await c.eval(`({ w: world.w, h: world.h, sig: world.sig, ox: world.origin.x, oy: world.origin.y })`);
     if (d.sig !== wsig) { wsig = d.sig; midAt.clear(); }   // the map has changed: the countryside again too, square by square
     if (now - mapAt >= MAP_EVERY) {

@@ -38,7 +38,8 @@ GROWTH_GAP = 5 * 60  # samples at least 5 minutes apart; the newest is brought u
 GROWTH_KEEP = 100    # samples kept per project
 STATE_EVERY = 60     # the byte offsets are saved at most this often (a restart re-reads at most that much)
 ACTIVITY_BEAT = 60   # with nothing new, activity.json is still written this often (the page shows how fresh it is)
-REMOTE_EVERY = 60    # other Macs are asked this often, on a thread of their own
+REMOTE_EVERY = 60    # other Macs are asked this often, each on a thread of its own
+REMOTE_TIMEOUT = 120  # and given this long to answer
 
 
 def _digest(text):
@@ -152,7 +153,7 @@ def _int(x):
     """A count read from a log line: a whole number, 0 or more; 0 for anything that isn't one."""
     if isinstance(x, bool):
         return 0
-    if isinstance(x, str) and x.isdigit() and len(x) < 16:
+    if isinstance(x, str) and re.fullmatch(r"[0-9]{1,15}", x):   # (str.isdigit says yes to "²", which int() refuses)
         return int(x)
     if isinstance(x, (int, float)) and 0 <= x < 1e15:   # (never true of a NaN)
         return int(x)
@@ -280,7 +281,7 @@ def new_project(key):
 
 def scan(state):
     """Scan this machine's transcripts. Returns (projects, outskirts), metadata only."""
-    if state.get("v") != STATE_VERSION:
+    if state.get("v") != STATE_VERSION or not isinstance(state.get("files"), dict):   # another version's, or not a state at all
         state.clear()
         state.update({"v": STATE_VERSION, "files": {}})
     files = state["files"]
@@ -631,6 +632,10 @@ def _ssh_keep():
     return ["-o", "ControlMaster=auto", "-o", "ControlPath=" + d + "/%C", "-o", "ControlPersist=600"]
 
 
+# a Mac that has gone to sleep with its connection still open says nothing at all: after 20 seconds of that, ssh gives up
+SSH_ALIVE = ["-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2"]
+
+
 def _remote_ok(out):
     return isinstance(out, dict) and isinstance(out.get("outskirts"), dict) and isinstance(out.get("projects"), dict) \
         and all(isinstance(p, dict) for p in out["projects"].values())
@@ -654,8 +659,8 @@ def fetch_remote(remote):
             src = f.read()
         # (the answer goes to a file, not a pipe: the connection ssh keeps open afterwards must hold nothing of ours)
         with tempfile.TemporaryFile() as got:
-            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", *_ssh_keep(), remote["host"],
-                                "python3 - --emit"], input=src, stdout=got, stderr=subprocess.DEVNULL, timeout=600)
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", *SSH_ALIVE, *_ssh_keep(), remote["host"],
+                                "python3 - --emit"], input=src, stdout=got, stderr=subprocess.DEVNULL, timeout=REMOTE_TIMEOUT)
             if r.returncode == 0:
                 got.seek(0)
                 out = json.loads(got.read().decode("utf-8"))
@@ -703,14 +708,27 @@ def remote_latest(remote):
     return fetch_remote(remote)
 
 
+_remote_asking = {}   # name -> the thread asking that Mac now
+
+
+def _ask_remote(remote):
+    try:
+        fetch_remote(remote)
+    except Exception as e:   # (the others are asked all the same)
+        print("remote error:", e, file=sys.stderr)
+
+
 def remote_loop(every=REMOTE_EVERY):
+    """Each Mac is asked on a thread of its own, with its own time to answer in (REMOTE_TIMEOUT), so one that is slow
+    or asleep holds up none of the others; one still being asked is not asked again until that is over."""
     while True:
         t = time.time()
         for remote in remotes_of(load_json(CONFIG, {})):
-            try:
-                fetch_remote(remote)
-            except Exception as e:   # keep asking the others
-                print("remote error:", e, file=sys.stderr)
+            th = _remote_asking.get(remote["name"])
+            if th is not None and th.is_alive():
+                continue
+            th = _remote_asking[remote["name"]] = threading.Thread(target=_ask_remote, args=(remote,), daemon=True)
+            th.start()
         time.sleep(max(1.0, every - (time.time() - t)))
 
 

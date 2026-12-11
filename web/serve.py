@@ -9,6 +9,7 @@ Serves web/index.html, the art kit in assets/, and the live activity feed at
   python3 web/serve.py --lan           # also reachable from other devices on your network
   python3 web/serve.py --tailscale     # also reachable from your own devices on your tailnet (and nowhere else)
   python3 web/serve.py --allow-host my-mac.lan   # one more name this machine is reached by (see the Host check below)
+  python3 web/serve.py --trust-proxy   # behind tailscale serve: wrong passwords are counted by the address it passes on
 
 Who may ask: every request must name this machine in its Host header (127.0.0.1, localhost, this machine's own names,
 or the address the request arrived on), and a request that changes anything must be JSON from the page's own address.
@@ -324,6 +325,7 @@ _alock = threading.RLock()
 _auth = {"sig": "?", "d": None}   # sig: the file as last read (None: no file; "?": not read yet)
 _fails = {}   # client address -> [wrong passwords so far, locked until]
 _local = [None]
+TRUST_PROXY = [False]   # --trust-proxy: believe X-Forwarded-For from a proxy on this machine (tailscale serve)
 
 
 def _write_private(path, text):
@@ -455,21 +457,28 @@ def locked_for(ip):
         return max(0, e[1] - time.time()) if e else 0
 
 
-def wrong_password(ip):
+def take_try(ip):
+    """Count one try at the password against this client, before the password is looked at: 0 if it may be looked at,
+    else the seconds the client must still wait. The count and the lock are taken in one step, so however many tries
+    arrive at once, no more than FAIL_MAX of them are looked at before the wait. (A right password forgets the count.)"""
     with _alock:
+        now = time.time()
         if len(_fails) > 5000:   # (never more than a few thousand remembered)
-            now = time.time()
             for k in [k for k, e in _fails.items() if e[1] < now]:
                 del _fails[k]
         e = _fails.setdefault(ip, [0, 0])
+        if e[1] > now:
+            return e[1] - now
         e[0] += 1
-        if e[0] >= FAIL_MAX:
-            e[0], e[1] = 0, time.time() + FAIL_LOCK
+        if e[0] >= FAIL_MAX:   # the last one looked at: after it, the wait
+            e[0], e[1] = 0, now + FAIL_LOCK
+        return 0
 
 
 LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kingdom of Claude</title>
+<link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; background: #1f2a1a; }
   body { display: flex; align-items: center; justify-content: center; font-family: Palatino, "Palatino Linotype", Georgia, serif; color: #f3e6c8; }
@@ -489,7 +498,8 @@ LOGIN_PAGE = """<!DOCTYPE html>
 </form>
 <script>
 const f = document.getElementById("f"), err = document.getElementById("err");
-function next() { const n = new URLSearchParams(location.search).get("next") || "/"; return /^\\/(?![\\/\\\\])[^\\\\\\x00-\\x1f]*$/.test(n) ? n : "/"; }
+// (the #part of the address asked for never reaches the server: the browser keeps it through the way here, and it is put back)
+function next() { const n = new URLSearchParams(location.search).get("next") || "/", ok = /^\\/(?![\\/\\\\])[^\\\\\\x00-\\x1f]*$/.test(n) ? n : "/"; return ok.includes("#") ? ok : ok + location.hash; }
 // signed in already (a link from another site arrives without the cookie, a request from this page carries it): go on
 fetch("/auth/status", { cache: "no-store" }).then((r) => { if (r.ok) location.replace(next()); }).catch(() => {});
 f.onsubmit = async (e) => {
@@ -509,6 +519,15 @@ GZIP_EXT = (".js", ".mjs", ".json", ".html", ".css", ".svg", ".txt")
 _gz = {}   # path -> (signature, gzipped bytes): the few text files served, squeezed once per change
 _gz_lock = threading.Lock()
 MISSING = os.path.join(ROOT, "web", "__missing__")
+NEXT_OK = re.compile(r"/(?![/\\])[^\\\x00-\x1f\x7f]*")   # a path of this site: one slash, then no second slash or backslash
+
+
+def _next_path(raw):
+    """Where to go after signing in: the page asked for, if it is a path of this site, else "/". Whatever it holds,
+    the answer is plain ASCII, fit for a Location header (anything else in it is %-quoted; what is quoted already stays)."""
+    if not isinstance(raw, str) or len(raw) > 2000 or not NEXT_OK.fullmatch(raw):
+        return "/"
+    return urllib.parse.quote(raw, safe="/?&=#%:@!$'()*+,;~-._")
 DEBUG_JS = os.path.join(ROOT, "web", "debug.js")   # the debug tools, kept only in the owner's own copy
 
 
@@ -542,7 +561,7 @@ class Handler(SimpleHTTPRequestHandler):
             return False
         if self._route not in OPEN_ROUTES and auth_enabled() and not self._signed_in():
             if self.command in ("GET", "HEAD") and "text/html" in (self.headers.get("Accept") or ""):
-                self._redirect("/login?next=" + urllib.parse.quote(self.path, safe="/"))
+                self._redirect("/login?next=" + urllib.parse.quote(_next_path(self.path), safe="/"))
             else:
                 self._refuse(401, "sign in")
             return False
@@ -581,10 +600,12 @@ class Handler(SimpleHTTPRequestHandler):
         return not any(k.lower() == "forwarded" or k.lower().startswith("x-forwarded-") for k in self.headers.keys())
 
     def _client(self):
-        """Who is asking, for counting wrong passwords: through a proxy on this machine (tailscale serve), the
-        address the proxy gives."""
+        """Who is asking, for counting wrong passwords: the address the request came from. Anything on this machine
+        can write an X-Forwarded-For header, so it is believed only when the server was started with --trust-proxy
+        (behind tailscale serve, say), and then the address the proxy itself added, the last. Without it, everything
+        that arrives through this machine is counted together."""
         ip = self.client_address[0]
-        if ip in ("127.0.0.1", "::1"):
+        if TRUST_PROXY[0] and ip in ("127.0.0.1", "::1"):
             last = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
             try:
                 return str(ipaddress.ip_address(last))
@@ -708,8 +729,8 @@ class Handler(SimpleHTTPRequestHandler):
         route, head = self._route, self.command == "HEAD"
         if route == "/login":
             if not auth_enabled() or self._signed_in():
-                nxt = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("next", ["/"])[0]
-                return self._redirect(nxt if re.fullmatch(r"/(?![/\\])[^\\\x00-\x1f]*", nxt) else "/")
+                nxt = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, errors="replace").get("next", ["/"])[0]
+                return self._redirect(_next_path(nxt))
             return self._send(200, LOGIN_PAGE.encode(), "text/html; charset=utf-8")
         if route == "/auth/status":
             on = auth_enabled()   # can_set: may this request set the first password (see _at_this_machine)
@@ -723,6 +744,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._refuse(405, "GET or POST") if head else self._stream("GET", None)
         if route.startswith("/auth/") or route.startswith("/kingdoms/"):
             return self._refuse(404, "not found")
+        if route == "/debug.json":   # are the debug tools kept here? (the page asks before it asks for them)
+            return self._json({"debug": os.path.isfile(DEBUG_JS)})
+        if route == "/layout.json" and not os.path.isfile(os.path.join(ROOT, "data", "layout.json")):
+            return self._json({})   # no hand-laid layout (a new install has none): an empty one, not an error
         f = self.send_head()
         if f:
             try:
@@ -766,7 +791,7 @@ class Handler(SimpleHTTPRequestHandler):
         one too long, a body cut short, or (where JSON is wanted) anything but application/json."""
         raw = self.headers.get("Content-Length")
         raw = "0" if raw is None else raw.strip()
-        if not raw.isdigit() or len(raw) > 12:
+        if not re.fullmatch(r"[0-9]{1,12}", raw):   # (str.isdigit says yes to "²" and the like, which int() refuses)
             return self._refuse(400, "bad Content-Length")
         n = int(raw)
         if n > limit:
@@ -822,8 +847,7 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json({**ks, "new": nid})
 
     def _wrong(self, ip):
-        """A wrong password: counted against this client, and answered a second late."""
-        wrong_password(ip)
+        """A wrong password (counted against this client already, see take_try): answered a second late."""
         time.sleep(FAIL_DELAY)
         if locked_for(ip):
             return self._refuse(429, "too many wrong passwords", extra=[("Retry-After", str(FAIL_LOCK))])
@@ -833,7 +857,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not auth_enabled():
             return self._json({"ok": True})
         ip = self._client()
-        wait = locked_for(ip)
+        wait = take_try(ip)
         if wait:
             return self._refuse(429, "too many wrong passwords", extra=[("Retry-After", str(int(wait) + 1))])
         if not check_password(body.get("password")):
@@ -851,11 +875,13 @@ class Handler(SimpleHTTPRequestHandler):
         removing it ends every session; the one that did it is signed in again."""
         on, ip = auth_enabled(), self._client()
         if on:
-            wait = locked_for(ip)
+            wait = take_try(ip)
             if wait:
                 return self._refuse(429, "too many wrong passwords", extra=[("Retry-After", str(int(wait) + 1))])
             if not check_password(body.get("current")):
                 return self._wrong(ip)
+            with _alock:
+                _fails.pop(ip, None)
         elif not self._at_this_machine():
             return self._refuse(403, "set the password on the computer that runs the server")
         if body.get("remove") is True:
@@ -909,6 +935,8 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control", getattr(self, "_cc", None) or "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")   # no other site may show these pages in a frame
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         super().end_headers()
 
     def log_message(self, *a):
@@ -1030,7 +1058,11 @@ def main():
                     help="also listen on this machine's Tailscale address, for your own devices on your tailnet only")
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="another name this machine is reached by (a router's name for it, a proxy's); may be repeated")
+    ap.add_argument("--trust-proxy", action="store_true",
+                    help="behind a proxy on this machine that adds X-Forwarded-For (tailscale serve): count wrong "
+                         "passwords by the address it gives. Only where nothing else on this machine can reach the port")
     args = ap.parse_args()
+    TRUST_PROXY[0] = args.trust_proxy
     for h in args.allow_host:
         ALLOW_HOSTS.add(_host_of(h)[0])
     mark_fresh_install()
